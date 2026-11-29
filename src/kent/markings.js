@@ -266,11 +266,15 @@ export function frameAt(frames, s) {
   let nx = a.nx + (b.nx - a.nx) * t, nz = a.nz + (b.nz - a.nz) * t;
   const nl = Math.hypot(nx, nz) || 1;
   nx /= nl; nz /= nl;
-  return {
+  const f = {
     x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t,
     tx: -nz, tz: nx, nx, nz, mx: nx, mz: nz, // n = leftOf(t) = (tz, -tx), so t = (-nz, nx)
     s, hwL: a.hwL + (b.hwL - a.hwL) * t, hwR: a.hwR + (b.hwR - a.hwR) * t,
   };
+  // (lmL / lmR: how far out the line between two carriageways of a split is, where roads.js set it)
+  if (a.lmL !== undefined || b.lmL !== undefined) f.lmL = (a.lmL ?? 1e6) + ((b.lmL ?? 1e6) - (a.lmL ?? 1e6)) * t;
+  if (a.lmR !== undefined || b.lmR !== undefined) f.lmR = (a.lmR ?? 1e6) + ((b.lmR ?? 1e6) - (a.lmR ?? 1e6)) * t;
+  return f;
 }
 
 /** point at lateral offset o (left positive) of a frame, using the miter normal */
@@ -368,16 +372,18 @@ export function transverseDashes(batch, frames, s, o0, o1, w, mark, gap, y) {
  * zig-zagging about lateral offset `off` with amplitude `amp`, then the 0.6 x 0.2 terminal bar.
  */
 export function zigzag(batch, frames, s0, dir, off, amp, y, n = 8, len = 2, w = 0.1) {
+  // (off may be a function of the frame: the edge of a carriageway that is widening)
   for (let i = 0; i < n; i++) {
     const a = s0 + dir * i * len, b = s0 + dir * (i + 1) * len;
-    const oa = off + (i % 2 ? amp : -amp), ob = off + (i % 2 ? -amp : amp);
     const fa = frameAt(frames, a), fb = frameAt(frames, b);
+    const oa = resolveOff(off, fa) + (i % 2 ? amp : -amp), ob = resolveOff(off, fb) + (i % 2 ? -amp : amp);
     const pa = offsetPt(fa, oa), pb = offsetPt(fb, ob);
     const dx = pb[0] - pa[0], dz = pb[1] - pa[1], L = Math.hypot(dx, dz) || 1;
     const nx = (dz / L) * w / 2, nz = (-dx / L) * w / 2;
     batch.quad([pa[0] + nx, pa[1] + nz], [pb[0] + nx, pb[1] + nz], [pb[0] - nx, pb[1] - nz], [pa[0] - nx, pa[1] - nz], y);
   }
-  transverse(batch, frames, s0 + dir * n * len, off - 0.3, off + 0.3, 0.2, y);
+  const oe = resolveOff(off, frameAt(frames, s0 + dir * n * len));
+  transverse(batch, frames, s0 + dir * n * len, oe - 0.3, oe + 0.3, 0.2, y);
 }
 
 /**

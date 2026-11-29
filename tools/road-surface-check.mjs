@@ -123,11 +123,11 @@ for (const w of net.ways.values()) {
   }
 }
 /** how deep a point is inside the carriageway of a road that is not a service road and is on the ground there (0: in none) */
-function depthIn(x, z) {
+function depthIn(x, z, noRings = false) {
   if (!NEAR.has(nk(x, z))) return 0;
   let worst = 0;
   for (const { way, i } of net.grid.near(x, z, maxHW + 1)) {
-    if (way.cls === 'service') continue;
+    if (way.cls === 'service' || (noRings && way.rb)) continue; // (a ring's carriageway is inside its centre line, not either side of it)
     const a = way.pts[i], b = way.pts[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz;
     const u = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2)) : 0;
     const into = way.halfW - Math.hypot(a[0] + dx * u - x, a[1] + dz * u - z);
@@ -162,11 +162,11 @@ function tallestAt(x, z) {
   return best;
 }
 const TALL = 12, ROOF = 8; // a wall is looked at above 12 m; a roof, a chimney and the fall of the ground under a building are worth 8 m
-const tot = { tiles: 0, surf: 0, off: 0, worstOff: 0, land: 0, road: 0, over: 0, overService: 0, sleepers: 0, solid: 0, upright: 0, tall: 0, order: 0, junctions: 0, holed: 0, holeM2: 0, ms: 0, raised: 0, left: 0, lips: 0, worstLip: 0, struct: 0, inWay: 0 };
+const tot = { tiles: 0, surf: 0, off: 0, worstOff: 0, land: 0, road: 0, over: 0, overService: 0, sleepers: 0, solid: 0, upright: 0, tall: 0, order: 0, junctions: 0, holed: 0, holeM2: 0, ms: 0, raised: 0, left: 0, lips: 0, worstLip: 0, struct: 0, inWay: 0, kerbs: 0, kerbOn: 0 };
 const notes = [];
 for (const a of region.areas) {
   if (only && !only.includes(a.id)) continue;
-  const b = a.box, st = { tiles: 0, surf: 0, off: 0, worstOff: 0, land: 0, road: 0, over: 0, overService: 0, sleepers: 0, solid: 0, upright: 0, tall: 0, order: 0, junctions: 0, holed: 0, holeM2: 0, ms: 0, raised: 0, left: 0, lips: 0, worstLip: 0, struct: 0, inWay: 0 };
+  const b = a.box, st = { tiles: 0, surf: 0, off: 0, worstOff: 0, land: 0, road: 0, over: 0, overService: 0, sleepers: 0, solid: 0, upright: 0, tall: 0, order: 0, junctions: 0, holed: 0, holeM2: 0, ms: 0, raised: 0, left: 0, lips: 0, worstLip: 0, struct: 0, inWay: 0, kerbs: 0, kerbOn: 0 };
   let n = 0;
   for (let tx = Math.floor(b.minX / TILE); tx <= Math.floor(b.maxX / TILE); tx++) for (let tz = Math.floor(b.minZ / TILE); tz <= Math.floor(b.maxZ / TILE); tz++) {
     if (n++ % every) continue;
@@ -218,6 +218,23 @@ for (const a of region.areas) {
       const e = o.instanceMatrix.array;
       for (let i = 0; i < o.count; i++) if (onRoad(e[i * 16 + 12], e[i * 16 + 14])) st.sleepers++;
     });
+
+    // 2d. kerbs and footways keep off the carriageways: none with tarmac under it, more than half a
+    // metre inside a road that is not a service road (one carriageway's kerb and footway laid across
+    // the other's lanes where a road splits in two, a corner's kerb round a third road's mouth)
+    {
+      const tarAt = (x, z) => (hr.get(key(x, z)) || []).some((q) => yAt(q, x, z) != null), cells = new Set();
+      for (const t of surf) {
+        const nm = t[9].name;
+        if (nm !== 'kerb' && nm !== 'paving' && nm !== 'pavingBlock') continue;
+        st.kerbs++;
+        const x = (t[0] + t[3] + t[6]) / 3, z = (t[2] + t[5] + t[8]) / 3;
+        if (depthIn(x, z, true) <= DEEP || !tarAt(x, z)) continue;
+        const k = key(x, z); if (cells.has(k)) continue; cells.add(k); st.kerbOn++;
+        const w = depthIn.way;
+        if (notes.length < 400 && !process.env.NO_KERB_NOTES) notes.push(`${a.id}: a ${nm === 'kerb' ? 'kerb' : 'footway'} lies ${depthIn(x, z, true).toFixed(1)} m into ${w.name || w.ref || w.id} (${w.cls}) at (${x.toFixed(0)}, ${z.toFixed(0)})`);
+      }
+    }
 
     // (and what it makes solid: a box more than 0.5 m into a through road)
     for (const o of sc.colliders || []) {
@@ -365,12 +382,12 @@ for (const a of region.areas) {
         const nx = arm.az, nz = -arm.ax, hw = arm.hw - 0.15;
         for (let t = 0.2; t <= tEnd; t += 0.25) for (let o = -hw; o <= hw + 1e-9; o += 0.25) if (!covered(info.x + arm.ax * t + nx * o, info.z + arm.az * t + nz * o)) miss++;
       }
-      if (miss * 0.0625 >= 0.1) { st.holed++; st.holeM2 += miss * 0.0625; }
+      if (miss * 0.0625 >= 0.1) { st.holed++; st.holeM2 += miss * 0.0625; if (process.env.HOLE_NOTES) console.log(`   hole ${a.id} node ${node.id} (${node.x.toFixed(0)}, ${node.z.toFixed(0)}) ${(miss * 0.0625).toFixed(2)} m2${info.split ? ' split' : ''} ${info.arms.length} arms`); }
     }
     part.dispose?.(); sc.dispose?.();
   }
   for (const k of Object.keys(tot)) tot[k] = k === 'worstOff' || k === 'worstLip' ? Math.max(tot[k], st[k]) : tot[k] + st[k];
-  console.log(`${a.name.padEnd(13)} ${String(st.tiles).padStart(3)} tiles | ${String(st.surf).padStart(7)} surfaces, off their height ${st.off}, land through ${st.land} | ${String(st.road).padStart(6)} carriageway, scenery over ${st.over}, sleepers on ${st.sleepers}, solid in ${st.solid}, upright in ${st.upright}, too tall ${st.tall} | raised ${st.raised}, left under ${st.left}, lips ${st.lips}, structure ${Math.round(st.struct)} (in the way ${st.inWay}) | order ${st.order ? st.order + ' WRONG' : 'ok'} | ${String(st.junctions).padStart(4)} junctions, a hole in ${st.holed} (${st.holeM2.toFixed(1)} m2)`);
+  console.log(`${a.name.padEnd(13)} ${String(st.tiles).padStart(3)} tiles | ${String(st.surf).padStart(7)} surfaces, off their height ${st.off}, land through ${st.land} | ${String(st.road).padStart(6)} carriageway, scenery over ${st.over}, sleepers on ${st.sleepers}, solid in ${st.solid}, upright in ${st.upright}, too tall ${st.tall} | raised ${st.raised}, left under ${st.left}, lips ${st.lips}, structure ${Math.round(st.struct)} (in the way ${st.inWay}) | kerb or footway on a road ${st.kerbOn} | order ${st.order ? st.order + ' WRONG' : 'ok'} | ${String(st.junctions).padStart(4)} junctions, a hole in ${st.holed} (${st.holeM2.toFixed(1)} m2)`);
 }
 if (verbose || tot.off || tot.over || tot.order || tot.solid || tot.upright || tot.tall || tot.left || tot.lips || tot.inWay) for (const l of notes) console.log('   ' + l);
 let fails = 0;
@@ -391,6 +408,7 @@ ok(tot.tall === 0, `no wall reaches higher than the building under it (${tot.tal
 ok(pct(tot.left, tot.raised) <= 0.04, `a raised road takes itself up: tarmac left on the ground under its own deck at ${tot.left} places (${pct(tot.left, tot.raised).toFixed(3)}% of ${tot.raised} raised carriageway triangles; 0.04% passes, it was every roundabout and junction on a deck)`);
 ok(pct(tot.lips, tot.raised) <= 1.6, `raised surfaces meet level: a lip of 4 cm or more between two of them at ${tot.lips} places (${pct(tot.lips, tot.raised).toFixed(2)}% of the raised carriageway triangles${tot.lips ? `, the worst ${tot.worstLip.toFixed(2)} m` : ''}; 1.6% passes, it was 2.3%)`);
 ok(pct(tot.inWay, tot.struct) <= 0.02, `the walls and parapets under a raised road keep out of the carriageways: ${tot.inWay} places in one (${pct(tot.inWay, tot.struct).toFixed(3)}% of ${Math.round(tot.struct)} triangles of structure; 0.02% passes)`);
+ok(perTiles(tot.kerbOn) <= 280, `kerbs and footways keep off the carriageways: one lies more than ${DEEP} m into a road at ${tot.kerbOn} places (${perTiles(tot.kerbOn).toFixed(0)} per 100 tiles; 280 passes, it was 887: a road's two carriageways each drawn across the other where they part, every arm's footway run on into its roundabout, a footway down the lanes of a road alongside)`);
 ok(tot.order === 0, `what is painted on the land writes no depth and is drawn first, and nothing else is (${tot.order} meshes out of order)`);
 const share = tot.junctions ? tot.holed / tot.junctions : 0;
 ok(share < 0.06, `junction mouths are covered: 0.1 m2 or more of bare ground at ${tot.holed} of ${tot.junctions} junctions (${(100 * share).toFixed(1)}%, ${tot.holeM2.toFixed(0)} m2 in all; under 6% passes, it was 70%)`);

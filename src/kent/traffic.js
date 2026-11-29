@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PAVE_W, KERB_W, Y_PAVE } from './markings.js';
+import { PAVE_W, KERB_W, Y_PAVE, frameAt } from './markings.js';
 import { netView, _internals } from './roads.js';
 
 const { nodeInfo } = _internals;
@@ -1002,7 +1002,7 @@ export class KentTraffic {
     if (!heavy && cars.length < this.maxCars && this.spawnT <= 0) { this.spawnT = 0.06; this.#refreshCache(); this.#spawnCar(); }
     for (let i = this.peds.length - 1; i >= 0; i--) {
       const p = this.peds[i];
-      if (len(p.x - P.x, p.z - P.z) > PED_DROP && p.state === 'walk') { if (p.mesh) p.mesh.visible = false; this.peds.splice(i, 1); this.pedPool.push(p); }
+      if (p.dead || (len(p.x - P.x, p.z - P.z) > PED_DROP && p.state === 'walk')) { if (p.mesh) p.mesh.visible = false; this.peds.splice(i, 1); this.pedPool.push(p); }
     }
     this.pedT -= dt;
     if (this.peds.length < this.maxPeds && this.pedT <= 0) { this.pedT = 0.1; this.#refreshCache(); this.#spawnPed(); }
@@ -1264,28 +1264,198 @@ export class KentTraffic {
     const peds = this.peds, touched = this.touched;
     for (let i = 0; i < touched.length; i++) touched[i].busy = 0; // people say they're there again every frame
     touched.length = 0;
+    this.pedTick = (this.pedTick || 0) + 1;
     for (let i = 0; i < peds.length; i++) {
       const p = peds[i];
       if (p.state === 'walk') this.#walk(p, dt);
       else if (p.state === 'wait') this.#waitAt(p, dt);
+      else if (p.state === 'island') this.#island(p, dt);
       else this.#crossOver(p, dt);
     }
   }
+  // People keep to the footways. They walked a line a fixed distance from the centre of the road
+  // they were on, to its very end, and the end of a side road is the centre line of the road it
+  // meets: at every T-junction they walked out to the middle of the main road, then made for its
+  // footway at twice walking pace. They walked the same line down the middle of a dual road, across
+  // the lanes of a carriageway that had just parted from the other, and through the lanes a road
+  // widens by on its way in to a roundabout (the A320 Woking Road at its roundabout with Stoughton Road,
+  // Guildford: five people in the road and on the island in one look). Now:
+  //   - the line is the middle of the footway roads.js draws: its kerb, wherever that is (#paveOff);
+  //   - at each junction on the way they turn the corner on their own side on to the next road's
+  //     footway, where the two footways meet, carry straight on if no road joins on their side, or
+  //     turn back short of a road they would have to cross (#route). A drive or a car park's entrance
+  //     is not one: the footway runs on across it;
+  //   - the middle of a dual road is not a footway (#walkable);
+  //   - they cross at zebras and signalled crossings only (#mayCross), both halves where the
+  //     crossing is in two;
+  //   - and anyone whose next step would still be on a carriageway turns round instead (#onRoad).
+  /** roads.js's own drawing of a way: where its kerbs are (a flare, a split, a road narrowed for another) */
+  #prep(w) { return w.pedPrep || (w.pedPrep = _internals.prepWay(this.view, w)); }
+  /** from the centre line of way w to the middle of its footway on `side`, at s */
+  #paveOff(w, s, side) {
+    const p = this.#prep(w), f = frameAt(p.frames, (s * p.len) / (w.len || 1));
+    return (side > 0 ? f.hwL : f.hwR) + PAVE_OFF;
+  }
+  /** is there a footway to walk on that side of w? (not the offside of a carriageway of a dual road: that is its middle) */
+  #walkable(w, side) {
+    if (!paveOk(w)) return false;
+    if (!w.oneway || side > 0) return true;
+    if (w.pedMedian === undefined) { this.net.splitExtra(w, 0); w.pedMedian = !!(w.dual || (w.split && (w.split[0] || w.split[1]))); }
+    return !w.pedMedian;
+  }
+  /** is (x, z) on a carriageway, or within pad of one, other than way own's (and not a drive's)? A roundabout is one all over. */
+  #onRoad(x, z, own, pad = 0.2, h = 0, sOwn = null) {
+    const net = this.net;
+    for (const { way, i } of net.grid.near(x, z, 14)) {
+      const mine = way === own || (own && way.id === own.id);
+      if ((mine && sOwn == null) || way.cls === 'service') continue;
+      if (way.rb) { const rb = net.roundabouts.get(way.rb); if (rb && len(x - rb.x, z - rb.z) < rb.r + pad) return true; continue; }
+      const a = way.pts[i], b = way.pts[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2));
+      if (len(x - a[0] - dx * t, z - a[1] - dz * t) >= way.halfW + pad) continue;
+      if (mine && Math.abs(way.cum[i] + Math.sqrt(L2) * t - sOwn) < 20) continue; // (their own road, where they are: but not where it comes back round on itself, the loop at the end of a close)
+      if ((way.hasDeck || h) && Math.abs((way.hasDeck ? net.deckAt(way, way.cum[i] + Math.sqrt(L2) * t) : 0) - h) > 2) continue; // it passes over or under
+      return true;
+    }
+    return false;
+  }
+  /** the junctions along a way, and its two ends: [{ i, s, node }] */
+  #nodesOf(w) {
+    if (w.pedNodes) return w.pedNodes;
+    const out = [], last = w.pts.length - 1;
+    for (let i = 0; i <= last; i++) {
+      const nid = w.nodes[i], node = nid ? this.net.nodes.get(nid) : null;
+      if (i === 0 || i === last || (node && node.ways.length > 1)) out.push({ i, s: w.cum[i], node: node || null });
+    }
+    return (w.pedNodes = out);
+  }
+  /** the roads leaving a node, each way along each: [{ way, idx, dir, ux, uz }] (not drives) */
+  #armsAt(node) {
+    if (node.pedArms) return node.pedArms;
+    const out = [];
+    for (const r of node.ways) {
+      const w = r.way; if (w.cls === 'service') continue;
+      for (const d of [-1, 1]) {
+        const j = r.idx + d; if (j < 0 || j >= w.pts.length) continue;
+        const a = w.pts[r.idx], b = w.pts[j], L = len(b[0] - a[0], b[1] - a[1]) || 1;
+        out.push({ way: w, idx: r.idx, dir: d, ux: (b[0] - a[0]) / L, uz: (b[1] - a[1]) / L });
+      }
+    }
+    return (node.pedArms = out);
+  }
+  /**
+   * What someone walking along p.way does at the next junction ahead: p.plan = { at, act }, at the
+   * point along the way where they do it. 'pass': no road joins on their side. 'turn': round the
+   * corner on to { way, dir, side, s }, the first road round from theirs on their side, leaving at
+   * the point where the middles of the two footways meet. 'back': that road has no footway there
+   * (a roundabout, a slip road, a fast road, the middle of a dual road), or the road just ends.
+   */
+  #route(p) {
+    const w = p.way, list = this.#nodesOf(w);
+    let v = null;
+    if (p.dir > 0) { for (let k = 0; k < list.length; k++) if (list[k].s > p.s + 1e-3) { v = list[k]; break; } }
+    else for (let k = list.length - 1; k >= 0; k--) if (list[k].s < p.s - 1e-3) { v = list[k]; break; }
+    if (!v) return (p.plan = { at: p.dir > 0 ? w.len : 0, act: 'back' });
+    const arms = v.node ? this.#armsAt(v.node) : [];
+    const mine = arms.find((a) => a.way === w && a.idx === v.i && a.dir === -p.dir);
+    if (!mine) return (p.plan = { at: v.s, act: v.i === 0 || v.i === w.pts.length - 1 ? 'back' : 'pass' });
+    // which way round from my road my side is, and the first road round that way
+    const wdx = mine.ux * mine.dir, wdz = mine.uz * mine.dir, Lx = wdz * p.side, Lz = -wdx * p.side;
+    const sgn = mine.ux * Lz - mine.uz * Lx < 0 ? -1 : 1;
+    let next = null, al = 7;
+    for (const a of arms) {
+      if (a === mine) continue;
+      let q = Math.atan2(sgn * (mine.ux * a.uz - mine.uz * a.ux), mine.ux * a.ux + mine.uz * a.uz);
+      if (q <= 1e-3) q += 2 * Math.PI;
+      if (q < al) { al = q; next = a; }
+    }
+    if (!next) return (p.plan = { at: v.s - p.dir * 0.5, act: 'back' });
+    if (next.way === w && next.idx === v.i && al > 2.6 && al < 3.7) return (p.plan = { at: v.s, act: 'pass' });
+    const offX = this.#paveOff(w, v.s, p.side), sin = Math.sin(al), cos = Math.cos(al), convex = al < 2.6;
+    // the side of that road that faces mine
+    const ndx = next.ux * next.dir, ndz = next.uz * next.dir, side = ndz * (sgn * next.uz) - ndx * (-sgn * next.ux) < 0 ? -1 : 1;
+    if (this.#walkable(next.way, side)) {
+      const sJ = next.way.cum[next.idx], offN = this.#paveOff(next.way, sJ, side);
+      const tX = convex ? Math.max(0, (offN + offX * cos) / sin) : 0, tN = convex ? Math.max(0, (offX + offN * cos) / sin) : 0;
+      if (tX <= 45 && tN <= (next.dir > 0 ? next.way.len - sJ : sJ) - 0.5) return (p.plan = { at: v.s - p.dir * tX, act: 'turn', way: next.way, idx: next.idx, dir: next.dir, side, s: sJ + next.dir * tN });
+    }
+    const tB = convex ? Math.max(0.5, Math.min(40, ((next.way.rb ? 0 : next.way.halfW) + 0.8 + offX * cos) / sin)) : 0.5;
+    return (p.plan = { at: v.s - p.dir * tB, act: 'back' });
+  }
   #walk(p, dt) {
     const w = p.way, s0 = p.s;
+    if (!p.plan) this.#route(p);
+    const pl = p.plan;
     p.s += p.v * dt * p.dir;
-    if (p.s < 0 || p.s > w.len) this.#corner(p);
-    else {
+    if ((pl.at - p.s) * p.dir <= 0) {
+      p.plan = null;
+      if (pl.act === 'turn') { p.way = pl.way; p.i = Math.max(0, Math.min(pl.idx, pl.way.pts.length - 2)); p.s = pl.s; p.dir = pl.dir; p.side = pl.side; p.lastRec = null; }
+      else if (pl.act === 'back') { p.dir = -p.dir; p.s = pl.at; p.lastRec = null; }
+    }
+    if (p.way === w) {
+      p.s = Math.max(0, Math.min(w.len, p.s));
       const list = this.crossByWay.get(w.id);
       if (list) for (let k = 0; k < list.length; k++) {
         const rec = list[k];
         if ((s0 - rec.s) * (p.s - rec.s) > 0 || p.lastRec === rec) continue;
         p.lastRec = rec;
-        if (this.rnd() < 0.5 && !this.#standsInRoad(w, rec.s, p.side * p.off)) { p.state = 'wait'; p.rec = rec; p.t = 0; p.s = rec.s; p.lat = p.side * p.off; break; }
+        if (this.rnd() < 0.5 && this.#mayCross(p, rec)) { p.state = 'wait'; p.rec = rec; p.t = 0; p.s = rec.s; p.lat = p.side * p.off; p.plan = null; break; }
       }
     }
     const f = wayFrame(p.way, p.s, p.i); p.i = f.i;
-    this.#stepTo(p, f.x + f.dz * p.side * p.off, f.z - f.dx * p.side * p.off, dt, true);
+    let tx = f.x + f.dz * p.side * p.off, tz = f.z - f.dx * p.side * p.off;
+    if (p.state === 'walk') {
+      // along the footway as it is drawn, round a bend with it (a line beside each straight of the
+      // map's own met the next at a corner, and they cut the corner across the kerb)
+      const pr = this.#prep(p.way), q = frameAt(pr.frames, (p.s * pr.len) / (p.way.len || 1));
+      p.off = (p.side > 0 ? q.hwL : q.hwR) + PAVE_OFF;
+      tx = q.x + q.mx * p.side * p.off; tz = q.z + q.mz * p.side * p.off;
+    }
+    // (one frame in four each: and not into a road. Twice in three seconds and there is no way out: they go.)
+    if (p.state === 'walk' && ((this.pedTick + p.k) & 3) === 0 && this.#onRoad(tx, tz, p.way, 0.2, p.way.hasDeck ? this.net.deckAt(p.way, p.s) : 0, p.s)) {
+      const t = this.clock || 0;
+      if (t - (p.bounceT ?? -99) < 3) p.dead = true;
+      p.bounceT = t; p.dir = -p.dir; p.plan = null; p.lastRec = null;
+      if (p.way === w) p.s = s0;
+      this.stats.pedTurnedBack = (this.stats.pedTurnedBack || 0) + 1;
+      return;
+    }
+    this.#stepTo(p, tx, tz, dt, true);
+  }
+  /**
+   * May someone waiting on p's side of crossing rec cross there? There is a footway to stand on at
+   * each end, off every other road. Where the far side is the middle of a dual road (a crossing in
+   * two halves, one on each carriageway) there has to be the other half within 25 m to carry on
+   * over: p.rec2, p.side2, the crossing and the side of its road the island is on.
+   */
+  #mayCross(p, rec) {
+    const w = rec.way, off = this.#paveOff(w, rec.s, p.side), far = this.#paveOff(w, rec.s, -p.side);
+    p.rec2 = null; p.off = off; p.offFar = far;
+    if (this.#standsInRoad(w, rec.s, p.side * off) || this.#standsInRoad(w, rec.s, -p.side * far)) return false;
+    if (this.#walkable(w, -p.side)) return true;
+    const f = wayFrame(w, rec.s, 0), lx = f.x - f.dz * p.side * far, lz = f.z + f.dx * p.side * far; // where they would land
+    let best = null, bd = 25;
+    for (const r of this.crossings.values()) {
+      if (r === rec || r.way === w || Math.abs(r.x - lx) > 30 || Math.abs(r.z - lz) > 30) continue;
+      const g = wayFrame(r.way, r.s, 0), sd = (lx - g.x) * g.dz - (lz - g.z) * g.dx < 0 ? -1 : 1, o2 = this.#paveOff(r.way, r.s, sd);
+      const wx = g.x + g.dz * sd * o2, wz = g.z - g.dx * sd * o2, d = len(wx - lx, wz - lz);
+      if (d >= bd || !this.#walkable(r.way, -sd) || this.#onRoad(wx, wz, r.way, 0.2) || this.#standsInRoad(r.way, r.s, -sd * this.#paveOff(r.way, r.s, -sd))) continue;
+      // and the island between the two is one island: no road to cross on the way along it
+      let clear = true;
+      for (let k = 1, n = Math.ceil(d); k < n && clear; k++) if (this.#onRoad(lx + ((wx - lx) * k) / n, lz + ((wz - lz) * k) / n, null, 0)) clear = false;
+      if (!clear) continue;
+      bd = d; best = r; p.side2 = sd;
+    }
+    p.rec2 = best;
+    return !!best;
+  }
+  /** over the first half of a crossing in two: along the island to the second half, and wait there */
+  #island(p, dt) {
+    const r = p.rec2, w = r.way, off = this.#paveOff(w, r.s, p.side2), f = wayFrame(w, r.s, 0);
+    const tx = f.x + f.dz * p.side2 * off, tz = f.z - f.dx * p.side2 * off, dx = tx - p.x, dz = tz - p.z, d = len(dx, dz), step = p.v * dt;
+    if (d > step) { p.x += (dx / d) * step; p.z += (dz / d) * step; p.speed = p.v; p.heading = Math.atan2(dx, dz); return; }
+    p.x = tx; p.z = tz; p.way = w; p.i = f.i; p.s = r.s; p.side = p.side2; p.off = off; p.offFar = this.#paveOff(w, r.s, -p.side2); p.lat = p.side * off;
+    p.rec = r; p.rec2 = null; p.state = 'wait'; p.t = 0; p.onIsland = true; p.lastRec = r;
   }
   /**
    * Is the place someone would stand to wait at a crossing -- `lat` across from way w at s -- on
@@ -1340,40 +1510,6 @@ export class KentTraffic {
     return { x: me.x + F * me.hx + T * me.hz, z: me.z + F * me.hz - T * me.hx };
   }
 
-  #corner(p) {
-    const w = p.way, atEnd = p.s > w.len, nid = w.nodes[atEnd ? w.nodes.length - 1 : 0];
-    const node = nid ? this.net.nodes.get(nid) : null;
-    let pick = null, pdir = 1;
-    if (node) {
-      // Round the corner on their own side of the road, or straight on: not into a road that leaves
-      // from the far side. The pavement they would be making for is across the carriageway they are
-      // walking beside, and they made for it in a straight line at twice walking pace, without a
-      // look: off the kerb of the A660 Otley Road in Leeds, making for Otley Old Road on the other
-      // side of it, three metres in front of the learner at 36 mph (Leeds seed 2). People cross at
-      // crossings (#walk); a corner is not one.
-      const f0 = wayFrame(w, Math.max(0, Math.min(w.len, p.s)), p.i), sx = f0.dz * p.side, sz = -f0.dx * p.side; // from the centre line out to the walker
-      const cands = [];
-      for (const r of node.ways) if (r.way !== w && paveOk(r.way)) cands.push(r);
-      if (cands.length) {
-        const k0 = Math.floor(this.rnd() * cands.length), flip = this.rnd() < 0.5 ? 1 : -1;
-        for (let j = 0; j < cands.length && !pick; j++) {
-          const r = cands[(k0 + j) % cands.length], q = r.way.pts, last = q.length - 1;
-          for (const d of r.idx === 0 ? [1] : r.idx === last ? [-1] : [flip, -flip]) {
-            const a = q[r.idx], b = q[r.idx + d], ax = b[0] - a[0], az = b[1] - a[1], al = len(ax, az) || 1;
-            if ((ax * sx + az * sz) / al < -0.35) continue; // that arm leaves from the other side of this road
-            pick = r; pdir = d; break;
-          }
-        }
-      }
-    }
-    if (!pick) { p.dir = -p.dir; p.s = Math.max(0, Math.min(w.len, p.s)); return; } // a dead end, or nowhere to go on this side: turn round
-    const walkSide = p.side * p.dir, nw = pick.way;
-    p.way = nw; p.i = Math.max(0, Math.min(pick.idx, nw.pts.length - 2)); p.s = nw.cum[pick.idx];
-    p.dir = pdir;
-    p.side = walkSide * p.dir; // stay on the same side of the walker
-    p.off = nw.halfW + PAVE_OFF;
-    p.lastRec = null;
-  }
   #waitAt(p, dt) {
     const rec = p.rec, sig = this.signals;
     p.t += dt;
@@ -1386,7 +1522,10 @@ export class KentTraffic {
     this.#stepTo(p, f.x + f.dz * p.lat, f.z - f.dx * p.lat, dt, false);
     p.heading = Math.atan2(-f.dz * p.side, f.dx * p.side); // facing across the road
     if (go) { p.state = 'cross'; p.t = 0; if (rec.zebra) this.stats.zebraCrossings++; else this.stats.signalCrossings++; }
-    else if (p.t > (!rec.zebra && sig ? sig.patience(rec.group) : 45)) { p.state = 'walk'; p.rec = null; this.stats[rec.zebra ? 'zebraGaveUp' : 'signalGaveUp']++; } // gave up
+    else if (p.t > (!rec.zebra && sig ? sig.patience(rec.group) : 45)) {
+      if (p.onIsland) p.t = 1; // half way over, on the island: there is nowhere to give up to
+      else { p.state = 'walk'; p.rec = null; p.rec2 = null; p.plan = null; this.stats[rec.zebra ? 'zebraGaveUp' : 'signalGaveUp']++; } // gave up
+    }
   }
   #crossOver(p, dt) {
     const rec = p.rec, sig = this.signals;
@@ -1397,8 +1536,9 @@ export class KentTraffic {
     p.x = f.x + f.dz * p.lat; p.z = f.z - f.dx * p.lat; p.speed = p.v * 1.1;
     p.heading = Math.atan2(-f.dz * p.side, f.dx * p.side);
     p.inRoad = Math.abs(p.lat) < rec.way.halfW + 0.3;
-    if (p.lat * p.side <= -p.off) { // over: carry on along the far pavement
-      p.side = -p.side; p.state = 'walk'; p.inRoad = false; p.dir = this.rnd() < 0.5 ? 1 : -1; p.rec = null;
+    if (p.lat * p.side <= -(p.offFar ?? p.off)) { // over: carry on along the far pavement, or along the island to the other half
+      p.side = -p.side; p.inRoad = false; p.dir = this.rnd() < 0.5 ? 1 : -1; p.rec = null; p.plan = null; p.onIsland = false;
+      p.state = p.rec2 ? 'island' : 'walk';
     }
   }
   /**
@@ -1437,10 +1577,18 @@ export class KentTraffic {
       const [w, seg, s, x, z] = pick;
       const dp = len(x - P.x, z - P.z);
       if (dp < PED_MIN || dp > PED_MAX) continue;
+      // on a footway, and not one laid where another road is
+      const dir = pick[5] || (this.rnd() < 0.5 ? 1 : -1);
+      let side = this.rnd() < 0.5 ? 1 : -1;
+      if (!this.#walkable(w, side)) side = -side;
+      if (!this.#walkable(w, side)) continue;
+      const off = this.#paveOff(w, s, side), f0 = wayFrame(w, s, seg);
+      if (this.#onRoad(f0.x + f0.dz * side * off, f0.z - f0.dx * side * off, w, 0.4, w.hasDeck ? this.net.deckAt(w, s) : 0)) continue;
       const p = this.pedPool.pop() || this.#newPed();
       p.way = w; p.i = seg; p.s = s;
-      p.dir = pick[5] || (this.rnd() < 0.5 ? 1 : -1); p.side = this.rnd() < 0.5 ? 1 : -1; p.off = w.halfW + PAVE_OFF;
-      p.v = 1.15 + this.rnd() * 0.35; p.state = 'walk'; p.rec = null; p.lastRec = null; p.inRoad = false; p.t = 0;
+      p.dir = dir; p.side = side; p.off = off;
+      p.v = 1.15 + this.rnd() * 0.35; p.state = 'walk'; p.rec = null; p.rec2 = null; p.lastRec = null; p.inRoad = false; p.t = 0;
+      p.plan = null; p.dead = false; p.onIsland = false; p.bounceT = -99;
       const f = wayFrame(w, p.s, p.i);
       p.x = f.x + f.dz * p.side * p.off; p.z = f.z - f.dx * p.side * p.off;
       p.heading = Math.atan2(f.dx * p.dir, f.dz * p.dir); p.speed = p.v;
@@ -1465,7 +1613,7 @@ export class KentTraffic {
   #newPed() {
     const mesh = this.buildPedestrian ? this.buildPedestrian(this.pedPool.length + this.peds.length) : null;
     if (mesh) { mesh.visible = false; this.scene.add(mesh); }
-    return { mesh, x: 0, z: 0, heading: 0, v: 1.3, speed: 0, way: null, i: 0, s: 0, dir: 1, side: 1, off: 4, state: 'walk', rec: null, lastRec: null, lat: 0, t: 0, inRoad: false };
+    return { mesh, k: this.pedPool.length + this.peds.length, x: 0, z: 0, heading: 0, v: 1.3, speed: 0, way: null, i: 0, s: 0, dir: 1, side: 1, off: 4, offFar: 4, state: 'walk', rec: null, rec2: null, side2: 1, lastRec: null, plan: null, lat: 0, t: 0, inRoad: false, dead: false, onIsland: false, bounceT: -99 };
   }
 
   dispose() {

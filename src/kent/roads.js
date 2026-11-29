@@ -228,9 +228,10 @@ function nodeInfo(view, id) {
     const [p, q] = arms;
     if (p.d.mat !== q.d.mat || Math.abs(p.hw - q.hw) > 0.6) kind = 'step';
   }
-  info = { id, x: node.x, z: node.z, node, arms, degree, kind, ring, R: 0, matKey, fillets: [], gore: null, signals: node.signals, stop: node.stop, mini: node.mini, majors: [], minors: [] };
+  info = { id, x: node.x, z: node.z, node, arms, degree, kind, ring, R: 0, matKey, fillets: [], gore: null, split: null, signals: node.signals, stop: node.stop, mini: node.mini, majors: [], minors: [] };
   view.info.set(id, info);
   if (ring) return info; // roundabout arm nodes are handled by the roundabout builder
+  info.split = splitAt(arms);
 
   if (kind === 'junction' || kind === 'step') {
     // priority: lower class gives way; equal class: ways that end here give way to the through road,
@@ -249,6 +250,14 @@ function nodeInfo(view, id) {
       let best = null, bestDot = 2;
       for (const a of byRank) for (const b of byRank) if (a !== b) { const dot = a.ax * b.ax + a.az * b.az; if (dot < bestDot) { bestDot = dot; best = [a, b]; } }
       majors = best || byRank.slice(0, 1);
+    }
+    // A road parting into its two carriageways is one road: nobody on it gives way to anybody else on
+    // it. Chosen as above, the road and one carriageway were the straightest pair and the other
+    // carriageway the side road, so it got a give-way line and a triangle across the lane of a road
+    // that simply carried on (the A320 Woking Road on its way in to its roundabout with Stoughton Road, Guildford).
+    if (info.split && info.split.stem) {
+      const trio = [info.split.stem, info.split.a, info.split.b];
+      if (degree === 3 || trio.some((a) => majors.includes(a))) majors = [...trio, ...majors.filter((a) => !trio.includes(a))];
     }
     const majorSet = new Set(majors);
     for (const a of arms) a.minor = !majorSet.has(a);
@@ -277,6 +286,7 @@ function nodeInfo(view, id) {
       for (let i = 0; i < arms.length; i++) {
         const A = arms[i], B = arms[(i + 1) % arms.length];
         if (A === B) continue;
+        if (info.split && (A === info.split.a || A === info.split.b) && (B === info.split.a || B === info.split.b)) continue; // (two carriageways of one road: there is no corner between them, see prepWay step 7)
         const f = fillet(info, A, B);
         if (!f) continue;
         info.fillets.push(f);
@@ -298,6 +308,322 @@ function nodeInfo(view, id) {
     }
   }
   return info;
+}
+
+/**
+ * A two-way road parting into two one-way carriageways at a node (or the two coming together):
+ * { a, b, stem }, a the carriageway that sets off from the node, b the one that arrives at it, stem
+ * the two-way road they belong to (null where they come straight off some other road). The map draws
+ * both carriageways from the one node, so they lie on top of each other until they have parted.
+ */
+function splitAt(arms) {
+  if (!arms.some((a) => !a.d.oneway && !a.ring)) return null;
+  let a = null, b = null, bestDot = Math.cos(80 * DEG);
+  for (const p of arms) {
+    if (!p.d.oneway || p.ring || p.dir !== 1 || p.idx !== 0) continue;
+    for (const q of arms) {
+      if (!q.d.oneway || q.ring || q.way === p.way || q.dir !== -1 || q.idx !== q.way.pts.length - 1) continue;
+      const dot = p.ax * q.ax + p.az * q.az;
+      if (dot > bestDot) { bestDot = dot; a = p; b = q; }
+    }
+  }
+  if (!a) return null;
+  const [mx, mz] = norm(a.ax + b.ax, a.az + b.az);
+  let stem = null, sd = -0.7;
+  for (const s of arms) {
+    if (s.d.oneway || s.ring) continue;
+    const dot = s.ax * mx + s.az * mz;
+    if (dot < sd) { sd = dot; stem = s; }
+  }
+  return { a, b, stem };
+}
+
+/** the points of the carriageway an arm starts, out from its node and on through the ways it carries on as, up to maxLen */
+function chainPts(view, arm, maxLen = 160, ids = null) {
+  const out = [];
+  let w = arm.way, fwd = arm.dir === 1, total = 0;
+  for (let hops = 0; hops < 8 && total < maxLen; hops++) {
+    if (ids) ids.add(w.id);
+    const P = fwd ? w.pts : w.pts.slice().reverse();
+    for (const q of P) {
+      const l = out[out.length - 1];
+      if (l) { const dl = Math.hypot(q[0] - l[0], q[1] - l[1]); if (dl < 1e-6) continue; total += dl; }
+      out.push(q);
+    }
+    const nid = fwd ? w.nodes[w.nodes.length - 1] : w.nodes[0];
+    if (!nid || !view.nodes.has(nid) || view.ringNodeRb.has(nid)) break;
+    const info = nodeInfo(view, nid);
+    if (info.degree !== 2) break;
+    const o = info.arms.find((q) => q.way !== w);
+    if (!o || !o.d.oneway || (fwd ? o.idx !== 0 : o.idx !== o.way.pts.length - 1)) break;
+    w = o.way;
+  }
+  return out;
+}
+
+/**
+ * The splits a one-way way is part of: the node it sets off from or arrives at, or one a little
+ * further back or on along the carriageway it is a piece of (the map cuts a carriageway into several
+ * ways, and the second is as much on top of the other carriageway as the first). Each is
+ * { pts, hwO }: the other carriageway's line and half-width.
+ */
+function splitsFor(view, way, frames = null) {
+  const out = [], got = new Set([way.id]);
+  if (globalThis.__NO_SPLIT_CLIP) return out; // (tools: the roads as they were drawn before step 7, to count against)
+  // ...and any carriageway that runs the other way alongside, nearer than the two are wide: the two
+  // halves of a dual road the map draws a few metres apart (centre lines 9 m apart, say, of
+  // carriageways 7.3 m wide, each with a footway down its offside)
+  const N = view.net, d = descOf(view, way);
+  const alongside = () => {
+    if (!N?.grid || !frames) return;
+    // (the grid asked once for each stretch of twelve frames, not at every frame: its cells are 100 m)
+    for (let c = 0; c < frames.length; c += 12) {
+      const end = Math.min(frames.length, c + 12), R = d.hw + 16;
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (let k = c; k < end; k++) { const f = frames[k]; if (f.x < x0) x0 = f.x; if (f.x > x1) x1 = f.x; if (f.z < z0) z0 = f.z; if (f.z > z1) z1 = f.z; }
+      const list = N.grid.query(x0 - R, z0 - R, x1 + R, z1 + R).filter((e) => e.way.oneway && !e.way.rb && e.way.id !== way.id);
+      if (!list.length) continue;
+      for (let k = c; k < end; k++) {
+        const f = frames[k];
+        for (const { way: o, i } of list) {
+          if (got.has(o.id)) continue;
+          const a = o.pts[i], b = o.pts[i + 1], ex = b[0] - a[0], ez = b[1] - a[1], L2 = ex * ex + ez * ez;
+          if (L2 < 1e-9 || (f.tx * ex + f.tz * ez) / Math.sqrt(L2) > -0.5) continue; // not the other way
+          const u = Math.max(0, Math.min(1, ((f.x - a[0]) * ex + (f.z - a[1]) * ez) / L2)), hwO = descOf(view, o).hw;
+          if (Math.hypot(a[0] + ex * u - f.x, a[1] + ez * u - f.z) > d.hw + hwO + 2 * (KERB_W + PAVE_W) + 1) continue;
+          got.add(o.id);
+          out.push({ pts: o.pts, hwO, lead: way.id < o.id, o });
+        }
+      }
+    }
+  };
+  for (const fwd of [false, true]) {
+    let cur = way, dist = 0;
+    for (let hops = 0; hops < 6 && dist < 90; hops++) {
+      const nid = fwd ? cur.nodes[cur.nodes.length - 1] : cur.nodes[0];
+      if (!nid || !view.nodes.has(nid) || view.ringNodeRb.has(nid)) break;
+      const info = nodeInfo(view, nid), sp = info.split;
+      if (sp) {
+        const me = fwd ? sp.b : sp.a, other = fwd ? sp.a : sp.b;
+        if (me.way === cur) out.push({ pts: chainPts(view, other, 160, got), hwO: other.d.hw, lead: me.way.id < other.way.id, o: other.way });
+        break;
+      }
+      if (info.degree !== 2) break;
+      const o = info.arms.find((q) => q.way !== cur);
+      if (!o || !o.d.oneway || o.ring || (fwd ? o.idx !== 0 : o.idx !== o.way.pts.length - 1)) break;
+      cur = o.way;
+      let L = 0; for (let i = 1; i < cur.pts.length; i++) L += Math.hypot(cur.pts[i][0] - cur.pts[i - 1][0], cur.pts[i][1] - cur.pts[i - 1][1]);
+      dist += L;
+    }
+  }
+  alongside();
+  out.ids = got;
+  return out;
+}
+
+/**
+ * Nothing of one road is drawn on another's carriageway. The runs of a way (by side, for its kerb,
+ * its footway and its edge line, and for its lane and centre lines) where that part of it would lie
+ * on another road: its footway across the lanes of the road it meets where there is no corner cut
+ * for the two, a slip road's footway and lines down the carriageway it joins, a kerb through a
+ * roundabout. Kerbs and footways give way to any road that is not a service road (a footway runs on
+ * across a drive); lines only to a road running the same way or the opposite that is the bigger of
+ * the two, since a main road's lines do run on across a side road's mouth. Not where the two are at
+ * different heights (prepWay step 6 and the bridges see to those).
+ */
+function roadMask(view, p, partners) {
+  const m = { pave: { 1: [], '-1': [] }, kerb: { 1: [], '-1': [] }, edge: { 1: [], '-1': [] }, lane: [] };
+  const N = view.net, { way, d, frames, len } = p;
+  if (!N?.grid || globalThis.__NO_SPLIT_CLIP || frames.length < 2) return m;
+  const lines = d.centreLine || d.edgeLines || d.oneway;
+  if (!d.pave && !lines) return m;
+  const R = d.hw + KERB_W + PAVE_W + 9;
+  const hAt = (w, s) => (w.hasDeck && N.deckAt ? N.deckAt(w, Math.max(0, Math.min(w.len, s))) : 0);
+  const senior = (o) => { const q = descOf(view, o); return q.rank > d.rank || (q.rank === d.rank && (q.width > d.width + 0.01 || (Math.abs(q.width - d.width) <= 0.01 && o.id < way.id))); };
+  const flags = []; // [s, kerbL, paveL, edgeL, kerbR, paveR, edgeR, lane]
+  // the pieces of other roads near enough a point of this one for anything of it to lie on them
+  // (`slack` more than that, for the stretch between two points)
+  // (fetched once for a stretch of the way, load(): the net's grid is in 100 m cells, and asked at
+  // every point it handed back the few hundred pieces of road in them each time, 0.3 ms a way)
+  const CH = 12;
+  let cands = [];
+  const load = (i0) => {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let k = i0; k <= Math.min(frames.length - 1, i0 + CH); k++) { const f = frames[k]; if (f.x < x0) x0 = f.x; if (f.x > x1) x1 = f.x; if (f.z < z0) z0 = f.z; if (f.z > z1) z1 = f.z; }
+    x0 -= R; x1 += R; z0 -= R; z1 += R;
+    cands = [];
+    // (straight from the grid's cells: a piece in two of them comes twice, which costs less than the set that would say so)
+    const G = N.grid, c = G.cell;
+    for (let ix = Math.floor(x0 / c); ix <= Math.floor(x1 / c); ix++) for (let iz = Math.floor(z0 / c); iz <= Math.floor(z1 / c); iz++) {
+      const list = G.cells.get(G.key(ix, iz)); if (!list) continue;
+      for (let k = 0; k < list.length; k++) {
+        const e = list[k], o = e.way;
+        if (o.id === way.id || o.cls === 'service') continue;
+        const p0 = o.pts[e.i], p1 = o.pts[e.i + 1];
+        if ((p0[0] < x0 && p1[0] < x0) || (p0[0] > x1 && p1[0] > x1) || (p0[1] < z0 && p1[1] < z0) || (p0[1] > z1 && p1[1] > z1)) continue;
+        const ex = p1[0] - p0[0], ez = p1[1] - p0[1], L = Math.hypot(ex, ez);
+        if (L < 1e-6) continue;
+        const rb = view.ringWayRb.get(o.id) || null;
+        cands.push({ o, i: e.i, rb, rr: rb ? num(rb.r, 15) : 0, ax: p0[0], az: p0[1], ux: ex / L, uz: ez / L, L, hw: descOf(view, o).hw, lo: e.i > 0 ? -0.3 : 0, hi: L + (e.i + 2 < o.pts.length ? 0.3 : 0), par: null });
+      }
+    }
+  };
+  /** is (x, z) inside candidate c's carriageway (as the map has it) by inset or more? Abeam the piece, not past an end of its way, where another road begins; a ring: inside its circle. */
+  const ins = (c, x, z, inset) => {
+    if (c.rb) return (x - c.rb.x) ** 2 + (z - c.rb.z) ** 2 < (c.rr - inset) ** 2;
+    const dx = x - c.ax, dz = z - c.az, al = dx * c.ux + dz * c.uz;
+    return al >= c.lo && al <= c.hi && Math.abs(dx * c.uz - dz * c.ux) < c.hw - inset;
+  };
+  /** is candidate c within lim (and its own half-width) of the frame? */
+  const close = (c, f, lim) => {
+    if (c.rb) return (f.x - c.rb.x) ** 2 + (f.z - c.rb.z) ** 2 <= (c.rr + lim) ** 2;
+    const dx = f.x - c.ax, dz = f.z - c.az, al = Math.max(0, Math.min(c.L, dx * c.ux + dz * c.uz)), q = lim + c.hw;
+    return (dx - c.ux * al) ** 2 + (dz - c.uz * al) ** 2 <= q * q;
+  };
+  const anyClose = (f, slack) => { const lim = Math.max(f.hwL, f.hwR) + KERB_W + PAVE_W + slack; for (let k = 0; k < cands.length; k++) if (close(cands[k], f, lim)) return true; return false; };
+  const sample = (s, f = frameAt(frames, s)) => {
+    const lim = Math.max(f.hwL, f.hwR) + KERB_W + PAVE_W + 0.2;
+    let row = null, h = null;
+    for (let k = 0; k < cands.length; k++) {
+      const c = cands[k];
+      if (!close(c, f, lim)) continue;
+      const o = c.o;
+      if (way.hasDeck || o.hasDeck) {
+        if (h == null) h = hAt(way, (s * way.len) / (len || 1));
+        const u = Math.max(0, Math.min(c.L, (f.x - c.ax) * c.ux + (f.z - c.az) * c.uz));
+        if (Math.abs(h - hAt(o, o.cum[c.i] + u)) >= SPLIT_FROM) continue;
+      }
+      if (c.par == null) c.par = !o.rb && !partners.has(o.id) && senior(o);
+      const par = lines && c.par && Math.abs(f.tx * c.ux + f.tz * c.uz) > 0.7;
+      if (!row) row = [s, 0, 0, 0, 0, 0, 0, 0];
+      for (let sd = 0; sd < 2; sd++) {
+        const side = sd ? -1 : 1, kk = sd ? 4 : 1, hw = sd ? f.hwR : f.hwL, mx = f.mx * side, mz = f.mz * side;
+        if (d.pave) {
+          if (!row[kk] && ins(c, f.x + mx * (hw + KERB_W / 2), f.z + mz * (hw + KERB_W / 2), 0.3)) row[kk] = 1;
+          if (!row[kk + 1] && (row[kk] || ins(c, f.x + mx * (hw + KERB_W + PAVE_W / 2), f.z + mz * (hw + KERB_W + PAVE_W / 2), 0.3) || ins(c, f.x + mx * (hw + KERB_W + PAVE_W - 0.1), f.z + mz * (hw + KERB_W + PAVE_W - 0.1), 0.3))) row[kk + 1] = 1;
+        }
+        if (par && !row[kk + 2] && ins(c, f.x + mx * (hw - 0.3), f.z + mz * (hw - 0.3), 0.5)) row[kk + 2] = 1;
+      }
+      if (par && !row[7] && ins(c, f.x + f.mx * (d.centreOff || 0), f.z + f.mz * (d.centreOff || 0), 0.5)) row[7] = 1;
+    }
+    if (row && (row[1] || row[2] || row[3] || row[4] || row[5] || row[6] || row[7])) flags.push(row);
+  };
+  // only where another road is near: at each frame, and every metre and a half between two that are
+  let was = false;
+  for (let i = 0; i < frames.length; i++) {
+    if (i % CH === 0) { load(i); was = cands.length > 0 && anyClose(frames[i], 3.5); }
+    if (!cands.length) { was = false; continue; }
+    if (was) sample(frames[i].s, frames[i]);
+    const nxt = i + 1 < frames.length && anyClose(frames[i + 1], 3.5);
+    if (i + 1 < frames.length && (was || nxt)) { const a0 = frames[i].s, b0 = frames[i + 1].s, n = Math.ceil((b0 - a0) / 1.5); for (let k = 1; k < n; k++) sample(a0 + ((b0 - a0) * k) / n); }
+    was = nxt;
+  }
+  const runsOf = (col) => { const out = []; let run = null, prev = -1e9; for (const r of flags) { if (r[col]) { if (run && r[0] - prev < 1.6) run[1] = r[0] + 0.75; else { if (run) out.push(run); run = [r[0] - 0.75, r[0] + 0.75]; } prev = r[0]; } } if (run) out.push(run); return out; };
+  m.kerb[1] = runsOf(1); m.pave[1] = runsOf(2); m.edge[1] = runsOf(3);
+  m.kerb[-1] = runsOf(4); m.pave[-1] = runsOf(5); m.edge[-1] = runsOf(6);
+  m.lane = runsOf(7);
+  return m;
+}
+
+/** distance from (x, z) to a polyline of [x, z] points */
+function distPoly(pts, x, z, i0 = 0, i1 = pts.length - 2) {
+  let best = Infinity;
+  for (let i = Math.max(0, i0); i <= Math.min(pts.length - 2, i1); i++) {
+    const a = pts[i], b = pts[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz;
+    const u = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2)) : 0;
+    const d2 = (a[0] + dx * u - x) ** 2 + (a[1] + dz * u - z) ** 2;
+    if (d2 < best) best = d2;
+  }
+  return Math.sqrt(best);
+}
+
+/**
+ * prepWay step 7, for one split: bring the edge that faces the other carriageway in to the line
+ * between the two, where the carriageway as drawn would cross it. The line is where a point is as
+ * far from each centre line as that carriageway is wide (half way, for two of a width). Each frame
+ * also gets lmL / lmR, how far out that line is on that side, for the kerb and the footway (which
+ * stop at it too), and p.pinch[side] the runs of the way where the carriageway is brought in.
+ */
+function clipToSplit(view, p, sp) {
+  const { way, d, frames } = p, O = sp.pts, mine = way.pts, OVER = 0.03, N = view.net;
+  if (O.length < 2 || frames.length < 2) return;
+  // (not where the two are at different heights: one is on its way up to a bridge, and step 6 parts those)
+  const decks = N?.deckAt && sp.o && (way.hasDeck || sp.o.hasDeck);
+  const apart = (f) => {
+    if (!decks) return false;
+    const o = sp.o; let bs = 0, bd = Infinity;
+    for (let i = 0; i < o.pts.length - 1; i++) {
+      const a = o.pts[i], b = o.pts[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz;
+      const u = L2 > 1e-9 ? Math.max(0, Math.min(1, ((f.x - a[0]) * dx + (f.z - a[1]) * dz) / L2)) : 0, dd = (a[0] + dx * u - f.x) ** 2 + (a[1] + dz * u - f.z) ** 2;
+      if (dd < bd) { bd = dd; bs = o.cum[i] + u * Math.sqrt(L2); }
+    }
+    const hW = way.hasDeck ? N.deckAt(way, Math.max(0, Math.min(way.len, (f.s * way.len) / (p.len || 1)))) : 0, hO = o.hasDeck ? N.deckAt(o, bs) : 0;
+    return Math.abs(hW - hO) >= SPLIT_FROM;
+  };
+  // which side of us the other carriageway is on: where the two are furthest apart and still close
+  let side = 0, far = 0.5;
+  const REACH = d.hw + sp.hwO + 2 * (KERB_W + PAVE_W) + 3;
+  const dO = frames.map((f) => distPoly(O, f.x, f.z));
+  frames.forEach((f, i) => {
+    if (dO[i] <= far || dO[i] > REACH) return;
+    let bx = 0, bz = 0, bd = Infinity;
+    for (let k = 0; k < O.length - 1; k++) {
+      const a = O[k], b = O[k + 1], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz;
+      const u = L2 > 1e-9 ? Math.max(0, Math.min(1, ((f.x - a[0]) * dx + (f.z - a[1]) * dz) / L2)) : 0;
+      const qx = a[0] + dx * u, qz = a[1] + dz * u, dd = (qx - f.x) ** 2 + (qz - f.z) ** 2;
+      if (dd < bd) { bd = dd; bx = qx; bz = qz; }
+    }
+    const lat = (bx - f.x) * f.nx + (bz - f.z) * f.nz;
+    if (Math.abs(lat) > 0.3) { side = Math.sign(lat); far = dO[i]; }
+  });
+  if (!side) return;
+  const full = (f) => (side > 0 ? f.hwL : f.hwR), key = side > 0 ? 'lmL' : 'lmR';
+  // (measured to the few segments of each line nearest the frame, not the whole of both lines every
+  // time: a mile of dual road is two hundred frames against two hundred segments, forty times over)
+  const nearSeg = (pts, x, z) => { let bi = 0, bd = Infinity; for (let k = 0; k < pts.length - 1; k++) { const a = pts[k], b = pts[k + 1], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz, u = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2)) : 0, dd = (a[0] + dx * u - x) ** 2 + (a[1] + dz * u - z) ** 2; if (dd < bd) { bd = dd; bi = k; } } return bi; };
+  let kO = 0, kM = 0;
+  const g = (f, e) => { const x = f.x + f.nx * side * e, z = f.z + f.nz * side * e; return distPoly(O, x, z, kO - 4, kO + 4) / sp.hwO - distPoly(mine, x, z, kM - 4, kM + 4) / d.hw; };
+  let any = false;
+  frames.forEach((f, i) => {
+    if (dO[i] > REACH || apart(f)) return;
+    kO = nearSeg(O, f.x, f.z); kM = nearSeg(mine, f.x, f.z);
+    let lo = 0, hi = -1;
+    if (g(f, 0) <= 0) hi = 0;
+    else for (let e = 0.4; e <= 40; e += 0.4) { if (g(f, e) <= 0) { lo = e - 0.4; hi = e; break; } }
+    if (hi < 0) return;
+    for (let k = 0; k < 14 && hi > 0; k++) { const m = (lo + hi) / 2; if (g(f, m) <= 0) hi = m; else lo = m; }
+    const lm = hi / (Math.hypot(f.mx, f.mz) || 1);
+    f[key] = Math.min(f[key] ?? Infinity, lm);
+    any = true;
+  });
+  if (!any) return;
+  // a frame exactly where the carriageway becomes its whole width (and where it stops being), so the
+  // edge turns there and not at the frame after
+  const h = (f) => (f[key] === undefined ? Infinity : f[key] + OVER - full(f));
+  for (let i = frames.length - 2; i >= 0; i--) {
+    const a = frames[i], b = frames[i + 1], ha = h(a), hb = h(b);
+    if ((ha < 0) === (hb < 0) || !Number.isFinite(ha) || !Number.isFinite(hb)) continue;
+    const t = -ha / (hb - ha);
+    if (t < 0.02 || t > 0.98) continue;
+    const L = (u, v) => u + (v - u) * t, nl = Math.hypot(L(a.nx, b.nx), L(a.nz, b.nz)) || 1, nx = L(a.nx, b.nx) / nl, nz = L(a.nz, b.nz) / nl;
+    const m = { x: L(a.x, b.x), z: L(a.z, b.z), tx: -nz, tz: nx, nx, nz, mx: L(a.mx, b.mx), mz: L(a.mz, b.mz), s: L(a.s, b.s), hwL: L(a.hwL, b.hwL), hwR: L(a.hwR, b.hwR), v: -1 };
+    for (const k of ['lmL', 'lmR']) if (a[k] !== undefined || b[k] !== undefined) m[k] = L(a[k] ?? 1e6, b[k] ?? 1e6);
+    m[key] = full(m) - OVER;
+    frames.splice(i + 1, 0, m);
+  }
+  let run = null, nrun = null;
+  const runs = p.pinch[side];
+  for (const f of frames) {
+    const hf = h(f), tight = hf < 1e-6;
+    // (narrow: brought in by most of a metre, and so not as wide as its lanes; a lane line stops for that, not for a hand's width)
+    if (hf < -0.8) { if (!nrun) p.narrow.push((nrun = [f.s, f.s])); else nrun[1] = f.s; } else if (nrun) { nrun[1] = f.s; nrun = null; }
+    if (tight) {
+      if (hf < 0) { if (side > 0) f.hwL = Math.max(0, f[key] + OVER); else f.hwR = Math.max(0, f[key] + OVER); }
+      if (!run) run = [f.s, f.s]; else run[1] = f.s;
+    } else if (run) { if (run[1] - run[0] > 0.05) runs.push(run); run = null; }
+  }
+  if (run && run[1] - run[0] > 0.05) runs.push(run);
+  if (sp.lead && runs.length) p.pinchLead = side;
 }
 
 /** bell-mouth between adjacent arms A and B: corner C, arc centre O, tangent points, distances along each arm */
@@ -485,7 +811,37 @@ function prepWay(view, way) {
       if (arm.dir === -1) { f.hwL += E * ramp; f.hwR += X * ramp; } else { f.hwR += E * ramp; f.hwL += X * ramp; }
     }
   }
+  // 7. the nose of a split. Where a two-way road parts into two one-way carriageways the map starts
+  // both from the same node, and each was drawn its whole width from there: for the first 15 m or so
+  // (as long as it takes two 7.3 m carriageways leaving each other at 30 degrees to part) each lay
+  // across the other, its kerb, its footway and its edge line over the other's lanes, and a wedge of
+  // grass came up through the middle as they parted. 997 nodes in the city are one. Each carriageway
+  // is drawn to the line between the two instead (clipToSplit): at the node the pair is exactly the
+  // road it came from, and each widens along that line until it is its own width, where its kerb
+  // begins, and the island's paving between the two kerbs.
+  p.pinch = { 1: [], '-1': [] }; p.narrow = [];
+  const sps = d.oneway && !d.rb ? splitsFor(view, way, frames) : [];
+  for (const sp of sps) clipToSplit(view, p, sp);
+  // 8. and nothing of it is drawn on another road's carriageway (roadMask)
+  p.mask = d.rb ? null : roadMask(view, p, sps.ids || new Set());
   return p;
+}
+
+/**
+ * Where the line at lateral offset off(f) along an arm comes out of its ring's circle of radius R:
+ * { t, pt }, t metres from the ring node along the arm (0 where it is never inside it).
+ */
+function ringCross(p, arm, R, off) {
+  const rb = arm.rb, sN = p.nodeS.get(arm.nid) ?? 0;
+  const at = (t) => { const f = frameAt(p.frames, sN + arm.dir * t), q = offsetPt(f, off(f)); return [q, Math.hypot(q[0] - rb.x, q[1] - rb.z)]; };
+  const maxT = Math.max(0, Math.min(30, arm.dir > 0 ? p.len - sN : sN));
+  let last = -1;
+  for (let t = 0; t <= maxT; t += 0.5) if (at(t)[1] < R) last = t;
+  if (last < 0) return { t: 0, pt: at(0)[0] };
+  let lo = last, hi = Math.min(maxT, last + 0.5);
+  if (at(hi)[1] < R) return { t: hi, pt: at(hi)[0] };
+  for (let k = 0; k < 8; k++) { const m = (lo + hi) / 2; if (at(m)[1] < R) lo = m; else hi = m; }
+  return { t: hi, pt: at(hi)[0] };
 }
 
 /** arc length on a prepared way nearest to a point (projection on the frames) */
@@ -565,7 +921,7 @@ function ringArm(view, rb, way, nid) {
 function wayCuts(view, p) {
   if (p.cuts) return p.cuts;
   const { d, nodeS, frames, len } = p;
-  const c = { asphalt: [], centre: [], edge: { 1: [], '-1': [] }, pave: { 1: [], '-1': [] }, kerb: { 1: [], '-1': [] }, yellow: [], hazards: [], lines: [], caps: [], humps: [] };
+  const c = { asphalt: [], centre: [], edge: { 1: [], '-1': [] }, pave: { 1: [], '-1': [] }, kerb: { 1: [], '-1': [] }, dropped: { 1: [], '-1': [] }, yellow: [], hazards: [], lines: [], caps: [], humps: [] };
   const span = (s, dir, t) => (dir > 0 ? [s, s + t] : [s - t, s]);
   for (const [nid, s] of nodeS) {
     if (view.ringNodeRb.has(nid)) {
@@ -574,9 +930,21 @@ function wayCuts(view, p) {
       const t = arm.trim;
       c.asphalt.push([s - t, s + t]);
       c.centre.push(span(s, arm.dir, arm.trim + (arm.wMax ? arm.Ls + 1.5 : 1)));
-      // a paved ring has its own kerb and pavement arcs: the arm's run up to the ring's outer edge
-      const tp = arm.ringPave ? Math.max(0, t - 0.3) : t + 2;
-      for (const side of [1, -1]) { c.pave[side].push(span(s, arm.dir, tp)); c.kerb[side].push(span(s, arm.dir, tp)); c.edge[side].push(span(s, arm.dir, t + 2)); }
+      // A paved ring has its own kerb and pavement arcs: the arm's run up to the ring's outer edge,
+      // each where it gets there itself (ringCross). They were all stopped where the centre line
+      // gets there, and an arm seldom meets a ring square on: a carriageway of a dual road comes in
+      // at 30 degrees or more, so the kerb and the footway on one side of it ran on across the
+      // ring's lanes for metres, and on the other stopped short of the ring's kerb.
+      const rr = num(arm.rb.r, 15);
+      for (const side of [1, -1]) {
+        const hwf = (f) => (side > 0 ? f.hwL : f.hwR);
+        if (globalThis.__NO_SPLIT_CLIP) { const tp = arm.ringPave ? Math.max(0, t - 0.3) : t + 2; c.pave[side].push(span(s, arm.dir, tp)); c.kerb[side].push(span(s, arm.dir, tp)); c.edge[side].push(span(s, arm.dir, t + 2)); continue; } // (tools: as it was)
+        const tk = ringCross(p, arm, rr, (f) => side * hwf(f)).t;
+        const tf = Math.max(ringCross(p, arm, rr, (f) => side * (hwf(f) + KERB_W)).t, ringCross(p, arm, rr, (f) => side * (hwf(f) + KERB_W + PAVE_W)).t);
+        c.kerb[side].push(span(s, arm.dir, arm.ringPave ? tk : Math.max(tk, t + 2)));
+        c.pave[side].push(span(s, arm.dir, arm.ringPave ? tf : Math.max(tf, t + 2)));
+        c.edge[side].push(span(s, arm.dir, Math.max(tk, t) + 2));
+      }
       c.yellow.push(span(s, arm.dir, FLARE_LEN));
       c.hazards.push({ s, reach: hazardReach(d.limit) });
       continue;
@@ -638,8 +1006,10 @@ function wayCuts(view, p) {
       c.centre.push([s - reach, s + reach]);
       c.yellow.push([s - reach, s + reach]);
       c.hazards.push({ s, reach: hazardReach(d.limit) });
+      // zig-zags stand in for the edge lines (the two were painted through each other, 10 cm apart)
+      for (const side of [1, -1]) c.edge[side].push([s - reach, s + reach]);
     }
-    if (t !== 'unmarked' && t !== 'island') for (const side of [1, -1]) c.kerb[side].push([s - 1.8, s + 1.8]);
+    if (t !== 'unmarked' && t !== 'island') for (const side of [1, -1]) { c.kerb[side].push([s - 1.8, s + 1.8]); c.dropped[side].push([s - 1.8, s + 1.8]); }
   }
   // signal stop lines mapped on the approach (OSM puts the node on the line)
   for (const sg of view.signals) {
@@ -675,6 +1045,16 @@ function wayCuts(view, p) {
       if (!near && run) { c.yellowRuns = c.yellowRuns || []; c.yellowRuns.push(run); run = null; }
     }
     if (run) { c.yellowRuns = c.yellowRuns || []; c.yellowRuns.push(run); }
+  }
+  // the nose of a split (prepWay step 7): no kerb or footway where the carriageway is brought in to
+  // the line between the two, since the other carriageway is what is there; and no lane line, since
+  // it is not yet as wide as its lanes
+  c.pinch = union([...p.narrow, ...(p.mask ? p.mask.lane : [])]);
+  for (const side of [1, -1]) { c.pave[side].push(...p.pinch[side]); c.kerb[side].push(...p.pinch[side]); }
+  // ...and nothing of this road on another's carriageway (prepWay step 8)
+  if (p.mask) {
+    for (const side of [1, -1]) { c.pave[side].push(...p.mask.pave[side]); c.kerb[side].push(...p.mask.kerb[side]); c.edge[side].push(...p.mask.edge[side]); }
+    c.centre.push(...p.mask.lane);
   }
   for (const k of ['asphalt', 'centre', 'yellow']) c[k] = union(c[k]);
   for (const side of [1, -1]) for (const k of ['edge', 'pave', 'kerb']) c[k][side] = union(c[k][side]);
@@ -831,9 +1211,9 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
     }
   };
   /** kerb L-profile over exact runs at lateral offset e on side `side` (+1 left): vertical face toward the road and a 0.15 top */
-  const kerbRuns = (frames, e, side, runs) => {
+  const kerbRuns = (frames, e, side, runs, kw = null) => {
     const K = batch('kerb');
-    const o0 = (f) => (typeof e === 'function' ? e(f) : e) * side, o1 = (f) => ((typeof e === 'function' ? e(f) : e) + KERB_W) * side;
+    const o0 = (f) => (typeof e === 'function' ? e(f) : e) * side, o1 = (f) => ((typeof e === 'function' ? e(f) : e) + (kw ? kw(f) : KERB_W)) * side;
     ribbonRuns(K, frames, side > 0 ? o1 : o0, side > 0 ? o0 : o1, KERB_H, runs, null, inBox);
     for (const [a, b] of runs) {
       const S = samplesBetween(frames, a, b);
@@ -963,7 +1343,13 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       const laneW = d.width / d.lanesF;
       for (let k = 1; k < d.lanesF; k++) {
         const o = d.hw - laneW * k;
-        for (const [a, c] of subtract([[0, p.len]], cuts.asphalt)) dashesAlong(W, frames, a, c, lanePattern(d.limit), o, a, Y_MARK, keepS);
+        for (const [a, c] of subtract([[0, p.len]], union([...cuts.asphalt, ...cuts.pinch]))) dashesAlong(W, frames, a, c, lanePattern(d.limit), o, a, Y_MARK, keepS);
+      }
+      // the nose of a split with no edge lines of its own: a warning line down the line between the
+      // two carriageways, from the road's centre line to the island (one of the two draws it)
+      if (p.pinchLead && !(d.dual || d.link || d.limit >= 50)) {
+        const sd = p.pinchLead;
+        for (const [a, c] of subtract(p.pinch[sd], cuts.asphalt)) dashesAlong(W, frames, a, c, hazardPattern(d.limit), (f) => sd * ((sd > 0 ? f.hwL : f.hwR) - 0.03), a, Y_MARK, keepS);
       }
       if (d.dual || d.link || d.limit >= 50) {
         const wl = edgeWidth(d.limit, true, true), wr = edgeWidth(d.limit, true, false);
@@ -991,7 +1377,10 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       for (const side of [1, -1]) {
         const hw = (f) => (side > 0 ? f.hwL : f.hwR);
         const paveRuns = runsFor(p, cuts.pave[side]);
-        const o0 = (f) => side * (hw(f) + KERB_W), o1 = (f) => side * (hw(f) + KERB_W + PAVE_W);
+        // (lm: the line between this carriageway and the one it has just parted from, where there is one.
+        // The kerb and the footway stop at it, so the island comes to a paved point between two kerbs.)
+        const lm = (f) => (side > 0 ? f.lmL : f.lmR) ?? 1e6, kw = (f) => Math.max(0, Math.min(KERB_W, lm(f) - hw(f)));
+        const o0 = (f) => side * (hw(f) + kw(f)), o1 = (f) => side * Math.max(hw(f) + kw(f), Math.min(hw(f) + KERB_W + PAVE_W, lm(f)));
         ribbonRuns(P, frames, side > 0 ? o1 : o0, side > 0 ? o0 : o1, Y_PAVE, paveRuns, uvWorld, inBox);
         for (const [a, c] of paveRuns) {
           const S = samplesBetween(frames, a, c);
@@ -1000,7 +1389,12 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
             P.wall([offsetPt(S[i], o1(S[i])), offsetPt(S[i + 1], o1(S[i + 1]))], 0, Y_PAVE, side);
           }
         }
-        kerbRuns(frames, hw, side, runsFor(p, cuts.kerb[side]));
+        kerbRuns(frames, hw, side, runsFor(p, cuts.kerb[side]), kw);
+        // a dropped kerb at a crossing is a kerb laid flush, not no kerb: with none, the strip it
+        // stood on was bare ground, a line of grass between the road and the footway at every crossing
+        const flush = subtract(union(cuts.dropped[side]), cuts.pave[side]).map(([a, c]) => [Math.max(0, a), Math.min(p.len, c)]).filter(([a, c]) => c - a > 0.05);
+        const e0 = (f) => side * hw(f), e1 = (f) => side * (hw(f) + kw(f));
+        ribbonRuns(batch('kerb'), frames, side > 0 ? e1 : e0, side > 0 ? e0 : e1, Y_ROAD + 0.015, flush, null, inBox);
       }
     }
     // double yellows at both kerbs through the town centre
@@ -1679,18 +2073,20 @@ function drawCrossing(W, p, s, type) {
     // stripes run along the road, laid across it at 1.2 m pitch
     for (let o = -f.hwR + 0.6; o < f.hwL - 0.3; o += 1.2) stripAlong(W, F, s - depth / 2, s + depth / 2, o, 0.6, Y_MARK);
   } else {
-    for (const side of [-1, 1]) transverse(W, F, s + side * depth / 2, -f.hwR + 0.1, f.hwL - 0.1, 0.1, Y_MARK);
+    for (const side of [-1, 1]) { const q = frameAt(F, s + side * depth / 2); transverse(W, F, q.s, -q.hwR + 0.1, q.hwL - 0.1, 0.1, Y_MARK); }
   }
   const lineOff = depth / 2 + (type === 'zebra' ? 1.6 : 2.0);
   for (const dirT of d.oneway ? [1] : [1, -1]) {
     // give-way / stop line across the approach half (driver's left of travel is the frame's left for dirT = +1)
-    const sl = s - dirT * lineOff;
-    const o1 = dirT > 0 ? f.hwL - 0.1 : -(f.hwR - 0.1);
-    if (type === 'zebra') transverseDashes(W, F, sl, d.oneway ? -(f.hwR - 0.1) : 0, o1, PATTERNS.zebra_give_way.w, 0.5, 0.5, Y_MARK);
-    else transverse(W, F, sl, d.oneway ? -(f.hwR - 0.1) : 0, o1, PATTERNS.stop_line_1001.w, Y_MARK);
+    const sl = s - dirT * lineOff, q = frameAt(F, sl); // (the width the road is at the line: on a flare or by a split, not what it is at the crossing)
+    const o1 = dirT > 0 ? q.hwL - 0.1 : -(q.hwR - 0.1);
+    if (type === 'zebra') transverseDashes(W, F, sl, d.oneway ? -(q.hwR - 0.1) : 0, o1, PATTERNS.zebra_give_way.w, 0.5, 0.5, Y_MARK);
+    else transverse(W, F, sl, d.oneway ? -(q.hwR - 0.1) : 0, o1, PATTERNS.stop_line_1001.w, Y_MARK);
   }
   // zig-zags on both kerbs (and the centre on wide roads), both approaches, from the line outward
-  const offs = [f.hwL - 0.4, -(f.hwR - 0.4)];
+  // (each along its own edge as the edge runs: laid at the offset the edge had at the crossing, a
+  // zig-zag by a split or on a flare ran off across the other carriageway or out over the kerb)
+  const offs = [(q) => q.hwL - 0.4, (q) => -(q.hwR - 0.4)];
   if (d.width > 6 && !d.oneway) offs.push(d.centreOff);
   for (const o of offs) for (const dirZ of [-1, 1]) {
     const s0 = s + dirZ * lineOff;
@@ -1863,17 +2259,24 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
     const fe = frameAt(a.p.frames, a.sN + a.dir * a.trim);
     const cl = offsetPt(fe, fe.hwL), cr = offsetPt(fe, -fe.hwR);
     const leftCorner = a.dir === -1 ? cr : cl, rightCorner = a.dir === -1 ? cl : cr; // the arm's own left / right
-    const nx = a.az, nz = -a.ax; // leftOf(arm)
-    const cut = (pad, list) => {
-      const l = [leftCorner[0] + nx * pad, leftCorner[1] + nz * pad], rr = [rightCorner[0] - nx * pad, rightCorner[1] - nz * pad];
+    // (the ring's kerb gives way to the arm between the two points the arm's own kerb lines reach it
+    // at, and its footway between where they cross the footway's band: the same points the arm's
+    // kerbs and footways are run up to, wayCuts. Taken from the arm's two corners where its centre
+    // line reaches the ring, an arm coming in at an angle had the ring's kerb across one side of its
+    // mouth and a gap in it beside the other.)
+    const cut = (R, list, margin) => {
+      const l = ringCross(a.p, a, R, (f) => f.hwL).pt, rr = ringCross(a.p, a, R, (f) => -f.hwR).pt;
       const a0 = angleOf(rr);
       let da = angleOf(l) - a0; while (da > Math.PI) da -= TAU; while (da < -Math.PI) da += TAU;
-      const margin = 0.25 / r;
       list.push(...wrapInterval(Math.min(a0, a0 + da) - margin, Math.max(a0, a0 + da) + margin, TAU, true));
+      return [rr, l];
     };
-    cut(0, kerbCuts);
-    cut(a.d.pave ? KERB_W + PAVE_W : 0, paveCuts);
-    armGeom.set(a, { fe, cl, cr, leftCorner, rightCorner });
+    const [xr, xl] = cut(r, kerbCuts, 0.02 / r);
+    cut(r, paveCuts, 0.02 / r); cut(r + KERB_W + PAVE_W, paveCuts, 0.02 / r);
+    // the mouth's own corners: where each edge reaches the ring, if that is nearer the ring than where the ribbon stops
+    const tl = ringCross(a.p, a, r, (f) => f.hwL).t, tr = ringCross(a.p, a, r, (f) => -f.hwR).t;
+    const mL = tl < a.trim ? xl : cl, mR = tr < a.trim ? xr : cr;
+    armGeom.set(a, { fe, cl, cr, leftCorner, rightCorner, mouthLeft: a.dir === -1 ? mR : mL, mouthRight: a.dir === -1 ? mL : mR });
   }
   const kerbRuns = subtract([[0, TAU]], union(kerbCuts)), paveRuns = subtract([[0, TAU]], union(paveCuts));
   const K = batch('kerb');
@@ -1881,11 +2284,12 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
   if (paveRing) for (const [a0, a1] of paveRuns) batch('paving').ring(cx, cz, r + KERB_W, r + KERB_W + PAVE_W, a0, a1, Y_PAVE, null, uvWorld);
   for (const a of arms) {
     const { p, d, dir, sN, trim } = a;
-    const { fe, leftCorner, rightCorner } = armGeom.get(a);
-    // cap between the arm's trimmed end and the ring's outer edge
-    const aR = angleOf(rightCorner);
-    let da = angleOf(leftCorner) - aR; while (da > Math.PI) da -= TAU; while (da < -Math.PI) da += TAU;
-    batch(matKey).poly([rightCorner, ...arcPts(r, aR, aR + da), leftCorner], Y_ROAD, uvWorld);
+    const { fe, leftCorner, rightCorner, mouthLeft, mouthRight } = armGeom.get(a);
+    // cap between the arm's trimmed end and the ring's outer edge (out to where each of its edges reaches the ring: its kerb runs that far)
+    const aR = angleOf(mouthRight);
+    let da = angleOf(mouthLeft) - aR; while (da > Math.PI) da -= TAU; while (da < -Math.PI) da += TAU;
+    const capPts = [rightCorner, mouthRight, ...arcPts(r, aR, aR + da), mouthLeft, leftCorner].filter((q, i, A) => !i || Math.hypot(q[0] - A[i - 1][0], q[1] - A[i - 1][1]) > 0.01);
+    batch(matKey).poly(capPts, Y_ROAD, uvWorld);
     if (!a.isEntry) continue;
     // entry give-way line 1003.1 along the ring's outer edge across the entry half
     const entryHw = dir === -1 ? fe.hwL : fe.hwR;
@@ -1941,16 +2345,20 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
         const hw = dir === -1 ? f.hwL : f.hwR;
         const inner = a.wMax ? a.wMax * Math.max(0, 1 - (back - trim - 0.6) / a.Ls) + 0.3 : 0;
         // lane 0 = nearside (kerb side): one-way counts from the way's left edge, two-way from the kerb inward
-        const o = d.oneway ? hw - (hw * 2 * (k + 0.5)) / a.markLanes : entrySign * (inner + ((hw - inner) * (a.markLanes - k - 0.5)) / a.markLanes);
-        return { f, pt: offsetPt(f, o), laneW: d.oneway ? (hw * 2) / a.markLanes : (hw - inner) / a.markLanes };
+        const o = d.oneway ? f.hwL - ((f.hwL + f.hwR) * (k + 0.5)) / a.markLanes : entrySign * (inner + ((hw - inner) * (a.markLanes - k - 0.5)) / a.markLanes);
+        // (ok: the way reaches that far back, and is as wide there as its lanes. An arm shorter than
+        // 50 m had its far arrows painted at its other end, and one that has only just parted from
+        // the other carriageway is a lane wide where two arrows were laid side by side.)
+        const sA = sLine + dir * back, ok = sA > 1.5 && sA < p.len - 1.5 && (!d.oneway || f.hwL + f.hwR >= d.width - 0.3);
+        return { f, pt: offsetPt(f, o), laneW: d.oneway ? (f.hwL + f.hwR) / a.markLanes : (hw - inner) / a.markLanes, ok };
       };
       for (let k = 0; k < a.markLanes; k++) {
         for (const back of [20, 50]) {
-          const { f, pt } = laneCentre(back, k);
-          laneArrow(kinds[k] || 'ahead', limit, pt[0], pt[1], -dir * f.tx, -dir * f.tz);
+          const { f, pt, ok } = laneCentre(back, k);
+          if (ok) laneArrow(kinds[k] || 'ahead', limit, pt[0], pt[1], -dir * f.tx, -dir * f.tz);
         }
         const text = dests[k];
-        if (text) {
+        if (text && laneCentre(12, k).ok) {
           const { f, pt, laneW } = laneCentre(12, k);
           wordDecal('lane_destination_1035', text, limit, pt[0], pt[1], -dir * f.tx, -dir * f.tz, laneW - 0.6);
         }
