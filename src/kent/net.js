@@ -467,13 +467,13 @@ export class RoadNet {
     // NOT (most OSM "bridge" ways are these, and on a flat map they would otherwise become 6 m
     // walls — the thing that made the roads feel un-smooth). So a bridge gets a deck ONLY where one
     // of its segments actually crosses a drivable way on a lower layer.
-    const crossesLower = (w) => {
+    const crossesLower = (w, under = null) => {
       const L = w.layer || 0;
       for (let i = 0; i < w.pts.length - 1; i++) {
         const a = w.pts[i], b = w.pts[i + 1];
         const cands = this.grid.query(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]));
         for (const { way: o, i: j } of cands) {
-          if (o === w || (o.layer || 0) >= L || (o.bridge && !o.tunnel)) continue; // the road beneath must be at grade
+          if (o === w || (o.layer || 0) >= L || (o.bridge && !o.tunnel) || (under && !under.test(o.cls))) continue; // the road beneath must be at grade
           const c = o.pts[j], d = o.pts[j + 1];
           if (segCross(a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1])) return true;
         }
@@ -489,7 +489,10 @@ export class RoadNet {
     const DECKS = /^(motorway|trunk|primary)(_link)?$/;
     const decks = [];
     for (const w of this.ways.values()) {
-      w.deckH = DECKS.test(w.cls) && w.bridge && !w.tunnel && (w.layer || 0) > 0 && crossesLower(w) ? DECK * Math.min(3, w.layer) : 0;
+      // ...unless what it crosses is itself a motorway or an A-road: then it is an overbridge, not a span
+      // over a river, and left flat it met the road beneath it at grade, a lane across a motorway (24 of
+      // them in the city: Fairy Lane over the M60, V7 Saxon Street 1.4 m under the A5 climbing beside it)
+      w.deckH = w.bridge && !w.tunnel && (w.layer || 0) > 0 && (DECKS.test(w.cls) ? crossesLower(w) : crossesLower(w, DECKS)) ? DECK * Math.min(3, w.layer) : 0;
       w.span = null;
       if (w.deckH) decks.push(w);
     }
@@ -569,10 +572,15 @@ export class RoadNet {
         const tx = q[0] - q0[0], tz = q[1] - q0[1], tl = hypot(tx, tz) || 1;
         let near = Infinity, h = 0;
         for (const { way: m, i } of this.grid.near(p[0], p[1], 18)) {
-          if (m === w || isLink(m) || m.rb) continue;
+          // (a roundabout's ring too: a slip road that runs in alongside the ring before it joins was a
+          // straight climb to the ring's node while the ring beside it came down to meet it, 1.5 m apart
+          // with nothing between them, at Ansty Interchange in Coventry)
+          if (m === w || isLink(m)) continue;
           const a = m.pts[i], b = m.pts[i + 1], [t, px, pz] = projSeg(a[0], a[1], b[0], b[1], p[0], p[1]);
           const dc = hypot(p[0] - px, p[1] - pz), sl = hypot(b[0] - a[0], b[1] - a[1]) || 1;
-          if (dc >= w.halfW + m.halfW + 0.5 || dc >= near) continue;
+          // (a ring is drawn out to its own radius, not to its way's width: it touches where the slip road's edge reaches it)
+          const rbo = m.rb ? this.rbAt(p[0], p[1], w.halfW + 0.5) : null;
+          if ((rbo ? false : dc >= w.halfW + m.halfW + 0.5) || dc >= near) continue;
           if (Math.abs((tx * (b[0] - a[0]) + tz * (b[1] - a[1])) / (tl * sl)) < 0.87) continue; // crossing it, not beside it
           near = dc; h = m.hasDeck ? this.deckAt(m, m.cum[i] + t * sl) : 0;
         }

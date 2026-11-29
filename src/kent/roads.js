@@ -1631,8 +1631,19 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       return (x, z) => (up.has(ck(x, z)) ? N.deckBlend(x, z, 0, segsAt(x, z)) : 0);
     }
     if (owner.nid != null) {
+      // (asked from the height of the arm the point is nearest, not the node's: where two arms leave at a
+      // narrow angle, a road and its slip road, the junction's tarmac runs 50 m on between them, and
+      // asked from the node's height it stayed on the ground under both of them as they climbed:
+      // Kingsway in Manchester, 1.4 m)
       const info = nodeInfo(view, owner.nid), ref = N.nodeDeck?.get(owner.nid) || 0;
-      return up.has(ck(info.x, info.z)) ? (x, z) => (up.has(ck(x, z)) ? N.deckBlend(x, z, ref, segsAt(x, z)) : 0) : null;
+      if (!up.has(ck(info.x, info.z)) && !info.arms.some((a) => a.way.hasDeck)) return null;
+      const arms = info.arms.filter((a) => a.way?.pts).map((a) => prepWay(view, a.way));
+      const armAt = (x, z) => {
+        let bd = Infinity, h = ref;
+        for (const p of arms) { const q = sNearest(p, x, z); if (q.dist < bd) { bd = q.dist; h = p.way.hasDeck ? N.deckAt(p.way, q.s) : 0; } }
+        return h;
+      };
+      return (x, z) => (up.has(ck(x, z)) ? N.deckBlend(x, z, armAt(x, z), segsAt(x, z)) : 0);
     }
     if (owner.rb) {
       const rb = owner.rb, ring = (rb.ringWays || []).map((id) => view.ways.get(id)).filter(Boolean);
@@ -1677,6 +1688,80 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
     });
   }
 
+  // ---- one surface where two pieces of road lie on each other ----
+  // Each owner is lifted by its own sum: a way's ribbon at vertices 6 m apart and straight between
+  // them, a junction's patch at its own vertices, a ring's from its own lanes. Where two of them lie
+  // on each other a few centimetres apart (meant to be one road: under SNAP of each other) the one
+  // drawn later ends in a step on the other: 4 to 13 cm at every junction along a ramp (2,000 of
+  // them in the city, the length of Walton Vale in Liverpool), 0.3 m where a slip road runs in under
+  // a roundabout's edge. So the lesser piece is laid on the greater where they overlap: a slip road
+  // or an arm on the ring it joins, and a junction's patch on the arms it joins.
+  if (up.size) {
+    const SNAP = 0.45, RANK_RB = 2, RANK_WAY = 1, RANK_NODE = 0, HS = 4;
+    const TOP = (key) => /Top$|^asphalt/.test(key) || /^apron:/.test(key);
+    const rankOf = (o) => (!o ? -1 : o.rb ? RANK_RB : o.p ? RANK_WAY : o.nid != null ? RANK_NODE : -1);
+    // the vertex ranges each marker owns, in each batch
+    const ranges = (k) => {
+      const { at } = marks[k], next = marks[k + 1].at, out = [];
+      for (const [gb, from] of at) out.push([gb, from, next.get(gb) ?? gb.n]);
+      for (const [gb, to] of next) if (!at.has(gb)) out.push([gb, 0, to]);
+      return out;
+    };
+    // the triangles of every piece at a rank, hashed by 4 m cell: [ax, ay, az, bx, by, bz, cx, cy, cz]
+    const trisOf = (rank) => {
+      const h = new Map();
+      for (let k = 0; k < marks.length - 1; k++) {
+        if (rankOf(marks[k].owner) !== rank || !marks[k].lift) continue;
+        const m = marks[k], nx = marks[k + 1];
+        for (const [key, gb] of Object.entries(B)) {
+          if (!TOP(key) || key.startsWith('apron:') || !nx.ix.has(gb)) continue;
+          const P = gb.pos;
+          for (let i = m.ix.get(gb) ?? 0, e = nx.ix.get(gb); i < e; i += 3) {
+            const a = gb.idx[i] * 3, c = gb.idx[i + 1] * 3, d = gb.idx[i + 2] * 3;
+            const t = [P[a], P[a + 1], P[a + 2], P[c], P[c + 1], P[c + 2], P[d], P[d + 1], P[d + 2]];
+            for (let gx = Math.floor(Math.min(t[0], t[3], t[6]) / HS); gx <= Math.floor(Math.max(t[0], t[3], t[6]) / HS); gx++) for (let gz = Math.floor(Math.min(t[2], t[5], t[8]) / HS); gz <= Math.floor(Math.max(t[2], t[5], t[8]) / HS); gz++) {
+              const kk = gx * 100003 + gz; let l = h.get(kk); if (!l) h.set(kk, (l = [])); l.push(t);
+            }
+          }
+        }
+      }
+      return h;
+    };
+    // the height of the greater piece at a point, nearest to y and within SNAP of it (null if none)
+    // (and just past its edge, within REACH, the plane of its nearest triangle carried out to the point:
+    // a junction's corner beyond an arm's kerb line is lifted by a sum of its own, a few centimetres
+    // off the arm, and the triangle between it and the vertex laid on the arm was that much askew)
+    const REACH = 0.001; // (on it, give or take a millimetre: carried any further out it was worse, 41 steps to 52 on Walton Vale)
+    const onto = (h, x, z, y) => {
+      let best = null, bd = SNAP, bOut = Infinity;
+      const seen = new Set();
+      for (let gx = -1; gx <= 1; gx++) for (let gz = -1; gz <= 1; gz++) for (const t of h.get((Math.floor(x / HS) + gx) * 100003 + Math.floor(z / HS) + gz) || []) {
+        if (seen.has(t)) continue; seen.add(t);
+        const D = (t[5] - t[8]) * (t[0] - t[6]) + (t[6] - t[3]) * (t[2] - t[8]);
+        if (Math.abs(D) < 1e-12) continue;
+        const u = ((t[5] - t[8]) * (x - t[6]) + (t[6] - t[3]) * (z - t[8])) / D, v = ((t[8] - t[2]) * (x - t[6]) + (t[0] - t[6]) * (z - t[8])) / D, w = 1 - u - v;
+        // how far outside the triangle the point is (0 inside), roughly: by the most negative barycentric times the triangle's size
+        const out = Math.max(0, -Math.min(u, v, w)) * Math.sqrt(Math.abs(D));
+        if (out > REACH || out > bOut + 1e-6) continue;
+        const ty = u * t[1] + v * t[4] + w * t[7], dd = Math.abs(ty - y);
+        if (dd >= SNAP) continue;
+        if (out < bOut - 1e-6 || dd < bd) { bOut = out; bd = dd; best = ty; }
+      }
+      return best;
+    };
+    for (const [lesser, greater] of [[RANK_WAY, RANK_RB], [RANK_NODE, RANK_WAY], [RANK_NODE, RANK_RB]]) {
+      const h = trisOf(greater);
+      if (!h.size) continue;
+      for (let k = 0; k < marks.length - 1; k++) {
+        if (rankOf(marks[k].owner) !== lesser || !marks[k].lift) continue;
+        for (const [gb, from, to] of ranges(k)) {
+          const key = Object.keys(B).find((kk) => B[kk] === gb);
+          if (!key || !TOP(key)) continue;
+          for (let i = from; i < to; i++) { const y = onto(h, gb.pos[i * 3], gb.pos[i * 3 + 2], gb.pos[i * 3 + 1]); if (y != null) gb.pos[i * 3 + 1] = y + (key.startsWith('apron:') ? -0.005 : 0); }
+        }
+      }
+    }
+  }
   const tStruct = (typeof performance !== 'undefined' ? performance : Date).now();
   // ---- structures: what a raised road stands on, and what keeps a car on it ----
   // A lifted road was a sheet of tarmac in the air: from its own carriageway the edge line was the
