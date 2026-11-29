@@ -915,7 +915,10 @@ function prepWay(view, way) {
         // (by the whole of each road as drawn, footways too: a raised footway over a lane hung its wall in the lane)
         const dO = descOf(view, o), padS = d.pave ? KERB_W + PAVE_W : 0, padO = dO.pave ? KERB_W + PAVE_W : 0, hwO = dO.hw + padO;
         const dist = Math.hypot(px - f.x, pz - f.z);
-        if (d.hw + padS + hwO - dist <= 0.05 || Math.abs((f.tx * ex + f.tz * ez) / (Math.sqrt(L2) || 1)) < 0.87) continue;
+        // (running together, not across: within 53 degrees. Asked within 30, a road that meets another at
+        // an angle as it climbs, Ten Perch Road into Wincheap in Canterbury and Chester Road's slip road in
+        // Manchester, lay across it 0.6 to 0.8 m apart with nothing between: 15 of the 60 steps of 15 cm or more)
+        if (d.hw + padS + hwO - dist <= 0.05 || Math.abs((f.tx * ex + f.tz * ez) / (Math.sqrt(L2) || 1)) < 0.6) continue;
         const dh = Math.abs(h - hAt(o, o.cum[i] + t * Math.sqrt(L2)));
         if (dh < SPLIT_FROM || dh >= OVERHANG) continue;
         const k = Math.min(1, (dh - SPLIT_FROM) / (SPLIT_FULL - SPLIT_FROM)), e = Math.max(0.6 + padS, (dist + d.hw + padS - hwO) / 2) - padS;
@@ -956,6 +959,127 @@ function prepWay(view, way) {
   // 8. and nothing of it is drawn on another road's carriageway (roadMask)
   p.mask = d.rb ? null : roadMask(view, p, sps.ids || new Set());
   return p;
+}
+
+/**
+ * The bell mouth on one side of an arm where it meets its roundabout (side 1: the way's left edge,
+ * -1: its right). An arm's kerb met the ring's in a square corner. The corner is now a circle of
+ * radius rf touching both the arm's edge and the ring's outer edge, as the corners of a junction
+ * are: { u, rf, P0, TA, TB, O } where P0 is the square corner, TA where the curve leaves the arm's
+ * edge, u metres on along the arm from where its edge's own run stops (wayCuts), and TB where it
+ * meets the ring. None (u 0) where the arm runs in along the ring, where it is still climbing to the
+ * ring at another height, where the curve would lie over another road, or where it would reach more
+ * than half way to the next arm's mouth: 555 of the 3,316 sides of an arm in the city have one.
+ */
+const NO_FILLET = { u: 0 };
+function ringFillet(view, p, arm, side) {
+  const memo = p.ringFil || (p.ringFil = new Map()), mk = `${arm.nid}:${side}`;
+  if (memo.has(mk)) return memo.get(mk);
+  let out = NO_FILLET;
+  memo.set(mk, out);
+  const rb = arm.rb, r = num(rb.r, 15), sN = p.nodeS.get(arm.nid) ?? 0, TAU = 2 * Math.PI;
+  const off = (f) => (side > 0 ? f.hwL : -f.hwR);
+  const c0 = ringCross(p, arm, r, off), f0 = frameAt(p.frames, sN + arm.dir * c0.t);
+  const tx = arm.dir * f0.tx, tz = arm.dir * f0.tz, nx = side * f0.nx, nz = side * f0.nz; // out along the arm, and out of its side
+  const cx = rb.x, cz = rb.z, angOf = (q) => Math.atan2(q[1] - cz, q[0] - cx), wrap = (a) => ((a % TAU) + TAU) % TAU;
+  // the square corner: where this edge meets the ring. An arm that comes in at an angle has one edge
+  // outside the ring all the way to its node, and its corner is back behind the node, on the line of
+  // that edge carried on (it had no bell mouth on that side at all, half the arms in the city)
+  let P0 = c0.pt, back = 0;
+  {
+    const ex = P0[0] - cx, ez = P0[1] - cz, b = ex * tx + ez * tz, c = ex * ex + ez * ez - r * r;
+    if (c > 1e-6) {
+      const disc = b * b - c;
+      if (disc < 0) return out;
+      const v1 = -b - Math.sqrt(disc), v2 = -b + Math.sqrt(disc), v = v2 <= 0 ? v2 : v1;
+      if (!(v <= 0) || v < -8) return out;
+      back = v; P0 = [P0[0] + tx * v, P0[1] + tz * v];
+    }
+  }
+  // how far round the ring it may reach: half way to the next arm's mouth that way (so two bell
+  // mouths between the same two arms meet at most in the middle, and never lie over each other)
+  const mouths = ringMouths(view, rb), own = `${p.way.id}:${arm.nid}`, aP = angOf(P0);
+  const room = (sg) => {
+    let best = Infinity;
+    for (const m of mouths) {
+      if (m.key === own) continue;
+      for (const e of [m.a0, m.a1]) { const d = wrap((e - aP) * sg); if (d < best) best = d; }
+      if (wrap((m.a0 - aP) * sg) > wrap((m.a1 - aP) * sg)) best = 0; // (P0 inside another's mouth)
+    }
+    return best;
+  };
+  const N = view.net, heightAt = (w, sp) => (w.hasDeck && N?.deckAt ? N.deckAt(w, Math.max(0, Math.min(w.len, (sp * w.len) / (p.len || 1)))) : 0);
+  const ringHeightAt = (x, z) => {
+    let bd = Infinity, h = 0;
+    for (const id of rb.ringWays || []) {
+      const w = view.ways.get(id);
+      if (!w || !w.pts) continue;
+      const q = sNearest(prepWay(view, w), x, z), pw = prepWay(view, w);
+      if (q.dist < bd) { bd = q.dist; h = w.hasDeck && N?.deckAt ? N.deckAt(w, (q.s * w.len) / (pw.len || 1)) : 0; }
+    }
+    return h;
+  };
+  const armLen = arm.dir > 0 ? p.len - sN : sN;
+  for (const rf of [Math.min(8, filletRadius(arm.d || descOf(view, p.way))), 4, 2.5]) {
+    // O is rf out from the arm's edge and rf out from the ring's: on the line beside the edge, where it is r + rf from the centre
+    const Dx = P0[0] + nx * rf - cx, Dz = P0[1] + nz * rf - cz, b = Dx * tx + Dz * tz, c = Dx * Dx + Dz * Dz - (r + rf) * (r + rf), disc = b * b - c;
+    if (disc < 0) continue;
+    const u = -b + Math.sqrt(disc);
+    if (!(u > 0.3) || u > 2.5 * rf) continue; // (an arm running in along the ring: no corner to round)
+    const ue = c0.t + back + u; // from where the edge's own run is stopped (wayCuts) to where the curve leaves it
+    if (ue - c0.t < 0.3 || ue > armLen - 1) continue;
+    const O = [P0[0] + tx * u + nx * rf, P0[1] + tz * u + nz * rf], TA = [P0[0] + tx * u, P0[1] + tz * u];
+    const k = r / (r + rf), TB = [cx + (O[0] - cx) * k, cz + (O[1] - cz) * k];
+    let dB = angOf(TB) - aP; while (dB > Math.PI) dB -= TAU; while (dB < -Math.PI) dB += TAU;
+    if (Math.abs(dB) > room(Math.sign(dB) || 1) / 2 - 0.02) continue;
+    // (nor where the arm is still climbing to the ring: at a different height from it, the corner was a sheet tilted between the two)
+    if (Math.abs(heightAt(p.way, sN + arm.dir * ue) - ringHeightAt(TB[0], TB[1])) > 0.3) continue;
+    // (nor over another road, anywhere in it: laid over one beside it at another height, the two met in a step, 125 of them)
+    const cand = { u: ue - c0.t, rf, P0, TA, TB, O }, arc = filletArc(cand), inside = [];
+    for (const q of arc.slice(1, -1)) for (const kk of [0.25, 0.5, 0.75, 1]) inside.push([P0[0] + (q[0] - P0[0]) * kk, P0[1] + (q[1] - P0[1]) * kk]);
+    if (inside.some(([x, z]) => onOtherRoad(view, p.way, x, z, -0.3))) continue;
+    out = cand;
+    break;
+  }
+  memo.set(mk, out);
+  return out;
+}
+
+/** each arm's mouth on its ring, by angle at the ring's outer edge: { key: 'way:node', a0, a1 } going the positive way from a0 to a1 */
+const MOUTHS = new WeakMap();
+function ringMouths(view, rb) {
+  if (MOUTHS.has(rb)) return MOUTHS.get(rb);
+  const out = [], r = num(rb.r, 15), seen = new Set(), angOf = (q) => Math.atan2(q[1] - rb.z, q[0] - rb.x);
+  for (const nid of new Set([...(rb.ringNodes || []), ...(rb.arms || []).map((a) => a.node)])) {
+    const n = view.nodes.get(nid);
+    if (!n) continue;
+    for (const wid of n.wayIds || []) {
+      const w = view.ways.get(wid);
+      if (!w || !w.pts || view.ringWayRb.get(wid) || seen.has(`${wid}:${nid}`)) continue;
+      seen.add(`${wid}:${nid}`);
+      const ap = prepWay(view, w), a = ap.ringArms.find((x) => x.nid === nid);
+      if (!a) continue;
+      const l = angOf(ringCross(ap, a, r, (f) => f.hwL).pt), rr = angOf(ringCross(ap, a, r, (f) => -f.hwR).pt);
+      let da = l - rr; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+      const m = 0.6 / r; // (and a little either side: its kerb's end)
+      out.push(da >= 0 ? { key: `${wid}:${nid}`, a0: rr - m, a1: rr + da + m } : { key: `${wid}:${nid}`, a0: l - m, a1: l - da + m });
+    }
+  }
+  MOUTHS.set(rb, out);
+  return out;
+}
+
+/** is (x, z) inside the carriageway of a road other than `way` and the roundabouts' rings, `inset` m or more in from its edge */
+function onOtherRoad(view, way, x, z, inset) {
+  for (const { way: w, i } of view.net.grid.near(x, z, 16)) {
+    if (w === way || w.id === way.id || view.ringWayRb.get(w.id)) continue;
+    const lim = descOf(view, w).hw - inset;
+    if (lim <= 0) continue;
+    const a = w.pts[i], c = w.pts[i + 1], dx = c[0] - a[0], dz = c[1] - a[1], L2 = dx * dx + dz * dz;
+    const t = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2)) : 0;
+    if (Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z) < lim) return true;
+  }
+  return false;
 }
 
 /**
@@ -1070,8 +1194,10 @@ function wayCuts(view, p) {
       for (const side of [1, -1]) {
         const hwf = (f) => (side > 0 ? f.hwL : f.hwR);
         if (globalThis.__NO_SPLIT_CLIP) { const tp = arm.ringPave ? Math.max(0, t - 0.3) : t + 2; c.pave[side].push(span(s, arm.dir, tp)); c.kerb[side].push(span(s, arm.dir, tp)); c.edge[side].push(span(s, arm.dir, t + 2)); continue; } // (tools: as it was)
-        const tk = ringCross(p, arm, rr, (f) => side * hwf(f)).t;
-        const tf = Math.max(ringCross(p, arm, rr, (f) => side * (hwf(f) + KERB_W)).t, ringCross(p, arm, rr, (f) => side * (hwf(f) + KERB_W + PAVE_W)).t);
+        // (out to where the bell mouth on this side leaves the arm's edge, ringFillet)
+        const bell = ringFillet(view, p, arm, side).u;
+        const tk = ringCross(p, arm, rr, (f) => side * hwf(f)).t + bell;
+        const tf = Math.max(ringCross(p, arm, rr, (f) => side * (hwf(f) + KERB_W)).t, ringCross(p, arm, rr, (f) => side * (hwf(f) + KERB_W + PAVE_W)).t) + bell;
         c.kerb[side].push(span(s, arm.dir, arm.ringPave ? tk : Math.max(tk, t + 2)));
         c.pave[side].push(span(s, arm.dir, arm.ringPave ? tf : Math.max(tf, t + 2)));
         c.edge[side].push(span(s, arm.dir, Math.max(tk, t) + 2));
@@ -1688,7 +1814,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
   }
 
   // ---- roundabouts whose centre is in this tile ----
-  for (const rb of cell.rbs) { mark({ rb }); drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWorld, mats, extraObjects, roads, groundY }); }
+  for (const rb of cell.rbs) { mark({ rb }); drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWorld, mats, extraObjects, roads, groundY, mark }); }
   mark(null);
 
   // ---- dual carriageway reservations + barriers ----
@@ -1784,6 +1910,16 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       };
       return (x, z) => (up.has(ck(x, z)) ? N.deckBlend(x, z, armAt(x, z), segsAt(x, z)) : 0);
     }
+    if (owner.fil) {
+      // a bell mouth between an arm and its ring: the arm's height along the arm's edge, the ring's along the ring's, and between them by how near each is
+      const la = liftOf({ p: owner.fp }), lb = liftOf({ rb: owner.rb });
+      if (!la && !lb) return null;
+      const { P0, TA } = owner.fil, rb = owner.rb, r = num(rb.r, 15), ex = TA[0] - P0[0], ez = TA[1] - P0[1], L = Math.hypot(ex, ez) || 1;
+      return (x, z) => {
+        const dA = Math.abs(((x - P0[0]) * ez - (z - P0[1]) * ex) / L), dB = Math.abs(Math.hypot(x - rb.x, z - rb.z) - r), w = dA + dB < 1e-6 ? 0.5 : dB / (dA + dB);
+        return (la ? la(x, z) : 0) * w + (lb ? lb(x, z) : 0) * (1 - w);
+      };
+    }
     if (owner.rb) {
       const rb = owner.rb, ring = (rb.ringWays || []).map((id) => view.ways.get(id)).filter(Boolean);
       if (!ring.some((w) => w.hasDeck) && !up.has(ck(rb.x, rb.z))) return null;
@@ -1836,9 +1972,12 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
   // a roundabout's edge. So the lesser piece is laid on the greater where they overlap: a slip road
   // or an arm on the ring it joins, and a junction's patch on the arms it joins.
   if (up.size) {
-    const SNAP = 0.45, RANK_RB = 2, RANK_WAY = 1, RANK_NODE = 0, HS = 4;
+    // (a slip road is the lesser of a way and the road it runs in beside: a roundabout drawn as roads
+    // of its own and not as a ring, Stump Cross at the M62, took its slip road's edge 0.4 m over it)
+    const SNAP = 0.45, RANK_RB = 3, RANK_WAY = 2, RANK_LINK = 1, RANK_NODE = 0, HS = 4;
     const TOP = (key) => /Top$|^asphalt/.test(key) || /^apron:/.test(key);
-    const rankOf = (o) => (!o ? -1 : o.rb ? RANK_RB : o.p ? RANK_WAY : o.nid != null ? RANK_NODE : -1);
+    const isLink = (w) => !!w.link || /_link$/.test(w.cls || '');
+    const rankOf = (o) => (!o ? -1 : o.rb ? RANK_RB : o.p ? (isLink(o.p.way) ? RANK_LINK : RANK_WAY) : o.nid != null ? RANK_NODE : -1);
     // the vertex ranges each marker owns, in each batch
     const ranges = (k) => {
       const { at } = marks[k], next = marks[k + 1].at, out = [];
@@ -1888,7 +2027,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       }
       return best;
     };
-    for (const [lesser, greater] of [[RANK_WAY, RANK_RB], [RANK_NODE, RANK_WAY], [RANK_NODE, RANK_RB]]) {
+    for (const [lesser, greater] of [[RANK_LINK, RANK_WAY], [RANK_LINK, RANK_RB], [RANK_WAY, RANK_RB], [RANK_NODE, RANK_LINK], [RANK_NODE, RANK_WAY], [RANK_NODE, RANK_RB]]) {
       const h = trisOf(greater);
       if (!h.size) continue;
       for (let k = 0; k < marks.length - 1; k++) {
@@ -2092,8 +2231,21 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       // the parapet: a bridge way draws its own; none across an abutment, none where a road at this height is within 1.5 m, none for a low drop
       // (a barrier where the drop is PARAPET_FROM or more, to the ground or to the road below: on the line
       // between two roads split apart above, and along a ramp; none on a bridge, which draws its own)
-      const drop = Math.min(y1 - Math.max(0, bot1), y2 - Math.max(0, bot2));
-      if (span || beyond || (over ? Math.min(y1, y2) : drop) < PARAPET_FROM || probe(0.6) || probe(1.5)) continue;
+      // (the drop is to the nearest road past the edge, not only one right under it: where two roads
+      // are split apart, step 6, each stops 15 cm short of the line between them, and with nothing
+      // found 10 cm out the drop was taken to the ground, and a metre of parapet stood on in the lanes
+      // where the two came back together half a metre apart. Of the 152 walls in a lane in the city,
+      // 110 were a parapet's top a metre over the road all round it.)
+      // (and where the two come back together at the nose, the other one level with this or above it)
+      // (asked at both its ends as well as its middle, and a little past each end: a segment of edge is 6 m
+      // long, and one whose end ran into the mouth of a road joining was clear of it at its middle)
+      const tX = dx / L, tZ = dz / L;
+      const nextTo = (d) => surfAt(mx + nx * d, mz + nz * d, my, PARAPET_FROM) ||
+        [[x1, y1, z1, -1], [x2, y2, z2, 1]].some(([ex, ey, ez, sg]) => surfAt(ex + nx * d, ez + nz * d, ey, PARAPET_FROM) || surfAt(ex + nx * d + tX * sg * 0.8, ez + nz * d + tZ * sg * 0.8, ey, PARAPET_FROM));
+      const near1 = Math.max(low1, lowerAt(x1 + nx * 0.45, z1 + nz * 0.45, y1), lowerAt(x1 + nx * 0.9, z1 + nz * 0.9, y1));
+      const near2 = Math.max(low2, lowerAt(x2 + nx * 0.45, z2 + nz * 0.45, y2), lowerAt(x2 + nx * 0.9, z2 + nz * 0.9, y2));
+      const drop = Math.min(y1 - Math.max(0, bot1, near1), y2 - Math.max(0, bot2, near2));
+      if (span || beyond || (over ? Math.min(y1, y2) : drop) < PARAPET_FROM || probe(0.6) || probe(1.5) || (!over && (nextTo(0.45) || nextTo(0.9)))) continue;
       // (on the raised road's own edge, not over the drop: past the edge may be another road's lane)
       const ox = -nx * PARAPET_T, oz = -nz * PARAPET_T, h = PARAPET_H;
       const a0 = [x1, y1, z1], b0 = [x2, y2, z2], a1 = [x1 + ox, y1, z1 + oz], b1 = [x2 + ox, y2, z2 + oz];
@@ -2438,7 +2590,7 @@ function drawMini(view, info, batch, laneArrow, wordDecal, uvWorld) {
  * between the arms, the arm caps, entry give-way lines, splitter islands with hatching, approach
  * lane lines, lane arrows and destinations. Arm ribbons were trimmed at r + 0.3 by wayCuts().
  */
-function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWorld, mats, extraObjects, roads, groundY = null }) {
+function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWorld, mats, extraObjects, roads, groundY = null, mark = null }) {
   const cx = rb.x, cz = rb.z, r = num(rb.r, 15), lanes = Math.max(1, num(rb.lanes, 1));
   const laneW = num(rb.laneW, r < 12 ? LW_RING_SMALL : LW);
   const island = Math.max(1.5, Math.min(r - 3, num(rb.island, r - lanes * laneW)));
@@ -2519,6 +2671,14 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
     };
     const [xr, xl] = cut(r, kerbCuts, 0.02 / r);
     cut(r, paveCuts, 0.02 / r); cut(r + KERB_W + PAVE_W, paveCuts, 0.02 / r);
+    // (and the ring's kerb and footway give way to the arm's bell mouths, out to where each meets the ring)
+    for (const side of [1, -1]) {
+      const F = ringFillet(view, a.p, a, side);
+      if (!F.u) continue;
+      const a0 = angleOf(F.P0);
+      let da = angleOf(F.TB) - a0; while (da > Math.PI) da -= TAU; while (da < -Math.PI) da += TAU;
+      for (const list of [kerbCuts, paveCuts]) list.push(...wrapInterval(Math.min(a0, a0 + da) - 0.02 / r, Math.max(a0, a0 + da) + 0.02 / r, TAU, true));
+    }
     // the mouth's own corners: where each edge reaches the ring, if that is nearer the ring than where the ribbon stops
     const tl = ringCross(a.p, a, r, (f) => f.hwL).t, tr = ringCross(a.p, a, r, (f) => -f.hwR).t;
     const mL = tl < a.trim ? xl : cl, mR = tr < a.trim ? xr : cr;
@@ -2536,6 +2696,28 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
     let da = angleOf(mouthLeft) - aR; while (da > Math.PI) da -= TAU; while (da < -Math.PI) da += TAU;
     const capPts = [rightCorner, mouthRight, ...arcPts(r, aR, aR + da), mouthLeft, leftCorner].filter((q, i, A) => !i || Math.hypot(q[0] - A[i - 1][0], q[1] - A[i - 1][1]) > 0.01);
     batch(matKey).poly(capPts, Y_ROAD, uvWorld);
+    // the bell mouths: tarmac from the square corner out to the curve, a kerb round it and the footway behind
+    for (const side of [1, -1]) {
+      const F = ringFillet(view, p, a, side);
+      if (!F.u) continue;
+      const arc = filletArc(F);
+      // (lifted between the arm's height along its edge and the ring's along the ring: liftOf)
+      mark?.({ fil: F, fp: p, rb }); // (fp, not p: an owner with a p is lifted as that way)
+      batch(matKey).fan(F.P0, arc, Y_ROAD, uvWorld);
+      if (!near || !(d.pave || paveRing)) { mark?.({ rb }); continue; }
+      const K = batch('kerb'), mid = arc[arc.length >> 1], nxt = arc[(arc.length >> 1) + 1] || arc[(arc.length >> 1) - 1];
+      // (the kerb's top on the side of the curve away from the road: towards its centre)
+      const ex = nxt[0] - mid[0], ez = nxt[1] - mid[1], toO = ((F.O[0] - mid[0]) * ez - (F.O[1] - mid[1]) * ex) * (arc[(arc.length >> 1) + 1] ? 1 : -1);
+      strokeTop(K, arc, KERB_W, KERB_H, toO > 0 ? 1 : -1);
+      K.wall(arc, Y_ROAD, KERB_H, -1);
+      K.wall(arc.slice().reverse(), Y_ROAD, KERB_H, -1);
+      if (F.rf > KERB_W + PAVE_W + 0.2) {
+        const b0 = Math.atan2(F.TA[1] - F.O[1], F.TA[0] - F.O[0]);
+        let db = Math.atan2(F.TB[1] - F.O[1], F.TB[0] - F.O[0]) - b0; while (db > Math.PI) db -= TAU; while (db < -Math.PI) db += TAU;
+        batch('paving').ring(F.O[0], F.O[1], F.rf - KERB_W - PAVE_W, F.rf - KERB_W, Math.min(b0, b0 + db), Math.max(b0, b0 + db), Y_PAVE, null, uvWorld);
+      }
+      mark?.({ rb });
+    }
     if (!a.isEntry) continue;
     // entry give-way line 1003.1 along the ring's outer edge across the entry half
     const entryHw = dir === -1 ? fe.hwL : fe.hwR;
