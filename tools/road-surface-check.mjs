@@ -25,7 +25,10 @@
 //                         and is drawn before everything else, and nothing else is (surface.js UNDERLAY):
 //                         that, not height, is what keeps a field from showing through a road
 //   4. junction mouths    the band each arm should cover on its way in to a junction is covered:
-//                         no bare ground between a side road's end and the corners cut for it
+//                         no bare ground between a side road's end and the corners cut for it.
+//                         The band is the arm's own width, on each side out to where that side's
+//                         corner ends, straight from the node for as far as the arm is straight
+//                         and along its own drawn line from there
 //
 //   node tools/road-surface-check.mjs [area,area...] [--every 6] [--all] [-v]
 //
@@ -42,12 +45,13 @@ import { makeTerrain } from '../src/worlds/terrain.js';
 import { buildRoadTile, TILE, flatRoadMaterials, netView, _internals } from '../src/kent/roads.js';
 import { makeSceneryBuilder } from '../src/kent/scenery.js';
 import { UNDERLAY } from '../src/kent/surface.js';
+import { frameAt } from '../src/kent/markings.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
 const only = argv[0] && !argv[0].startsWith('-') ? argv[0].split(',') : null, every = argv.includes('--all') ? 1 : +opt('every', 6), verbose = argv.includes('-v');
 const region = JSON.parse(fs.readFileSync(path.join(REPO, 'public/assets/city/region.json'), 'utf8'));
-const net = new RoadNet(region), T = makeTerrain(region), H = T.heightAt, view = netView(net), { nodeInfo } = _internals;
+const net = new RoadNet(region), T = makeTerrain(region), H = T.heightAt, view = netView(net), { nodeInfo, prepWay } = _internals;
 const mats = flatRoadMaterials();
 const scenery = makeSceneryBuilder({ net, groundY: H });
 const TARMAC = new Set(['asphalt', 'asphaltDark', 'trunkTop', 'streetTop', 'laneTop', 'settsTop', 'gravelTop', 'concreteTop']);
@@ -370,7 +374,11 @@ for (const a of region.areas) {
       if (painted !== early || (early && !Object.values(UNDERLAY).includes(o.renderOrder))) { st.order++; if (notes.length < 40) notes.push(`${a.id}: mesh "${o.name || o.material.type}" in tile ${tx},${tz} has depthWrite ${o.material.depthWrite} and renderOrder ${o.renderOrder}`); }
     });
 
-    // 4. junction mouths: each arm's own width, from the node out to where its corners end
+    // 4. junction mouths: each arm's own width, from the node out to where its corners end.
+    // On each side only as far as that side's corner (the other side's may be 15 m further on, and by
+    // then this edge is an ordinary road edge with a verge beside it), and along the arm as it runs
+    // once it is no longer straight: a strip laid straight on from the node for the length of the
+    // corner measured gardens where the road had bent away, 250 of the 437 "holes" of 2026-11-29.
     const hc = hcAll;
     const covered = (x, z) => (hc.get(key(x, z)) || []).some((q) => yAt(q, x, z) != null);
     for (const node of net.nodes.values()) {
@@ -380,9 +388,15 @@ for (const a of region.areas) {
       st.junctions++;
       let miss = 0;
       for (const arm of info.arms) {
-        const tEnd = Math.max(arm.trim + 0.3, ...info.fillets.filter((f) => f.A === arm || f.B === arm).map((f) => (f.A === arm ? f.tA : f.tB)));
-        const nx = arm.az, nz = -arm.ax, hw = arm.hw - 0.15;
-        for (let t = 0.2; t <= tEnd; t += 0.25) for (let o = -hw; o <= hw + 1e-9; o += 0.25) if (!covered(info.x + arm.ax * t + nx * o, info.z + arm.az * t + nz * o)) miss++;
+        const tOf = (sd) => Math.max(arm.trim + 0.3, ...info.fillets.filter((f) => (f.A === arm && f.sideA === sd) || (f.B === arm && f.sideB === sd)).map((f) => (f.A === arm ? f.tA : f.tB)));
+        const tL = tOf(1), tR = tOf(-1), tEnd = Math.max(tL, tR); // (side +1 is the arm's left going out from the node: +o)
+        const nx = arm.az, nz = -arm.ax, hw = arm.hw - 0.15, p = prepWay(view, arm.way), sN = p.nodeS.get(info.id);
+        for (let t = 0.2; t <= tEnd; t += 0.25) for (let o = -hw; o <= hw + 1e-9; o += 0.25) {
+          if (t > (o > 0.13 ? tL : o < -0.13 ? tR : tEnd)) continue;
+          let x = info.x + arm.ax * t + nx * o, z = info.z + arm.az * t + nz * o;
+          if (t > arm.reach && sN != null) { const s = sN + arm.dir * t; if (s < 0 || s > p.len) continue; const f = frameAt(p.frames, s); x = f.x + f.nx * o * arm.dir; z = f.z + f.nz * o * arm.dir; }
+          if (!covered(x, z)) miss++;
+        }
       }
       if (miss * 0.0625 >= 0.1) { st.holed++; st.holeM2 += miss * 0.0625; if (process.env.HOLE_NOTES) console.log(`   hole ${a.id} node ${node.id} (${node.x.toFixed(0)}, ${node.z.toFixed(0)}) ${(miss * 0.0625).toFixed(2)} m2${info.split ? ' split' : ''} ${info.arms.length} arms`); }
     }
@@ -413,6 +427,6 @@ ok(pct(tot.inWay, tot.struct) <= 0.02, `the walls and parapets under a raised ro
 ok(perTiles(tot.kerbOn) <= 280, `kerbs and footways keep off the carriageways: one lies more than ${DEEP} m into a road at ${tot.kerbOn} places (${perTiles(tot.kerbOn).toFixed(0)} per 100 tiles; 280 passes, it was 887: a road's two carriageways each drawn across the other where they part, every arm's footway run on into its roundabout, a footway down the lanes of a road alongside)`);
 ok(tot.order === 0, `what is painted on the land writes no depth and is drawn first, and nothing else is (${tot.order} meshes out of order)`);
 const share = tot.junctions ? tot.holed / tot.junctions : 0;
-ok(share < 0.06, `junction mouths are covered: 0.1 m2 or more of bare ground at ${tot.holed} of ${tot.junctions} junctions (${(100 * share).toFixed(1)}%, ${tot.holeM2.toFixed(0)} m2 in all; under 6% passes, it was 70%)`);
+ok(share < 0.004, `junction mouths are covered: 0.1 m2 or more of bare ground at ${tot.holed} of ${tot.junctions} junctions (${(100 * share).toFixed(2)}%, ${tot.holeM2.toFixed(0)} m2 in all; under 0.4% passes, it was 70%, then 1%: an arm wider than its junction's patch, or ending a few degrees off square, with ground showing between its tarmac and the patch)`);
 console.log(fails ? `\n${fails} check(s) FAILED` : '\nall road surface checks passed');
 process.exit(fails ? 1 : 0);

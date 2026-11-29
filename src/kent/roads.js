@@ -232,6 +232,7 @@ function nodeInfo(view, id) {
   view.info.set(id, info);
   if (ring) return info; // roundabout arm nodes are handled by the roundabout builder
   info.split = splitAt(arms);
+  info.raised = arms.some((a) => a.way.hasDeck); // some of it is up on a deck or a ramp
 
   if (kind === 'junction' || kind === 'step') {
     // priority: lower class gives way; equal class: ways that end here give way to the through road,
@@ -287,9 +288,9 @@ function nodeInfo(view, id) {
         const A = arms[i], B = arms[(i + 1) % arms.length];
         if (A === B) continue;
         if (info.split && (A === info.split.a || A === info.split.b) && (B === info.split.a || B === info.split.b)) continue; // (two carriageways of one road: there is no corner between them, see prepWay step 7)
-        const f = fillet(info, A, B);
+        const f = fillet(view, info, A, B);
         if (!f) continue;
-        info.fillets.push(f);
+        if (!f.cutOnly) info.fillets.push(f); // (cutOnly: the two part too far off, or too nearly side by side, for a corner to be drawn: each still stops its kerb and footway where the other's lanes are)
         A.paveCut[f.sideA * A.dir] = Math.max(A.paveCut[f.sideA * A.dir], f.tA);
         B.paveCut[f.sideB * B.dir] = Math.max(B.paveCut[f.sideB * B.dir], f.tB);
       }
@@ -627,7 +628,7 @@ function clipToSplit(view, p, sp) {
 }
 
 /** bell-mouth between adjacent arms A and B: corner C, arc centre O, tangent points, distances along each arm */
-function fillet(info, A, B) {
+function fillet(view, info, A, B) {
   const ax = A.ax, az = A.az, bx = B.ax, bz = B.az;
   const dot = ax * bx + az * bz;
   const theta = Math.acos(Math.max(-1, Math.min(1, dot)));
@@ -643,6 +644,12 @@ function fillet(info, A, B) {
   let l = rf / Math.tan(theta / 2);
   // no longer than 25 m, nor than either arm stays straight beyond the corner point (straightReach)
   const room = Math.min(25, A.reach - t, B.reach - ((Cx - info.x) * bx + (Cz - info.z) * bz));
+  // The corner point lies beyond where one of the arms is straight: the two edges do not meet there
+  // at all. Two roads that leave a node 24 degrees apart have their corner 17 m out, and one of them
+  // has bent away after three (Park Copse, Leeds): the corner was drawn in a garden, both footways
+  // were cut back the whole 17 m to it, and the ground between the roads where they really part was
+  // left bare. Found on the edges as they run instead (realCorner).
+  if (room < 0 && !globalThis.__NO_REAL_CORNER) return realCorner(view, info, A, B, sA, sB);
   // (but never under 1.2 m: with no corner at all each arm's footway would run on across the other's mouth)
   if (l > room) { l = Math.max(room, Math.min(l, 1.2)); rf = l * Math.tan(theta / 2); }
   const TAx = Cx + ax * l, TAz = Cz + az * l, TBx = Cx + bx * l, TBz = Cz + bz * l;
@@ -651,6 +658,130 @@ function fillet(info, A, B) {
   const tA = (TAx - info.x) * ax + (TAz - info.z) * az, tB = (TBx - info.x) * bx + (TBz - info.z) * bz;
   if (tA < 0.5 || tB < 0.5) return null;
   return { A, B, C: [Cx, Cz], O: [Ox, Oz], TA: [TAx, TAz], TB: [TBx, TBz], rf, tA, tB, sideA: sA, sideB: sB, pave: A.pave || B.pave };
+}
+
+/**
+ * The centre line an arm follows out from its node, as [x, z] points: its own way and, where that
+ * ends at a node with one other way, on along that one, up to maxLen. `own` is how much of it is the
+ * arm's own way.
+ */
+function armLine(view, arm, maxLen = 45) {
+  const out = [arm.way.pts[arm.idx]];
+  let w = arm.way, i = arm.idx, dir = arm.dir, total = 0;
+  for (let hops = 0; hops < 6 && total < maxLen; hops++) {
+    let j = i + dir;
+    for (; j >= 0 && j < w.pts.length && total < maxLen; j += dir) {
+      const l = out[out.length - 1], q = w.pts[j], dl = Math.hypot(q[0] - l[0], q[1] - l[1]);
+      if (dl < 1e-6) continue;
+      total += dl; out.push(q);
+    }
+    if (hops === 0) out.own = total;
+    if (j >= 0 && j < w.pts.length) break; // long enough
+    const end = dir > 0 ? w.pts.length - 1 : 0, nid = w.nodes ? w.nodes[end] : null, n = nid != null ? view.nodes.get(nid) : null;
+    if (!n || n.wayIds.length !== 2 || view.ringNodeRb.has(nid)) break;
+    const o = view.ways.get(n.wayIds.find((id) => id !== w.id));
+    if (!o || !o.pts || !o.nodes) break;
+    const k = o.nodes.indexOf(nid);
+    if (k === 0) { w = o; i = 0; dir = 1; } else if (k === o.nodes.length - 1) { w = o; i = k; dir = -1; } else break;
+  }
+  if (out.own == null) out.own = total;
+  out.len = total;
+  return out;
+}
+
+/**
+ * Where the edge of a road (centre line P, the edge `hw` out on `side`, +1 left) comes out of another
+ * road's carriageway (centre line Q, half-width hwQ) on its way out from the node they share:
+ * { s, x, z, ux, uz } the distance along P, the point on the edge and the way P runs there. Null if
+ * the edge is never in the other carriageway; { open } if it has not come out by the end of P.
+ */
+function edgeExit(P, side, hw, Q, hwQ) {
+  let s = 0, inside = false;
+  for (let i = 0; i < P.length - 1; i++) {
+    const a = P[i], b = P[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (L < 1e-6) continue;
+    const ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L, ox = uz * side * hw, oz = -ux * side * hw;
+    const g = (t) => distPoly(Q, a[0] + ux * t + ox, a[1] + uz * t + oz) - hwQ;
+    const n = Math.max(1, Math.ceil(L / 0.4));
+    for (let k = 0; k <= n; k++) {
+      const t = (L * k) / n;
+      if (g(t) < 0) { inside = true; continue; }
+      if (!inside) continue;
+      let lo = k > 0 ? (L * (k - 1)) / n : t, hi = t;
+      for (let it = 0; it < 14 && hi - lo > 1e-3; it++) { const m = (lo + hi) / 2; if (g(m) < 0) lo = m; else hi = m; }
+      return { s: s + hi, x: a[0] + ux * hi + ox, z: a[1] + uz * hi + oz, ux, uz };
+    }
+    s += L;
+  }
+  return inside ? { s, open: true } : null;
+}
+
+/** the point of a line of [x, z] points nearest (x, z): { s, ux, uz } how far along it is and the way the line runs there */
+function alongLine(P, x, z) {
+  let best = null, bd = Infinity, s = 0;
+  for (let i = 0; i < P.length - 1; i++) {
+    const a = P[i], b = P[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz);
+    if (L < 1e-6) continue;
+    const u = Math.max(0, Math.min(L, ((x - a[0]) * dx + (z - a[1]) * dz) / L)), d2 = (a[0] + (dx / L) * u - x) ** 2 + (a[1] + (dz / L) * u - z) ** 2;
+    if (d2 < bd) { bd = d2; best = { s: s + u, ux: dx / L, uz: dz / L }; }
+    s += L;
+  }
+  return best;
+}
+
+/** how far a line of points keeps within 0.3 m of the straight through (x, z) along (ux, uz), from s0 along it on (up to 25 m) */
+function straightOn(P, s0, x, z, ux, uz) {
+  let s = 0, far = 0;
+  for (let i = 0; i < P.length - 1; i++) {
+    const a = P[i], b = P[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (s + L > s0 && L > 1e-6) {
+      const n = Math.max(1, Math.ceil(L / 0.5));
+      for (let k = 0; k <= n; k++) {
+        const t = (L * k) / n; if (s + t < s0) continue;
+        const px = a[0] + ((b[0] - a[0]) * k) / n - x, pz = a[1] + ((b[1] - a[1]) * k) / n - z;
+        if (Math.abs(px * uz - pz * ux) > 0.3) return Math.min(25, far);
+        far = s + t - s0;
+        if (far >= 25) return 25;
+      }
+    }
+    s += L;
+  }
+  return Math.min(25, far);
+}
+
+/**
+ * The corner between two arms where they really part: where A's edge on B's side comes out of B's
+ * carriageway and B's out of A's, each followed along the road as it runs (fillet() takes both for
+ * straight from the node, which they are not out here). The same record as fillet(), tA and tB the
+ * distance along each arm; `real` says its sides are not the straight lines from the node. Where the
+ * two edges do not come out at one place, or part too nearly side by side for an arc, or beyond the
+ * arm's own way, there is no corner to draw and the record is only how far each arm's kerb and
+ * footway are held back (cutOnly).
+ */
+function realCorner(view, info, A, B, sA, sB) {
+  const PA = armLine(view, A), PB = armLine(view, B);
+  if (PA.length < 2 || PB.length < 2) return null;
+  let eA = edgeExit(PA, sA, A.hw, PB, B.hw), eB = edgeExit(PB, sB, B.hw, PA, A.hw);
+  if (!eA && !eB) return null;
+  // (no further than 25 m, the longest a corner is cut: past that it is roadMask's to keep one road's kerb off another's lanes)
+  const cut = (tA, tB) => (tA < 0.5 && tB < 0.5 ? null : { A, B, tA: Math.min(tA, PA.own, 25), tB: Math.min(tB, PB.own, 25), sideA: sA, sideB: sB, cutOnly: true });
+  if ((eA && eA.open) || (eB && eB.open)) return cut(eA ? eA.s : 0, eB ? eB.s : 0); // still on each other at 45 m: one road, as far as a corner goes
+  // (a wide road's edge is never in a narrow one's lanes: the corner is where the narrow one's edge comes out of it)
+  if (!eA) { const q = alongLine(PA, eB.x, eB.z); eA = { s: q.s, x: eB.x, z: eB.z, ux: q.ux, uz: q.uz }; }
+  if (!eB) { const q = alongLine(PB, eA.x, eA.z); eB = { s: q.s, x: eA.x, z: eA.z, ux: q.ux, uz: q.uz }; }
+  if (Math.hypot(eA.x - eB.x, eA.z - eB.z) > 1.5 || eA.s > PA.own || eB.s > PB.own) return cut(eA.s, eB.s);
+  const Cx = (eA.x + eB.x) / 2, Cz = (eA.z + eB.z) / 2;
+  const theta = Math.acos(Math.max(-1, Math.min(1, eA.ux * eB.ux + eA.uz * eB.uz)));
+  if (theta < 8 * DEG || theta > 160 * DEG) return cut(eA.s, eB.s);
+  let rf = Math.min(A.rf, B.rf), l = rf / Math.tan(theta / 2);
+  const room = Math.max(1.2, Math.min(straightOn(PA, eA.s, Cx, Cz, eA.ux, eA.uz), straightOn(PB, eB.s, Cx, Cz, eB.ux, eB.uz), PA.own - eA.s, PB.own - eB.s));
+  if (l > room) { l = room; rf = l * Math.tan(theta / 2); }
+  if (rf < 0.12) return cut(eA.s, eB.s);
+  const [mx, mz] = norm(eA.ux + eB.ux, eA.uz + eB.uz);
+  return {
+    A, B, C: [Cx, Cz], O: [Cx + (mx * rf) / Math.sin(theta / 2), Cz + (mz * rf) / Math.sin(theta / 2)],
+    TA: [Cx + eA.ux * l, Cz + eA.uz * l], TB: [Cx + eB.ux * l, Cz + eB.uz * l], rf, tA: eA.s + l, tB: eB.s + l, sideA: sA, sideB: sB, pave: A.pave || B.pave, real: true,
+  };
 }
 
 // ---------- per-way geometry ----------
@@ -921,14 +1052,14 @@ function ringArm(view, rb, way, nid) {
 function wayCuts(view, p) {
   if (p.cuts) return p.cuts;
   const { d, nodeS, frames, len } = p;
-  const c = { asphalt: [], centre: [], edge: { 1: [], '-1': [] }, pave: { 1: [], '-1': [] }, kerb: { 1: [], '-1': [] }, dropped: { 1: [], '-1': [] }, yellow: [], hazards: [], lines: [], caps: [], humps: [] };
+  const c = { asphalt: [], tarmac: [], centre: [], edge: { 1: [], '-1': [] }, pave: { 1: [], '-1': [] }, kerb: { 1: [], '-1': [] }, dropped: { 1: [], '-1': [] }, yellow: [], hazards: [], lines: [], caps: [], humps: [] };
   const span = (s, dir, t) => (dir > 0 ? [s, s + t] : [s - t, s]);
   for (const [nid, s] of nodeS) {
     if (view.ringNodeRb.has(nid)) {
       const arm = p.ringArms.find((a) => a.nid === nid);
       if (!arm) continue;
       const t = arm.trim;
-      c.asphalt.push([s - t, s + t]);
+      c.asphalt.push([s - t, s + t]); c.tarmac.push([s - t, s + t]);
       c.centre.push(span(s, arm.dir, arm.trim + (arm.wMax ? arm.Ls + 1.5 : 1)));
       // A paved ring has its own kerb and pavement arcs: the arm's run up to the ring's outer edge,
       // each where it gets there itself (ringCross). They were all stopped where the centre line
@@ -958,6 +1089,12 @@ function wayCuts(view, p) {
       if (a.way !== p.way) continue;
       if (info.kind === 'junction' || info.kind === 'step') {
         c.asphalt.push(span(s, a.dir, a.trim));
+        // (the tarmac itself runs a hand's breadth on under the patch where the two are one surface:
+        // its end is square to the road as it runs there, the patch's edge is where a straight arm's
+        // corners would be, and a road that bends at the node left a sliver of ground between them.
+        // Not at a junction on a raised road: the patch and the arm are each lifted their own way
+        // there, and one laid over the other shows as a step.)
+        c.tarmac.push(span(s, a.dir, a.cap || info.raised ? a.trim : Math.max(0, a.trim - 0.25)));
         for (const side of [1, -1]) {
           if (a.paveCut[side] > 0) { c.pave[side].push(span(s, a.dir, a.paveCut[side])); c.kerb[side].push(span(s, a.dir, a.paveCut[side])); }
           if (a.edgeCut[side] > 0) c.edge[side].push(span(s, a.dir, a.edgeCut[side]));
@@ -1056,7 +1193,7 @@ function wayCuts(view, p) {
     for (const side of [1, -1]) { c.pave[side].push(...p.mask.pave[side]); c.kerb[side].push(...p.mask.kerb[side]); c.edge[side].push(...p.mask.edge[side]); }
     c.centre.push(...p.mask.lane);
   }
-  for (const k of ['asphalt', 'centre', 'yellow']) c[k] = union(c[k]);
+  for (const k of ['asphalt', 'tarmac', 'centre', 'yellow']) c[k] = union(c[k]);
   for (const side of [1, -1]) for (const k of ['edge', 'pave', 'kerb']) c[k][side] = union(c[k][side]);
   void len;
   p.cuts = c;
@@ -1281,7 +1418,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
     wayPreps.push(p);
     const cuts = wayCuts(view, p);
     const A = batch(d.mat);
-    ribbonRuns(A, frames, (f) => f.hwL, (f) => -f.hwR, Y_ROAD, runsFor(p, cuts.asphalt), uvWorld, inBox);
+    ribbonRuns(A, frames, (f) => f.hwL, (f) => -f.hwR, Y_ROAD, runsFor(p, cuts.tarmac), uvWorld, inBox);
     // minimap polyline (tile only, every ~8 m), carried one frame past each tile edge so the
     // neighbouring tile's run overlaps this one. Flushing at the edge emitted no point there, and
     // the samples are 8 m apart, so a road crossing a seam was left short on both sides and a run of
@@ -1454,7 +1591,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
     const J = batch(info.matKey);
     if (info.kind === 'junction' || info.kind === 'step') {
       J.disc(info.x, info.z, info.R, Y_ROAD, info.R > 6 ? 48 : 32, uvWorld);
-      for (const a of info.arms) if (a.cap) capFill(J, info, a, uvWorld);
+      for (const a of info.arms) if (a.cap) { const p = info.raised ? null : prepWay(view, a.way); capFill(J, info, a, uvWorld, p, p ? p.nodeS.get(nid) : null); }
       for (const f of info.fillets) {
         const arc = filletArc(f);
         J.fan(f.C, arc, Y_ROAD, uvWorld);
@@ -1464,7 +1601,9 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
         // cut to: between them there was bare ground, a green spike down the kerb as long as the
         // corner. Of Coventry's junctions sampled, one in four had 0.1 m2 or more of it. The coat is
         // each arm's own half-width on the corner's side, from the node out to where the corner ends.
-        for (const [arm, T, t] of [[f.A, f.TA, f.tA], [f.B, f.TB, f.tB]]) {
+        // (not at a corner found on the edges as they run, realCorner: its sides are not straight
+        // lines from the node, and up to it each arm's edge is on the other's tarmac)
+        if (!f.real) for (const [arm, T, t] of [[f.A, f.TA, f.tA], [f.B, f.TB, f.tB]]) {
           batch(`apron:${arm.d.mat}`).poly([[info.x, info.z], [info.x + arm.ax * t, info.z + arm.az * t], T, f.C], Y_ROAD - 0.005, uvWorld);
         }
         if (!near || !f.pave) continue;
@@ -2059,12 +2198,34 @@ function safeDecal(fn, id, opts) {
 
 // ---------- pieces ----------
 
-/** asphalt between a different-material arm's trimmed end and the patch circle */
-function capFill(J, info, a, uvWorld) {
+/**
+ * Tarmac in the junction's material between the patch and the trimmed end of an arm of another
+ * material: the arm's own carriageway as it runs, from the node out to where its own surface begins
+ * (p its way's frames, sN the node's place along them).
+ *
+ * It was a straight piece from the patch's circle to a square end. An arm wider than the patch (the
+ * patch is the size of the road with priority: a one-lane link that ends on a residential street
+ * 7 m wide, Yarburgh Street in Manchester) has no chord on the circle, and outside the half circle
+ * it was joined to there was bare ground the width of the road. And an arm's own tarmac ends square
+ * to the road as it runs there, which at a node the road bends at is a few degrees off: a wedge of
+ * ground showed between the two across half the road, up to 20 cm wide at the kerb, at one junction
+ * in a hundred and twenty.
+ *
+ * (At a junction on a raised road, no p: the straight piece as it was, so that the patch, the caps
+ * and the arms keep the edges the lift fits to each other; an arm wider than the patch gets its
+ * whole width back to the node.)
+ */
+function capFill(J, info, a, uvWorld, p = null, sN = null) {
+  if (p && sN != null) {
+    const run = a.dir > 0 ? [sN, Math.min(p.len, sN + a.trim)] : [Math.max(0, sN - a.trim), sN];
+    ribbonRuns(J, p.frames, (f) => f.hwL, (f) => -f.hwR, Y_ROAD, [run], uvWorld);
+    return;
+  }
   const hw = a.hw, R = info.R;
   const tIn = Math.sqrt(Math.max(0, R * R - hw * hw));
   const nx = a.az, nz = -a.ax;
   const P = (t, o) => [info.x + a.ax * t + nx * o, info.z + a.az * t + nz * o];
+  if (hw >= R - 0.05) { J.poly([P(a.trim, hw), P(a.trim, -hw), P(0, -hw), P(0, hw)], Y_ROAD, uvWorld); return; }
   const phi = Math.atan2(hw, Math.max(0.01, tIn));
   const pts = [P(a.trim, hw), P(a.trim, -hw)];
   const n = 8;
