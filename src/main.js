@@ -29,6 +29,8 @@ import { TRAFFIC } from './catalog.js';
 import { loadAll, updateCulling, loadRegion, misc } from './assets.js';
 import { createPipeline } from './render.js';
 import { Traffic } from './traffic.js';
+import { adviceFor } from './dl25.js';
+import { correctionFor } from './coach.js';
 
 // ---------- renderer ----------
 const canvas = document.getElementById('game');
@@ -213,6 +215,75 @@ function togglePause() {
   document.getElementById('pausescreen')?.classList.toggle('hidden', paused);
 }
 hud.onControlsClose = () => { if (controlsOpen) toggleControls(); };
+
+// ---- your faults: click the tally top left ("3 faults · 1 serious") to see each one, what it was and
+// what to do next time. The world waits while it's open, like the pause screen ----
+const faultsEl = document.getElementById('faultsscreen');
+let faultsOpen = false;
+let faultsKind = 'minor';
+const FAULT_SEV = { minor: 'Driving fault', serious: 'Serious fault', dangerous: 'Dangerous fault' };
+function faultAgo(secs) {
+  const s = Math.max(0, Math.round(secs));
+  return s < 5 ? 'just now' : s < 60 ? `${s} s ago` : `${Math.round(s / 60)} min ago`;
+}
+function renderFaults() {
+  const all = freeExam.faults;
+  const want = (f) => faultsKind === 'all' || (faultsKind === 'minor' ? f.sev === 'minor' : f.sev !== 'minor');
+  const n = { minor: all.filter((f) => f.sev === 'minor').length, serious: all.filter((f) => f.sev !== 'minor').length };
+  const tabs = [['minor', `Driving faults · ${n.minor}`], ['serious', `Serious · ${n.serious}`], ['all', `All · ${all.length}`]];
+  document.getElementById('faults-tabs').innerHTML = tabs.map(([k, label]) =>
+    `<button type="button" role="tab" data-kind="${k}" aria-selected="${k === faultsKind}">${label}</button>`).join('');
+  // one card per kind of fault (newest first), with how many times and when the last one was
+  const groups = new Map();
+  for (const f of all.filter(want)) {
+    const key = `${f.sev}|${f.cat}`;
+    const g = groups.get(key) || { sev: f.sev, cat: f.cat, n: 0, last: 0 };
+    g.n++; g.last = Math.max(g.last, f.t); groups.set(key, g);
+  }
+  const list = [...groups.values()].sort((a, b) => b.last - a.last);
+  const body = document.getElementById('faults-body');
+  if (!list.length) {
+    body.innerHTML = `<p class="faults-none">${faultsKind === 'serious' ? 'No serious faults. Keep it that way.' : 'Nothing here yet. Drive on and anything the examiner marks shows up here.'}</p>`;
+    return;
+  }
+  body.innerHTML = list.map((g) => {
+    // the heading says what happened in plain words when the mark has them ("pulled out in front of
+    // traffic"); the line under it is the box on the examiner's sheet ("Junctions: observation")
+    const said = /\(([^)]+)\)\s*$/.exec(g.cat)?.[1];
+    const box = g.cat.replace(/\s*\([^)]*\)\s*$/, '');
+    const what = said ? said.charAt(0).toUpperCase() + said.slice(1) : box;
+    const [why, tip] = adviceFor(g.cat);
+    const fix = correctionFor(g.cat) || tip;
+    return `<div class="fault-card ${g.sev}">
+      <div class="fc-head"><span class="fc-sev">${FAULT_SEV[g.sev]}</span><span class="fc-when">${g.n > 1 ? `×${g.n} · last ` : ''}${faultAgo(freeExam.t - g.last)}</span></div>
+      <div class="fc-what">${esc(what)}</div>
+      ${said ? `<div class="fc-area">On the examiner's sheet: ${esc(box)}</div>` : ''}
+      ${fix ? `<div class="fc-row"><b>Next time</b>${esc(fix)}</div>` : ''}
+      ${why ? `<div class="fc-row"><b>Why it matters</b>${esc(why)}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+function openFaults(kind) {
+  if (faultsOpen || lesson || !(mode === 'car' || mode === 'foot') || window.__game?.paused) return;
+  faultsKind = kind === 'serious' ? 'serious' : 'minor';
+  faultsOpen = true;
+  if (window.__game) window.__game.paused = true;
+  renderFaults();
+  faultsEl.classList.remove('hidden');
+}
+function closeFaults() {
+  if (!faultsOpen) return;
+  faultsOpen = false;
+  faultsEl.classList.add('hidden');
+  if (window.__game) window.__game.paused = false;
+}
+hud.onFaults = openFaults;
+document.getElementById('faults-close').addEventListener('click', (e) => { e.currentTarget.blur(); closeFaults(); });
+faultsEl.addEventListener('click', (e) => {
+  if (e.target === faultsEl) { closeFaults(); return; }
+  const t = e.target.closest('[data-kind]');
+  if (t) { faultsKind = t.dataset.kind; renderFaults(); }
+});
 // ---- AI coach setup modal ----
 const coachSetupEl = document.getElementById('coach-setup');
 const coachKeyIn = document.getElementById('coach-key-in');
@@ -272,6 +343,8 @@ window.addEventListener('keydown', (e) => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
   keys.add(e.code);
   if (e.repeat) return;
+  // the fault review (click the tally top left): Esc closes it, nothing else reaches the car meanwhile
+  if (faultsOpen) { if (e.code === 'Escape') { e.preventDefault(); closeFaults(); } return; }
   // H: the controls card (the world waits while it's open); H or Esc closes it
   if (e.code === 'KeyH' && (controlsOpen || mode === 'foot' || mode === 'car')) { toggleControls(); return; }
   if (controlsOpen) { if (e.code === 'Escape') toggleControls(); return; }

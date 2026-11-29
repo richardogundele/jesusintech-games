@@ -125,6 +125,19 @@
       </div>
     </div>
 
+    <!-- your faults on the free-drive test: click the tally top left; the world waits while it's open -->
+    <div id="faultsscreen" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="faults-title">
+      <div class="sheet glass-strong">
+        <div class="sheet-head">
+          <h2 id="faults-title">Your faults</h2>
+          <button id="faults-close" class="btn-close" type="button" aria-label="Close and keep driving">Keep driving</button>
+        </div>
+        <div id="faults-tabs" class="faults-tabs" role="tablist"></div>
+        <div id="faults-body"></div>
+        <p class="sheet-foot"><kbd>Esc</kbd> to keep driving</p>
+      </div>
+    </div>
+
     <!-- pause overlay (Esc while driving or on foot) -->
     <div id="pausescreen" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
       <div class="sheet glass-strong" style="text-align:center">

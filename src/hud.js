@@ -142,6 +142,8 @@ export class Hud {
     $('controls-close').addEventListener('click', (e) => { e.currentTarget.blur(); this.onControlsClose?.(); });
     this.controlsEl.addEventListener('click', (e) => { if (e.target === this.controlsEl) this.onControlsClose?.(); });
     this.settingsEl?.addEventListener('click', (e) => { e.currentTarget.blur(); this.onSettings?.(); });
+    this.onFaults = null; // main.js sets this: opens the fault review on the clicked kind
+    this.examEl?.addEventListener('click', (e) => { const b = e.target.closest('[data-faults]'); if (!b) return; b.blur(); this.onFaults?.(b.dataset.faults); });
     this.lessonStopEl?.addEventListener('click', (e) => { e.currentTarget.blur(); this.onStopLesson?.(); });
   }
 
@@ -443,7 +445,10 @@ export class Hud {
     const bad = counts.serious + counts.dangerous;
     this.flag(this.examEl, 'bad', bad > 0);
     const r = rating && rating.score != null ? ` <span class="rating">· ${rating.score}/100 ${rating.grade}</span>` : '';
-    this.examEl.innerHTML = `<b>L</b>On test · ${counts.minor} fault${counts.minor === 1 ? '' : 's'}${bad ? ` · ${bad} serious` : ''}${r}`;
+    // the counts are buttons: click one to see what you did and what to do next time. Only rebuilt when the
+    // text changes, or a click that lands across a frame would be on an element that no longer exists
+    const html = `<b>L</b>On test · <button type="button" data-faults="minor" title="What were these, and what to do next time">${counts.minor} fault${counts.minor === 1 ? '' : 's'}</button>${bad ? ` · <button type="button" data-faults="serious" title="What was this, and what to do next time">${bad} serious</button>` : ''}${r}`;
+    if (html !== this.examHtml) { this.examHtml = html; this.examEl.innerHTML = html; }
   }
 
   // ---------- the controls dock (the bottom 10% of the screen, always on) ----------

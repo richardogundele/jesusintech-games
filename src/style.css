@@ -167,6 +167,29 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 #exam b { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; background: var(--red-soft); color: #2a0b06; font: 800 12px var(--font); }
 #exam.bad { box-shadow: inset 0 0 0 1px var(--red-soft); color: var(--red-soft); }
 #exam .rating { color: var(--text-2); font-weight: 500; }
+/* the counts are buttons: click to see each fault and what to do next time */
+#exam { pointer-events: auto; }
+#exam button { pointer-events: auto; cursor: pointer; background: none; border: 0; padding: 0 1px; font: inherit; color: inherit;
+  text-decoration: underline dotted; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+#exam button:hover, #exam button:focus-visible { color: var(--gold); text-decoration-style: solid; outline: none; }
+#faultsscreen { background: rgba(0, 0, 0, 0.35); z-index: 25; }
+#faultsscreen .sheet { width: min(560px, calc(100% - 32px)); }
+.faults-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: var(--sp-3); }
+.faults-tabs button { cursor: pointer; border: 1px solid var(--hairline); background: rgba(255, 255, 255, 0.06); color: var(--text-2);
+  font: 600 var(--fs-xs) var(--font); padding: 6px 12px; border-radius: var(--r-pill); }
+.faults-tabs button[aria-selected="true"] { background: var(--gold); border-color: var(--gold); color: #1a1408; }
+#faults-body { display: grid; gap: 10px; }
+.faults-none { color: var(--text-2); font-size: var(--fs-sm); margin: var(--sp-3) 0; }
+.fault-card { padding: 12px 14px; border-radius: var(--r-sm); background: rgba(255, 255, 255, 0.05); border-left: 3px solid var(--amber); }
+.fault-card.serious, .fault-card.dangerous { border-left-color: var(--red-soft); }
+.fc-head { display: flex; justify-content: space-between; gap: 10px; font: 700 var(--fs-2xs) var(--font); letter-spacing: 0.12em; text-transform: uppercase; }
+.fault-card .fc-sev { color: var(--amber); }
+.fault-card.serious .fc-sev, .fault-card.dangerous .fc-sev { color: var(--red-soft); }
+.fc-when { color: var(--text-3); letter-spacing: 0.04em; text-transform: none; font-weight: 500; }
+.fc-what { margin-top: 4px; font: 700 var(--fs-md, 16px) var(--font); color: var(--text); }
+.fc-area { color: var(--text-3); font-size: var(--fs-xs); margin-top: 1px; }
+.fc-row { margin-top: 8px; font-size: var(--fs-sm); color: var(--text-2); line-height: 1.45; }
+.fc-row b { display: block; color: var(--gold); font-size: var(--fs-2xs); letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 1px; }
 .modal.result .career { margin-top: 10px; padding: 8px 10px; border-radius: var(--r-sm); background: var(--glass); color: var(--text); font: 600 var(--fs-sm) var(--font); }
 .modal.result .career b { color: var(--text); font-weight: 800; }
 .modal.result .career .life { margin-top: 6px; color: var(--gold); font-weight: 700; }

@@ -293,5 +293,7 @@ export class Coach {
     return { name: this.skill.name, done: this.log.length, clean: this.log.filter((x) => !x.failed.size).length, steps: Object.values(steps), issues };
   }
 }
+/** What to do next time about a fault, in the instructor's words; null if there's no line for it. */
+export function correctionFor(cat) { return CORRECT.find(([re]) => re.test(cat))?.[1] ?? null; }
 export const _test = { stepOf, CORRECT, brief, prompt };
 export { MPH };
