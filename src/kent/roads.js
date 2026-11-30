@@ -1127,17 +1127,23 @@ function ringArm(view, rb, way, nid) {
   const r = num(rb.r, 15), lanes = Math.max(1, num(rb.lanes, 1));
   // walk the arm's polyline out of the ring: the ribbon starts where the centreline crosses r + 0.3
   const R = r + 0.3;
-  let trim = 0, acc = 0;
+  let trim = 0, acc = 0, buried = false;
+  const island = Math.max(1.5, Math.min(r - 3, num(rb.island, r - lanes * num(rb.laneW, r < 12 ? LW_RING_SMALL : LW))));
   for (let k = i; k + dir >= 0 && k + dir < way.pts.length; k += dir) {
     const [x0, z0] = way.pts[k], [x1, z1] = way.pts[k + dir];
     const d0 = Math.hypot(x0 - rb.x, z0 - rb.z), d1 = Math.hypot(x1 - rb.x, z1 - rb.z), L = Math.hypot(x1 - x0, z1 - z0);
     if (d0 >= R) { trim = acc; break; }
     if (d1 >= R) { trim = acc + L * ((R - d0) / Math.max(1e-6, d1 - d0)); break; }
+    if (acc <= 25 && acc + L > 25) { const u = (25 - acc) / Math.max(1e-6, L); buried = Math.hypot(x0 + (x1 - x0) * u - rb.x, z0 + (z1 - z0) * u - rb.z) < island - 0.5; }
     acc += L;
     trim = acc;
-    if (acc > 30) break;
+    if (acc > 30 && !buried) break;
   }
-  trim = Math.min(25, Math.max(0, trim));
+  // (25 m at most, the arm running on round the ring's lanes beyond that, except an arm still under the
+  // island there: a ring drawn as a circle larger than the real one, Redmoor in Milton Keynes at 101 m
+  // round a ring from 65 to 118 m out, has a slip road that meets the real ring wholly inside the drawn
+  // island, and its tarmac lay buried a metre under the grass. It is cut out to where it leaves the ring.)
+  trim = Math.max(0, buried ? trim : Math.min(25, trim));
   const data = (rb.arms || []).find((a) => a.node === nid) || null;
   // when this arm's own OSM-derived lane count isn't found (a node the roundabout's precomputed
   // arm list doesn't match), fall back to the approach road's own real lane count instead of
@@ -1279,6 +1285,8 @@ function wayCuts(view, p) {
     if (!sg.ways || !sg.ways.includes(p.way.id)) continue;
     if (nodeS.has(sg.node) && nodeInfo(view, sg.node).kind === 'junction') continue;
     const s = sNearest(p, sg.x, sg.z).s;
+    // (not on a piece of an arm cut away inside its roundabout: the line stood alone under the island at Redmoor)
+    if (p.ringArms.some((a) => a.trim > 0.5 && (s - a.sN) * a.dir > 0.5 && (s - a.sN) * a.dir < a.trim - 0.5)) continue;
     let bestJ = null, bestD = 75;
     for (const [nid, sj] of nodeS) {
       const info = nodeInfo(view, nid);
@@ -1823,6 +1831,8 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
     if (!p.d.dual) continue;
     const partner = findPartner(view, cell, p);
     if (!partner || partner.way.id < p.way.id) continue;
+    // (lifted from both: liftOf)
+    mark({ res: [p, partner] });
     drawReservation(p, partner, { batch, near, inBox, obbAlong: (pts, w, carOnly) => obbAlong(pts, w, carOnly, [p.way.id, partner.way.id]), uvWorld, trunk: p.d.cls === 'trunk' });
   }
   // Bridges are drawn at grade for now, so a parapet or reservation barrier can lie across a road
@@ -1918,6 +1928,22 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       return (x, z) => {
         const dA = Math.abs(((x - P0[0]) * ez - (z - P0[1]) * ex) / L), dB = Math.abs(Math.hypot(x - rb.x, z - rb.z) - r), w = dA + dB < 1e-6 ? 0.5 : dB / (dA + dB);
         return (la ? la(x, z) : 0) * w + (lb ? lb(x, z) : 0) * (1 - w);
+      };
+    }
+    if (owner.res) {
+      // a dual road's reservation: each carriageway's height along its own edge, and between them by how near
+      // each is. (It went up by the one it was drawn with: where one of the A3's carriageways climbs away
+      // from the other at Guildford, the grass lay a metre over the lower one's edge, 0.99 m up from its lanes.)
+      const [pa, pb] = owner.res, la = liftOf({ p: pa }), lb = liftOf({ p: pb });
+      if (!la && !lb) return null;
+      // (only while the two are within a bank's height of each other: one on a bridge 6 m over the other's
+      // level, Rheims Way in Canterbury 0.8 m apart, stood the grass on end. Further apart it is level with
+      // the one it is drawn with, as it was, and its edge has the wall the structures below give every raised edge)
+      const BANK = 1.2, BANK_TO = 1.5;
+      return (x, z) => {
+        const dA = Math.max(0, sNearest(pa, x, z).dist - pa.d.hw), dB = Math.max(0, sNearest(pb, x, z).dist - pb.d.hw), w = dA + dB < 1e-6 ? 0.5 : dB / (dA + dB);
+        const ha = la ? la(x, z) : 0, hb = lb ? lb(x, z) : 0, k = Math.min(1, Math.max(0, (Math.abs(ha - hb) - BANK) / (BANK_TO - BANK)));
+        return (ha * w + hb * (1 - w)) * (1 - k) + ha * k;
       };
     }
     if (owner.rb) {
@@ -2065,6 +2091,9 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
           const nX = uy * vz - uz * vy, nY = uz * vx - ux * vz, nZ = ux * vy - uy * vx;
           if (Math.abs(nY) < 1e-9 || Math.abs(nY) < 0.7 * Math.hypot(nX, nY, nZ)) continue; // a kerb's face, not a surface
           const t = [P[a], P[a + 1], P[a + 2], P[c], P[c + 1], P[c + 2], P[d], P[d + 1], P[d + 2], span, !!m.lift];
+          // (a reservation sloping down from a raised carriageway to the one beside it is a bank, not a road
+          // going on: the raised edge has its wall, down to the lower one's tarmac)
+          if (m.owner?.res && Math.max(t[1], t[4], t[7]) - Math.min(t[1], t[4], t[7]) > 0.3) continue;
           T.push(t);
           for (let gx = Math.floor(Math.min(t[0], t[3], t[6]) / HC); gx <= Math.floor(Math.max(t[0], t[3], t[6]) / HC); gx++) for (let gz = Math.floor(Math.min(t[2], t[5], t[8]) / HC); gz <= Math.floor(Math.max(t[2], t[5], t[8]) / HC); gz++) {
             const key2 = gx * 100003 + gz; let l = hash.get(key2); if (!l) hash.set(key2, (l = [])); l.push(t);
@@ -2086,7 +2115,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       return got;
     };
     // (past the edge of what this tile draws the road goes on: within a way's own width, at its height, is covered too)
-    const wayAt = (x, z, y) => {
+    const wayAt = (x, z, y, tol = 1.2) => {
       let got = null;
       for (const w of cell.ways) {
         if (!w.pts) continue;
@@ -2097,7 +2126,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
           const dx = x1 - x0, dz = z1 - z0, L2 = dx * dx + dz * dz, u = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - x0) * dx + (z - z0) * dz) / L2)) : 0;
           if ((x0 + dx * u - x) ** 2 + (z0 + dz * u - z) ** 2 > lim * lim) continue;
           const p = prepWay(view, w), q = sNearest(p, x, z);
-          if (Math.abs((w.hasDeck ? view.net.deckAt(w, q.s) : 0) - y) > 1.2) continue;
+          if (Math.abs((w.hasDeck ? view.net.deckAt(w, q.s) : 0) - y) > tol) continue;
           // (as drawn there: a road split from another, prepWay step 6, ends short of its full width on that side)
           const f = frameAt(p.frames, q.s), side = (x - f.x) * f.nx + (z - f.z) * f.nz > 0 ? f.hwL : f.hwR;
           if (q.dist > side * (Math.hypot(f.mx, f.mz) || 1) + (d.pave ? KERB_W + PAVE_W : 0) + 0.05) continue;
@@ -2214,9 +2243,13 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       let nx = dz / L, nz = -dx / L;
       if ((t[o] - x1) * nx + (t[o + 2] - z1) * nz > 0) { nx = -nx; nz = -nz; } // away from the triangle's own third corner
       const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2, my = (y1 + y2) / 2, span = t[9];
-      const probe = (dist) => { const x = mx + nx * dist, z = mz + nz * dist; return surfAt(x, z, my, 0.3) || (drawnTo(x, z) ? null : wayAt(x, z, my)); };
+      const probe = (dist, tol) => { const x = mx + nx * dist, z = mz + nz * dist; return surfAt(x, z, my, 0.3) || (drawnTo(x, z) ? null : wayAt(x, z, my, tol)); };
       // (and 0.35 m on: a hairline crack between two triangles of one road is not its edge)
-      const beyond = probe(0.08) || probe(0.35);
+      // (near the tile's edge, a road past it goes on only if it is within SPLIT_FROM of this height: roads
+      // further apart than that are split, and there is an edge between them. Taken within 1.2 m, the kerb
+      // at the top of the A3's reservation bank at Guildford, 6 m from a tile's edge, had no wall down to the
+      // carriageway a metre below it)
+      const beyond = probe(0.08, SPLIT_FROM) || probe(0.35, SPLIT_FROM);
       if (beyond === 'solid' || (span && beyond === 'span')) continue; // a seam: the road goes on
       // under a bridge's own span the depth of its deck; elsewhere down to the road surface just past the
       // edge if there is one below it (a carriageway climbing away beside another: the wall between them
