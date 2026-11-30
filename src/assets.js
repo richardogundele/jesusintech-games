@@ -282,9 +282,10 @@ async function loadRocketbox(manager, texLoader) {
     const head = await fetch(`${base}/rocketbox.fbx`, { method: 'HEAD' });
     if (!head.ok || (head.headers.get('content-type') || '').includes('text/html')) return;
   } catch { return; }
-  // the FBX references .tga files we don't ship; register a silent stub handler so FBXLoader doesn't log 55 warnings
+  // the FBX references .tga files we don't ship; register a THREE.Loader subclass so FBXLoader can call setPath/load silently
   const tgaRe = /\.tga$/i;
-  manager.addHandler(tgaRe, { load: () => new THREE.Texture() });
+  class SilentTgaLoader extends THREE.Loader { load() { return new THREE.Texture(); } }
+  manager.addHandler(tgaRe, new SilentTgaLoader(manager));
   const loader = new FBXLoader(manager);
   manager.setURLModifier((url) => (tgaRe.test(url) ? 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' : url));
   const [model, idle, walk, run, sprint, tex] = await Promise.all([
