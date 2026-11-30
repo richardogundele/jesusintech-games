@@ -1825,7 +1825,11 @@ export class RoadNet {
       const inArm = node.arms().find((a) => a.way === inW && a.dir === -m.inPiece.dir), outArm = arms.find((a) => a.way === outW && a.dir === m.outPiece.dir);
       const armTurn = inArm && outArm ? norm180(outArm.bearing - inArm.bearing - 180) : 0;
       const joins = Math.abs(turn) < 25 && Math.abs(armTurn) >= 45 && thruWays.includes(outW), t = joins ? armTurn : turn;
-      if (thruRank && !thruWays.includes(outW) && Math.abs(turn) < 25) e = { kind: 'cross', s, dir: 'none', lineS, node: node.id, text: 'Go straight on across the main road.' };
+      // (a road crossed on the way through, as for m.thru above, when our road changes way at the node:
+      // merged with the next line along, the cross kept that line, the far one. Otley Old Road in Leeds
+      // is two ways meeting where it crosses the A660's southbound carriageway, and every car drove over
+      // that carriageway without a look to its line in the gap, 22 m on, a car's nose in the learner's lane)
+      if (thruRank && !thruWays.includes(outW) && Math.abs(turn) < 25) e = { kind: 'cross', s, dir: 'none', lineS, node: node.id, thru: true, text: 'Go straight on across the main road.' };
       else if (Math.abs(turn) >= 25 || myGiveWay || joins) e = { kind: 'emerge', s, dir: dir(t), lineS, node: node.id, text: dir(t) === 'none' ? 'Give way, then go straight ahead.' : `At the end of the road, turn ${dir(t)}.`, ...(joins ? { joins: true } : {}) };
     } else if (sameRoad) {
       if (Math.abs(turn) >= 50) e = { kind: 'bend', s, dir: dir(turn), node: node.id, text: `Follow the road round to the ${dir(turn)}.` };

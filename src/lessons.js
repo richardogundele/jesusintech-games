@@ -1501,7 +1501,11 @@ function carefulKent(run, car, st, bad) {
     const since = st.t - st.off.t;
     if (since > 0.2 && !st.off.mirrored) { st.off.mirrored = true; out.mirror = true; }
     out.indicator = run.afterStop ? null : 'right';
-    const behind = traffic.some((c) => { const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz; return al < 0 && al > -45 && Math.abs(dx * fz - dz * fx) < 3.5 && c.v > 2; })
+    // (after pulling up on the right, the lane to go back into is the one on my left, a lane's width away:
+    // a car coming up it 4 m to the side was not looked for, and the learner moved off and steered back
+    // across into one doing 26 mph (Burgess Hill seed 2))
+    const fromRight = run.events.some((e) => e.kind === 'pullright' && e.phase === 'done' && Math.abs(e.stopS - s) < 30);
+    const behind = traffic.some((c) => { const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz, lat = dx * fz - dz * fx; return al < 0 && al > -45 && lat > -3.5 && lat < (fromRight ? 8 : 3.5) && c.v > 2; })
       // pulling out round a parked car (or back across from the right) puts us in the other lane for a moment
       || (run.events.some((e) => (e.kind === 'stop' && e.angled && e.done && Math.abs(e.s - s) < 25) || (e.kind === 'pullright' && e.phase === 'done' && Math.abs(e.stopS - s) < 30))
         && since < 8 // an oncoming car that has stopped to let us out: go

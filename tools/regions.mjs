@@ -39,6 +39,9 @@
 // destination was dealt again, and seed 6 ran 17.4 to 18.4 minutes in queues at the Woking Road lights.
 // 0.96, 0.98 and 1.0 each left one to three of the six outside the window; 1.06 puts all six inside
 // (13.7-16.5), as 1.08 does with less room at the short end.
+// Birmingham the same night, 0.94 to 0.96: once a road crossed on the way through had its own line
+// where our road changes way at the crossing (net.js #junctionEvent), traffic fell differently and seed
+// 4 waited a minute at the Warstock Lane mini roundabout, 17.4 minutes; 0.96 puts all six at 14.1-14.9.
 
 export const REGIONS = {
   london: {
@@ -48,7 +51,7 @@ export const REGIONS = {
     far: [['Birmingham', -160000, -125000], ['Manchester', -200000, -250000], ['Kent', 95000, 60000], ['Central London', 7000, 13000], ['Watford', -15000, -5000], ['Barnet', 4500, -2500], ['Edgware', -2500, 1500], ['Hendon', 1500, 3500], ['Finchley', 5500, 2500]],
   },
   birmingham: {
-    id: 'birmingham', timeK: 0.94, name: 'Birmingham', place: 'Kings Heath',
+    id: 'birmingham', timeK: 0.96, name: 'Birmingham', place: 'Kings Heath',
     centre: { lat: 52.4063, lon: -1.8880 }, half: 2500,
     testCentre: { name: 'Birmingham (Kings Heath)', lat: 52.4063, lon: -1.8880, address: '955 Alcester Road South, Kings Heath, Birmingham B14 5JA' },
     far: [['London', 160000, 125000], ['Manchester', -40000, -120000], ['City Centre', 1500, -7500], ['Solihull', 8000, -3000], ['Kings Heath', 500, -2500], ['Redditch', -2000, 15000], ['Stirchley', -2500, -3500], ['Hall Green', 3500, -2500]],
