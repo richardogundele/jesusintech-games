@@ -53,6 +53,7 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(viewW(), viewH());
   pipeline.setSize(viewW(), viewH());
+  hud?.syncDockHeight?.();
 });
 // The learner car's three mirrors. The interior mirror sits top centre (its 2px frame is #mirror: 296 x 74
 // at top 16px, style.css). The door mirrors sit one each side, mid-height at the screen's edge (frames
@@ -214,6 +215,7 @@ function togglePause() {
   if (window.__game) window.__game.paused = !paused;
   document.getElementById('pausescreen')?.classList.toggle('hidden', paused);
 }
+document.getElementById('pause-resume')?.addEventListener('click', () => togglePause());
 hud.onControlsClose = () => { if (controlsOpen) toggleControls(); };
 
 // ---- your faults: click the tally top left ("3 faults · 1 serious") to see each one, what it was and
@@ -307,13 +309,28 @@ coachKeyIn?.addEventListener('keydown', (e) => {
 });
 // the "goals today" chip opens the phone on Today
 hud.onGoals = () => { if (mode === 'foot' || mode === 'car') { phone.tab = 'today'; togglePhone(); } };
-// the top-left Settings button: straight to the phone's Settings tab (manual/auto, which car, tests)
+// the top-left Settings button: straight to the phone's Settings tab (manual/auto, which car, plate, theme)
 hud.onSettings = () => {
-  if (mode === 'phone') { phone.tab = 'drive'; phone.render(); return; }
-  if (mode === 'foot' || mode === 'car') { phone.tab = 'drive'; togglePhone(); }
+  if (mode === 'phone') { phone.tab = 'settings'; phone.render(); return; }
+  if (mode === 'foot' || mode === 'car') { phone.tab = 'settings'; togglePhone(); }
 };
-// the "stop and get my report" button on the lesson card: ends it now, faults so far only
-hud.onStopLesson = () => { if (lesson && car) lesson.quit(car); };
+// the "stop and get my report" button on the lesson card: ends it now (asks twice on a mock/real test so one misclick never wipes a 15-min drive)
+let stopConfirmTimer = null;
+const resetStopBtn = () => {
+  clearTimeout(stopConfirmTimer);
+  stopConfirmTimer = null;
+  if (hud.lessonStopEl) hud.lessonStopEl.textContent = 'Stop and get my report';
+};
+hud.onStopLesson = () => {
+  if (!lesson || !car) return;
+  if ((lesson.def.mock || lesson.def.real) && !stopConfirmTimer) {
+    if (hud.lessonStopEl) hud.lessonStopEl.textContent = 'Click again to stop test';
+    stopConfirmTimer = setTimeout(resetStopBtn, 4000);
+    return;
+  }
+  resetStopBtn();
+  lesson.quit(car);
+};
 
 function enterWorld(target, spawn) {
   if (lesson) lesson.cancel('Lesson stopped');
@@ -340,7 +357,9 @@ const press = { shift: null, ignition: false, pbrakeToggle: false };
 const learnerCar = () => mode === 'car' && car?.drive;
 window.addEventListener('keydown', (e) => {
   if (e.target?.tagName === 'INPUT') return; // typing on the phone (your number plate): the game keys stay out of it
-  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  const tabTogglesPhone = e.code === 'Tab' && !faultsOpen && !controlsOpen && !window.__game?.paused && (mode === 'foot' || mode === 'car' || mode === 'phone');
+  if (tabTogglesPhone) e.preventDefault();
   keys.add(e.code);
   if (e.repeat) return;
   // the fault review (click the tally top left): Esc closes it, nothing else reaches the car meanwhile
@@ -359,8 +378,14 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyI') press.ignition = true;
     if (e.code === 'Space') press.pbrakeToggle = true;
   }
-  if (e.code === 'Tab' && !e.repeat) { e.preventDefault(); togglePhone(); return; } // (P is Park now)
-  if (mode === 'phone' || mode === 'result' || mode === 'quiz') { if (e.code === 'Escape' && mode !== 'quiz') mode === 'phone' ? togglePhone() : closeResult(); return; }
+  if (tabTogglesPhone && !e.repeat) { togglePhone(); return; } // (P is Park now; Tab stays normal keyboard nav inside dialogs)
+  if (mode === 'quiz') {
+    const idx = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Numpad1: 0, Numpad2: 1, Numpad3: 2, Numpad4: 3 }[e.code];
+    if (idx != null) { $('quiz-a')?.children[idx]?.click(); return; }
+    if (e.code === 'Escape' && quizCancel) { e.preventDefault(); quizCancel(); }
+    return;
+  }
+  if (mode === 'phone' || mode === 'result') { if (e.code === 'Escape') mode === 'phone' ? togglePhone() : closeResult(); return; }
   if (e.code === 'KeyE') interact();
   if (mode === 'car' && (e.code === 'KeyZ' || e.code === 'KeyX')) {
     const dir = e.code === 'KeyZ' ? 'left' : 'right';
@@ -371,7 +396,10 @@ window.addEventListener('keydown', (e) => {
   if (mode === 'car' && e.code === 'KeyJ' && AI_ON) {
     aiCoach.ask({ type: 'hint' }, coachCtx(), coachReply);
   }
-  if (e.code === 'KeyV' && mode === 'car') camMode = (camMode + 1) % 3; // (C is the clutch)
+  if (e.code === 'KeyV' && mode === 'car') {
+    camMode = (camMode + 1) % 3; // (C is the clutch)
+    hud.toast(['Chase view', 'Wide view', 'Bonnet view'][camMode], 1200);
+  }
   if (e.code === 'KeyM') { const m = audio.toggleMute(); hud.toast(m ? 'Sound off' : 'Sound on', 1200); }
   if (e.code === 'Escape' && mode === 'jets') closeJets();
 });
@@ -797,37 +825,56 @@ const autoState = {};
 const drive = { indicator: null, turned: 0, blink: 0, mirrorPressed: false, mirrorFlash: 0, trafficHit: false };
 let mirrorThisFrame = false; // Q this frame, kept past the per-frame reset for the HUD
 
+function plateCoords(c) {
+  const p = c.spec?.fit?.plates || {};
+  const low = (c.model.height || 1.4) < 1.3;
+  return {
+    fy: p.fy ?? (low ? 0.36 : 0.44),
+    ry: p.ry ?? (low ? 0.44 : 0.46),
+    ly: p.ly ?? (low ? 0.46 : 0.64),
+    lx: p.lx ?? 0,
+    fzOff: p.fzOff ?? 0,
+    rzOff: p.rzOff ?? 0,
+  };
+}
+
 function addLPlates(c) {
-  const mat = new THREE.MeshBasicMaterial({ map: lPlateTex() });
+  const tex = lPlateTex();
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.04 });
+  const pc = plateCoords(c);
   for (const z of [1, -1]) {
-    const pl = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2), mat);
-    pl.position.set(0, 0.62, z * (c.model.length / 2 + 0.02));
+    const pl = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.18), mat);
+    pl.position.set(pc.lx * z, pc.ly, z * (c.model.length / 2 + 0.015) + (z > 0 ? pc.fzOff : pc.rzOff));
     pl.rotation.y = z > 0 ? 0 : Math.PI;
-    c.model.root.add(pl);
+    c.model.body.add(pl);
   }
 }
 
-// the automatic learner car wears a blue AUTO badge under its L plates
+// the automatic learner car wears a blue AUTO badge beside its L plates
 function addAutoBadge(c) {
   const cv = document.createElement('canvas'); cv.width = 128; cv.height = 48;
   const ctx = cv.getContext('2d');
   ctx.fillStyle = '#1d4fb8'; ctx.fillRect(0, 0, 128, 48);
   ctx.fillStyle = '#fff'; ctx.font = '800 34px Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('AUTO', 64, 26);
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-  const mat = new THREE.MeshBasicMaterial({ map: tex });
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.04 });
+  const pc = plateCoords(c);
   const g = new THREE.Group();
   for (const z of [1, -1]) {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.11), mat);
-    m.position.set(0.32 * z, 0.62, z * (c.model.length / 2 + 0.02));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.105), mat);
+    m.position.set((-pc.lx || 0.32) * z, pc.ly, z * (c.model.length / 2 + 0.015) + (z > 0 ? pc.fzOff : pc.rzOff));
     m.rotation.y = z > 0 ? 0 : Math.PI;
     g.add(m);
   }
-  c.model.root.add(g);
+  c.model.body.add(g);
   c.autoBadge = g;
   g.visible = c.trans === 'auto';
 }
 // UK number plates: white at the front, yellow at the back, 520 x 111 mm
 function addNumberPlates(c, text) {
+  const pc = plateCoords(c);
   for (const z of [1, -1]) {
     const cv = document.createElement('canvas'); cv.width = 512; cv.height = 112;
     const ctx = cv.getContext('2d');
@@ -835,10 +882,11 @@ function addNumberPlates(c, text) {
     ctx.fillStyle = '#111'; ctx.font = '800 84px "Arial Narrow", Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(text, 256, 60);
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-    const pl = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.11), new THREE.MeshBasicMaterial({ map: tex }));
-    pl.position.set(0, 0.44, z * (c.model.length / 2 + 0.02));
+    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    const pl = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.11), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, metalness: 0.05 }));
+    pl.position.set(0, z > 0 ? pc.fy : pc.ry, z * (c.model.length / 2 + 0.015) + (z > 0 ? pc.fzOff : pc.rzOff));
     pl.rotation.y = z > 0 ? 0 : Math.PI;
-    c.model.root.add(pl);
+    c.model.body.add(pl);
   }
 }
 /** your registration: made up once, then yours to change on the phone */
@@ -1120,8 +1168,9 @@ function plateSeen(mesh) {
   } catch { return 1; } // can't read the buffer: take the spot rather than hunt for ever
 }
 
-// multiple-choice modal for the eyesight check and show me / tell me. Resolves true if right.
-function quiz({ title, q, a, plate = false, img = null }) {
+// multiple-choice modal for the eyesight check and show me / tell me. Resolves true if right, or null if cancelled.
+let quizCancel = null;
+function quiz({ title, q, a, plate = false, img = null, cancelable = false }) {
   return new Promise((resolve) => {
     const order = a.map((_, i) => i).sort(() => Math.random() - 0.5);
     $('quiz-title').textContent = title;
@@ -1141,11 +1190,13 @@ function quiz({ title, q, a, plate = false, img = null }) {
     const back = mode;
     mode = 'quiz';
     $('quiz').classList.remove('hidden');
+    quizCancel = cancelable ? () => done(null) : null;
     function done(ok) {
+      quizCancel = null;
       $('quiz').classList.add('hidden');
       $('quiz').classList.remove('eyes');
       mode = back;
-      audio.sfx(ok ? 'cp' : 'spend');
+      if (ok != null) audio.sfx(ok ? 'cp' : 'spend');
       resolve(ok);
     }
     if (window.__game?.autoQuiz) setTimeout(() => done(true), 0);
@@ -1154,10 +1205,17 @@ function quiz({ title, q, a, plate = false, img = null }) {
 
 /** ten road signs to name, from the phone (study at home; not marked) */
 async function signDrill(n = 10) {
-  let right = 0;
-  for (let i = 0; i < n; i++) if (await quiz({ ...signQuestion(), title: `Road signs · ${i + 1} of ${n}` })) right++;
-  hud.toast(`Road signs: ${right} of ${n} right`, 3000);
+  if (mode === 'phone') togglePhone(); // close phone so the score toast isn't buried behind it
+  let right = 0, seen = 0;
+  for (let i = 0; i < n; i++) {
+    const ok = await quiz({ ...signQuestion(), title: `Road signs · ${i + 1} of ${n} (Esc to exit)`, cancelable: true });
+    if (ok == null) break;
+    seen++;
+    if (ok) right++;
+  }
+  if (seen > 0) hud.toast(`Road signs: ${right} of ${seen} right`, 3200);
 }
+let lessonClearTimer = null;
 const lessonHooks = {
   playerName: () => state.name || '',
   quiz: (item) => quiz(item),
@@ -1178,6 +1236,8 @@ const lessonHooks = {
   removeParked(h) { h.m.root.parent?.remove(h.m.root); world.colliders.remove(h.box); },
   flash(text) { hud.toast(text, 2600); audio.sfx('spend'); },
   cancelled(why) {
+    clearTimeout(lessonClearTimer);
+    resetStopBtn();
     lesson = null;
     hud.lesson(null);
     hud.satnav(null);
@@ -1185,9 +1245,11 @@ const lessonHooks = {
     if (why) hud.toast(why, 2600);
   },
   result(r) {
+    resetStopBtn();
     const run = lesson;
     lesson = null;
-    setTimeout(() => hud.lesson(null), 4000);
+    clearTimeout(lessonClearTimer);
+    lessonClearTimer = setTimeout(() => { if (!lesson) hud.lesson(null); }, 4000);
     const uk = state.uk;
     const rec = (uk.lessons[r.id] = uk.lessons[r.id] || { tries: 0, passed: false, best: null });
     const firstPass = r.passed && !rec.passed;
@@ -1418,6 +1480,8 @@ async function startLesson(id) {
   if (world.id !== where) await (where === 'uk' ? goUK() : goCity(where));
   if (world.id !== where) return; // the trip was called off (its map wouldn't download): don't start the lesson in the wrong world
   const tiled = where !== 'uk'; // Kent and the cities stream tiles: warm them behind a fade
+  clearTimeout(lessonClearTimer);
+  resetStopBtn();
   if (lesson) lesson.cancel();
   hud.exam(null, false); // a set lesson marks its own route; hide the free-drive tally
   // sitting in one of your own cars: the lesson or test is in that one (its looks, the learner's calm handling)
@@ -1614,9 +1678,12 @@ function camRig() {
     const m = car.model;
     const v = Math.abs(car.vF);
     if (camMode === 2) {
+      // clean bonnet view forward of the windscreen cowl, pitching with hills
       const hf = new THREE.Vector3(Math.sin(car.heading), 0, Math.cos(car.heading));
-      desired.copy(target).addScaledVector(hf, -0.4).setY(target.y + m.height * 0.92);
-      look.copy(target).addScaledVector(hf, 30).setY(target.y + m.height * 0.8);
+      const bonnetY = Math.max(1.02, m.height * 0.74);
+      const grade = car.grade || 0;
+      desired.copy(target).addScaledVector(hf, m.length * 0.24).setY(target.y + bonnetY);
+      look.copy(target).addScaledVector(hf, 32).setY(target.y + bonnetY - 0.16 + grade * 32);
       return { fov: 72 + Math.min(14, v * 0.12), snap: true };
     }
     const far = camMode === 1;
@@ -1728,7 +1795,10 @@ $('start').onclick = () => {
   } else {
     // HOMES is Driving City alone, so the old city-by-city greetings could never fire again
     const hello = world.id === 'city' ? 'Welcome home to Driving City.' : 'Welcome back.';
-    hud.toast(`${hello} Press E by the red Polo to get in and drive. Drive with A (accelerate), B (brake) and C (clutch), the arrows to steer; D drive, N neutral, P park. Tab opens your phone: lessons, parking practice and the driving test are under Drive.`, 7000);
+    const boxTip = state.uk.trans === 'auto'
+      ? 'A/↑ gas, B/↓ brake, arrows to steer, D drive, P park.'
+      : 'A/↑ gas, B/↓ brake, C/Shift clutch, 1–5 gears, arrows to steer.';
+    hud.toast(`${hello} Press E by your learner car to drive (${boxTip}) Tab opens your phone for lessons and driving tests.`, 6500);
   }
 };
 
@@ -1789,6 +1859,12 @@ function step(dt) {
       const prevHeading = car.heading;
       const res = car.update(dt, input, world);
       updateIndicators(dt, car.heading - prevHeading);
+      car.setLights({
+        braking: !!(input.down || input.brake),
+        indicator: drive.indicator,
+        blinkOn: Math.floor(drive.blink * 2.4) % 2 === 0,
+        reverse: car.gear === 'R' || (!car.drive && car.vF < -0.4),
+      });
       // a real hit: a crunch and a camera jolt, scaled by how hard you hit (with a short cooldown)
       crashCooldown = Math.max(0, crashCooldown - dt);
       if (res.impact > 3.5 && crashCooldown <= 0) { audio.sfx('crash'); camShake = Math.min(1.1, res.impact * 0.11); crashCooldown = 0.4; }

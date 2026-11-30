@@ -965,8 +965,20 @@ export class KentTraffic {
         m.rotation.order = 'YXZ';
         m.rotation.x = -Math.atan(this.gradeAt(c.x, c.z, c.heading, m.position.y));
       }
-      const { wheels, wheelR } = c.model;
-      if (wheels) for (const w of wheels) w.spin.rotation.x += (w.spinSign ?? 1) * (c.v / (wheelR || 0.35)) * dt;
+      const { wheels, wheelR, lights } = c.model;
+      const dh = c.prevH != null ? Math.atan2(Math.sin(c.heading - c.prevH), Math.cos(c.heading - c.prevH)) : 0;
+      const targetSteer = dt > 0.001 ? THREE.MathUtils.clamp((dh / dt) * 0.45, -0.48, 0.48) : 0;
+      c.steerVis = (c.steerVis || 0) + (targetSteer - (c.steerVis || 0)) * Math.min(1, dt * 10);
+      if (wheels) for (const w of wheels) {
+        w.spin.rotation.x += (w.spinSign ?? 1) * (c.v / (wheelR || 0.35)) * dt;
+        if (w.front) w.pivot.rotation.y = c.steerVis;
+      }
+      if (lights) {
+        const braking = (c.prevV != null && (c.prevV - c.v) > 1.2 * dt) || (c.held && c.v < 1.2);
+        lights.brake.visible = braking;
+      }
+      c.prevH = c.heading;
+      c.prevV = c.v;
     }
     for (const p of this.peds) {
       const m = p.mesh; if (!m) continue;

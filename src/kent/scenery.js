@@ -1920,7 +1920,7 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
           }
         }
       }
-      if (w.pave && !w.rb && lod === 'near') {
+      if (w.pave && !w.rb && !w.dress && lod === 'near') {
         let k = Math.floor(hash2(w.id || 0, 3) * 2);
         for (let s = 17; s < way.len - 8; s += LAMP_EVERY, k++) {
           if (nearJ(s, 7)) continue;

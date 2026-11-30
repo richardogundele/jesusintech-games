@@ -6,7 +6,7 @@ import { CITY } from '../tools/driving-city.mjs';
 
 export const CARS = {
   revuelto: {
-    gltf: 'car_revuelto', fit: { yaw: 0, wheels: /^Wheel_[FB][LR]$/, paint: /^Body$/ },
+    gltf: 'car_revuelto', fit: { yaw: 0, wheels: /^Wheel_[FB][LR]$/, paint: /^Body$/, plates: { fy: 0.34, ry: 0.42, ly: 0.44, rzOff: -0.02 } },
     loft: 'revuelto',
     price: 450_000, maker: 'Lamborghini', model: 'Revuelto', type: 'super',
     color: 0x9fd13a, topSpeed: 350, accel: 11.5, grip: 7.5, steer: 0.62, engine: 'v12',
@@ -17,35 +17,36 @@ export const CARS = {
     // the 12Cilindri (2024): a front-engined V12, 830 cv, 340 km/h. The id stays f458 so saves keep it
     // (the scanned local-dev model is still the older 458's shape until a 12Cilindri model comes)
     price: 395_000, maker: 'Ferrari', model: '12Cilindri', type: 'super', loft: 'revuelto', ...(import.meta.env.PROD ? {} : { gltf: 'ferrari' }),
+    fit: { plates: { fy: 0.34, ry: 0.44, ly: 0.62, lx: 0.34 } },
     color: 0xa30b12, topSpeed: 340, accel: 12.5, grip: 8, steer: 0.64, engine: 'v12',
     dims: { L: 4.73, W: 2.18 },
   },
   cullinan: {
-    gltf: 'car_cullinan', fit: { yaw: 0, wheels: /^wheel_[fr][lr]$/, paint: /^colored$/, tint: true }, // its paint is baked red: tint it
+    gltf: 'car_cullinan', fit: { yaw: 0, wheels: /^wheel_[fr][lr]$/, paint: /^colored$/, paintMesh: /^(main_col|mirrors)/i, tint: true, plates: { fy: 0.50, ry: 0.62, ly: 0.72 } }, // only body & mirrors get tinted, keeping chrome grille, lights and Spirit of Ecstasy intact
     loft: 'cullinan',
     price: 360_000, maker: 'Rolls-Royce', model: 'Cullinan', type: 'suv',
     color: 0x16181d, topSpeed: 250, accel: 6.5, grip: 6, steer: 0.55, engine: 'v12soft',
     dims: { L: 5.34, W: 2.16 },
   },
   chiron: {
-    gltf: 'car_chiron', fit: { yaw: -Math.PI / 2, wheels: /^Wheel-[FB][LR]$/, paint: /^Body$/ },
+    gltf: 'car_chiron', fit: { yaw: -Math.PI / 2, wheels: /^Wheel-[FB][LR]$/, paint: /^Body$/, plates: { fy: 0.36, ry: 0.44, ly: 0.48 } },
     loft: 'chiron',
     price: 3_200_000, maker: 'Bugatti', model: 'Chiron Sport', type: 'super',
     color: 0x1d4fb8, accent: 0x0b0d12, topSpeed: 420, accel: 12.5, grip: 7.2, steer: 0.58, engine: 'w16',
     dims: { L: 4.54, W: 2.04 },
   },
   g63: {
-    gltf: 'car_g63', fit: { yaw: 0, wheels: /^(front|back)_tyre/, split: true, paint: /^jeep__paint$/ }, // GLTFLoader turns spaces in node names into underscores
+    gltf: 'car_g63', fit: { yaw: 0, wheels: /^(front|back)_tyre/, split: true, paint: /^jeep__paint$/, plates: { fy: 0.52, ry: 0.52, ly: 0.72, rzOff: -0.26 } }, // GLTFLoader turns spaces in node names into underscores; rzOff clears spare wheel
     loft: 'g63',
     price: 180_000, maker: 'Mercedes-AMG', model: 'G 63', type: 'box',
-    color: 0x15161a, topSpeed: 220, accel: 7, grip: 5.5, steer: 0.56, engine: 'v8',
+    color: 0x1b1d23, topSpeed: 220, accel: 7, grip: 5.5, steer: 0.56, engine: 'v8',
     dims: { L: 4.87, W: 1.98 },
   },
   rangerover: {
-    // no Range Rover model yet: the Cullinan's lofted SUV body, in Range Rover proportions and paint
-    loft: 'cullinan',
+    // clean Range Rover SUV loft with horizontal slatted grille
+    loft: 'suv',
     price: 165_000, maker: 'Land Rover', model: 'Range Rover', type: 'suv',
-    color: 0xeceae4, topSpeed: 250, accel: 6.5, grip: 6, steer: 0.55, engine: 'v8', // Fuji white, so it reads apart from the black G-Wagon beside it
+    color: 0xd6d4ce, topSpeed: 250, accel: 6.5, grip: 6, steer: 0.55, engine: 'v8', // Fuji white tuned to avoid daylight bloom blowout
     dims: { L: 5.05, W: 2.05 },
   },
   // ---- everyday cars you own: good for driving lessons (an L-plated learner, not a taxi) ----
@@ -63,7 +64,7 @@ export const CARS = {
   },
   // ---- for sale at the dealer (bought cars are delivered to whichever home you're at) ----
   urus: {
-    loft: 'cullinan', price: 260_000,
+    loft: 'suv', price: 260_000,
     maker: 'Lamborghini', model: 'Urus SE', type: 'suv',
     color: 0xf2c200, topSpeed: 312, accel: 9, grip: 6.5, steer: 0.58, engine: 'v8',
     dims: { L: 5.12, W: 2.02 },
@@ -101,7 +102,7 @@ export const CARS = {
 };
 // the driving-school car in Whitmore (not for sale, so it isn't in CARS)
 export const LEARNER = {
-  gltf: 'car_polo', fit: { yaw: Math.PI / 2, wheels: /^wheel_sto/, paint: /^dbl_skp6854_002$/ }, // the body shell (the model ships it red)
+  gltf: 'car_polo', fit: { yaw: Math.PI / 2, wheels: /^wheel_sto/, paint: /^dbl_skp6854_002$/, plates: { fy: 0.46, ry: 0.50, ly: 0.67, lx: 0.34, fzOff: -0.02, rzOff: -0.02 }, lights: { ry: 0.88, fy: 0.66 }, roofH: 1.48 }, // the body shell (the model ships it red); hides built-in German plates
   loft: 'sedan', maker: 'Volkswagen', model: 'Polo (learner)', type: 'sedan',
   color: 0xb1070d, topSpeed: 187, accel: 4.4, grip: 7.5, steer: 0.66, engine: 'i4',
   dims: { L: 4.07, W: 1.75 },
@@ -117,12 +118,15 @@ export const PAINTS = [
 // of them can be the car for lessons and tests (the phone's Settings, or just start one sitting in it)
 export const STARTER_CARS = ['f458', 'rangerover', 'g63', 'cullinan'];
 
-// unbranded traffic: body shape + paint picked at random
+// unbranded UK traffic & parked fleet: everyday British hatchbacks, saloons, SUVs and vans, plus occasional luxury sightings
 export const TRAFFIC = [
-  { loft: 'sedan', dims: { L: 4.9, W: 1.88 }, colors: [0x111316, 0xe8e8e6, 0x6b7177, 0x1d2b44, 0x3b3f44], topSpeed: 200, accel: 6, grip: 6, steer: 0.55, engine: 'v8', type: 'sedan' },
-  { loft: 'cullinan', dims: { L: 5.2, W: 2.05 }, colors: [0x0e0f12, 0xf0efea, 0x2b2f35], topSpeed: 220, accel: 6, grip: 6, steer: 0.55, engine: 'v8', type: 'suv' },
-  { loft: 'g63', dims: { L: 4.87, W: 1.98 }, colors: [0x0e0f12, 0xffffff, 0x4a4d52], topSpeed: 200, accel: 6, grip: 5.5, steer: 0.55, engine: 'v8', type: 'box' },
-  { loft: 'revuelto', dims: { L: 4.7, W: 2.0 }, colors: [0xf2c200, 0xffffff, 0x0b0b0c, 0x1c4fb0, 0xa30b12, 0x2f7d3a], topSpeed: 300, accel: 10, grip: 8, steer: 0.6, engine: 'v8', type: 'super' },
+  { loft: 'sedan', dims: { L: 4.85, W: 1.86 }, colors: [0x1b1e23, 0xe8e8e6, 0x6b7177, 0x1d2b44, 0x3b3f44], topSpeed: 200, accel: 6, grip: 6, steer: 0.55, engine: 'i4', type: 'sedan' },
+  { loft: 'hatch', dims: { L: 4.18, W: 1.78 }, colors: [0xb9bec6, 0x24344d, 0x9c1820, 0x35393f, 0xefefef, 0x28543d], topSpeed: 185, accel: 5.5, grip: 6.2, steer: 0.6, engine: 'i4', type: 'sedan' },
+  { loft: 'suv', dims: { L: 4.95, W: 2.0 }, colors: [0xeceae4, 0x1a1c20, 0x52575e, 0x1e2d42], topSpeed: 215, accel: 6, grip: 6, steer: 0.55, engine: 'v8', type: 'suv' },
+  { loft: 'van', dims: { L: 5.05, W: 2.0 }, colors: [0xf1f1ee, 0xc4c8ce, 0x244675], topSpeed: 155, accel: 4.2, grip: 5.2, steer: 0.5, engine: 'i4', type: 'box' },
+  { loft: 'cullinan', dims: { L: 5.2, W: 2.05 }, colors: [0x14161a, 0xf0efea], topSpeed: 220, accel: 6, grip: 6, steer: 0.55, engine: 'v8', type: 'suv' },
+  { loft: 'g63', dims: { L: 4.87, W: 1.98 }, colors: [0x14161a, 0x4a4d52], topSpeed: 200, accel: 6, grip: 5.5, steer: 0.55, engine: 'v8', type: 'box' },
+  { loft: 'revuelto', dims: { L: 4.7, W: 2.0 }, colors: [0x9fd13a, 0xf2c200], topSpeed: 300, accel: 10, grip: 8, steer: 0.6, engine: 'v8', type: 'super' },
 ];
 
 // Real dimensions (m), cruise Mach, range. engines: rear2 | rear3 | wing2. tail: T | cross | low.

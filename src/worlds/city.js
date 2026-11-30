@@ -73,7 +73,7 @@ export function buildCity(renderer, { data }) {
   const signals = new SignalSystem({ net, signsBuilder: signs });
   const traffic = new KentTraffic({ net, scene, signals, bodies: TRAFFIC, buildCar, buildPedestrian, maxCars: 80, maxPeds: 55, groundY: heightAt, gradeAt });
 
-  // home: the house and its garage, on School Close in Guildford; the jet park is out of town, a drive away
+  // home: the house and its garage, out between Birmingham and Coventry; the jet park is past Guildford, a drive away
   const house = buildKentHouse({ scene, colliders, tickers, origin: data.home, interactions, hooks, materials: { pbr }, driveEnd: 44 });
   const bought = state.owned.jets.filter((id) => !STARTER_JETS.includes(id));
   const air = buildAirfield({ scene, colliders, tickers, origin: data.airfield, JETS, STARTER_JETS, buildJet, ownedJets: bought, materials: { pbr } });

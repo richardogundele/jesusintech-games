@@ -189,7 +189,7 @@ export const UK_OVERCAST = {
  * Builds a road ribbon along a curve: PBR asphalt, painted lines as separate strips, optional curbs.
  * Returns the mesh plus sampled centre points (minimap, keeping buildings off the road).
  */
-export function buildRoad(curve, { width = 14, lanes = 2, closed = false, y = 0.03, curbs = true, step = 2, lines = true } = {}) {
+export function buildRoad(curve, { width = 14, lanes = 2, closed = false, y = 0.03, curbs = true, step = 2, lines = true, oneway = false } = {}) {
   const length = curve.getLength();
   const n = Math.max(8, Math.floor(length / step));
   const pts = curve.getSpacedPoints(n);
@@ -246,12 +246,12 @@ export function buildRoad(curve, { width = 14, lanes = 2, closed = false, y = 0.
     const dash = (d) => d % 9 < 3.5;
     for (let i = 1; i < lanes; i++) {
       const o = -width / 2 + 0.6 + ((width - 1.2) * i) / lanes;
-      if (lanes > 2 && i === lanes / 2) continue;
+      if (!oneway && lanes > 2 && i === lanes / 2) continue;
       parts.push(ribbon(o - 0.07, o + 0.07, y + 0.01, 1, dash));
     }
-    const white = new THREE.MeshStandardMaterial({ color: 0xe9e7e0, roughness: 0.65, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    const white = new THREE.MeshStandardMaterial({ color: 0xe0ded8, roughness: 0.78, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
     for (const g of parts) { const m = new THREE.Mesh(g, white); m.receiveShadow = true; group.add(m); }
-    if (lanes > 2) {
+    if (!oneway && lanes > 2) {
       const yellow = new THREE.MeshStandardMaterial({ color: 0xd9a933, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
       for (const o of [-0.2, 0.2]) { const m = new THREE.Mesh(ribbon(o - 0.07, o + 0.07, y + 0.01, 1), yellow); m.receiveShadow = true; group.add(m); }
     }

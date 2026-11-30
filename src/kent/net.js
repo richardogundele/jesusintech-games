@@ -15,9 +15,9 @@ export const LW = 3.65; // lane width on one-way carriageways
 const TWO_LANE_R = 18;  // m: a ring this big (36 m across) has two circulating lanes, as UK design gives a normal roundabout
 const RB_FLARE = 40;    // roundabout approach widening (roads.js FLARE_LEN: the drawn flare's length)
 const DEG = 180 / Math.PI;
-const RANK = { trunk: 8, trunk_link: 7, primary: 7, primary_link: 6, secondary: 6, secondary_link: 5, tertiary: 5, unclassified: 4, residential: 3, living_street: 2, service: 1 };
+const RANK = { motorway: 9, motorway_link: 8, trunk: 8, trunk_link: 7, primary: 7, primary_link: 6, secondary: 6, secondary_link: 5, tertiary: 5, unclassified: 4, residential: 3, living_street: 2, service: 1 };
 const ORD = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'];
-const CRUISE = { trunk: 70, trunk_link: 50, primary: 50, primary_link: 40, secondary: 45, secondary_link: 40, tertiary: 35, unclassified: 28, residential: 22, living_street: 10, service: 10 }; // mph
+const CRUISE = { motorway: 70, motorway_link: 50, trunk: 70, trunk_link: 50, primary: 50, primary_link: 40, secondary: 45, secondary_link: 40, tertiary: 35, unclassified: 28, residential: 22, living_street: 10, service: 10 }; // mph
 /**
  * The sharpest turn at a junction a routed drive may be asked to make (degrees), for the callers
  * that pass noUturn. Measured over 2119 junctions on generated routes across four regions, and the

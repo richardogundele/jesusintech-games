@@ -26,15 +26,17 @@ export function makeParkedBuilder({ net, buildCar, bodies, groundY = null, colli
     p = [];
     protos.set(key, p);
     try {
-      const car = buildCar(spec);
+      const car = buildCar({ ...spec, parked: true });
       const root = car.root;
       root.updateMatrixWorld(true);
       const byMat = new Map();
+      const isBlobMat = new Set();
       root.traverse((o) => {
         if (!o.isMesh || !o.geometry) return;
         const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
         for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'color', 'uv'].includes(k)) g.deleteAttribute(k);
         const mats = Array.isArray(o.material) ? o.material : [o.material];
+        if (o.userData?.isBlobShadow && mats[0]) isBlobMat.add(mats[0]);
         if (mats.length === 1 || !g.groups?.length) {
           const m = mats[0];
           if (!byMat.has(m)) byMat.set(m, []);
@@ -59,7 +61,7 @@ export function makeParkedBuilder({ net, buildCar, bodies, groundY = null, colli
         const names = ['position', 'normal', 'color', 'uv'].filter((n) => list.every((g) => g.attributes[n]));
         for (const g of list) for (const k of Object.keys(g.attributes)) if (!names.includes(k)) g.deleteAttribute(k);
         const merged = mergeGeometries(list, false);
-        if (merged) p.push({ geometry: merged, material });
+        if (merged) p.push({ geometry: merged, material, isBlob: isBlobMat.has(material) });
       }
       // the build's own meshes are not wanted in the scene
       root.traverse((o) => { if (o.isMesh && o.geometry) o.geometry.dispose(); });
@@ -84,6 +86,12 @@ export function makeParkedBuilder({ net, buildCar, bodies, groundY = null, colli
         colliders.push({ cx: c.x, cz: c.z, w: PARKED_W, d: PARKED_L, yaw: c.yaw, carOnly: false });
       }
       const o = new THREE.Object3D();
+      o.rotation.order = 'YXZ';
+      const slopeAt = (x, z, yaw, span = 1.8) => {
+        if (!groundY) return 0;
+        const fx = Math.sin(yaw) * span, fz = Math.cos(yaw) * span;
+        return -Math.atan((groundY(x + fx, z + fz) - groundY(x - fx, z - fz)) / (2 * span));
+      };
       // the marked spaces: a white outline on the road, a car and a half by a car's width
       const spaces = [];
       const seenWays = new Set();
@@ -91,9 +99,16 @@ export function makeParkedBuilder({ net, buildCar, bodies, groundY = null, colli
       if (spaces.length) {
         const lines = new THREE.InstancedMesh(lineGeo, lineMat, spaces.length * 4);
         spaces.forEach((sp, i) => {
-          const fx = Math.sin(sp.yaw), fz = Math.cos(sp.yaw), lx = fz, lz = -fx, y = (groundY ? groundY(sp.x, sp.z) : 0) + 0.025;
+          const fx = Math.sin(sp.yaw), fz = Math.cos(sp.yaw), lx = fz, lz = -fx;
           const W = PARKED_W + 0.3, L = SPACE_L;
-          const seg = (j, cx, cz, yaw, len) => { o.position.set(cx, y, cz); o.rotation.set(0, yaw, 0); o.scale.set(0.1, 1, len); o.updateMatrix(); lines.setMatrixAt(i * 4 + j, o.matrix); };
+          const seg = (j, cx, cz, yaw, len) => {
+            const y = (groundY ? groundY(cx, cz) : 0) + 0.025;
+            o.position.set(cx, y, cz);
+            o.rotation.set(slopeAt(cx, cz, yaw, Math.max(0.8, len * 0.4)), yaw, 0);
+            o.scale.set(0.1, 1, len);
+            o.updateMatrix();
+            lines.setMatrixAt(i * 4 + j, o.matrix);
+          };
           seg(0, sp.x + lx * W / 2, sp.z + lz * W / 2, sp.yaw, L);
           seg(1, sp.x - lx * W / 2, sp.z - lz * W / 2, sp.yaw, L);
           seg(2, sp.x + fx * L / 2, sp.z + fz * L / 2, sp.yaw + Math.PI / 2, W);
@@ -105,17 +120,18 @@ export function makeParkedBuilder({ net, buildCar, bodies, groundY = null, colli
       }
       for (const [k, list] of byProto) {
         const parts = proto(k);
-        for (const { geometry, material } of parts) {
+        for (const { geometry, material, isBlob } of parts) {
           const im = new THREE.InstancedMesh(geometry, material, list.length);
           list.forEach((c, i) => {
             o.position.set(c.x, groundY ? groundY(c.x, c.z) : 0, c.z);
-            o.rotation.set(0, c.yaw, 0);
+            o.rotation.set(slopeAt(c.x, c.z, c.yaw), c.yaw, 0);
             o.scale.setScalar(1);
             o.updateMatrix();
             im.setMatrixAt(i, o.matrix);
           });
-          im.castShadow = true;
-          im.receiveShadow = true;
+          im.castShadow = !isBlob;
+          im.receiveShadow = !isBlob;
+          if (isBlob) im.renderOrder = 1;
           im.computeBoundingSphere();
           group.add(im);
         }

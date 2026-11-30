@@ -632,7 +632,8 @@ function countryside(areas, bounds) {
  */
 function estate(cfg, areas) {
   const A = areas.get(cfg.area);
-  const home = { x: A.ox + cfg.house[0], z: A.oz + cfg.house[1] }, airfield = { x: A.ox + cfg.jets[0], z: A.oz + cfg.jets[1] };
+  // (the house in city metres when `houseAt` says where, else in the area's own like the jet park)
+  const home = cfg.houseAt ? { x: cfg.houseAt[0], z: cfg.houseAt[1] } : { x: A.ox + cfg.house[0], z: A.oz + cfg.house[1] }, airfield = { x: A.ox + cfg.jets[0], z: A.oz + cfg.jets[1] };
   // airfield.js: the fenced site x -230..+45, z -920..+50 of its origin, the approach strip x +-40, z -1320..-920
   const rects = [
     { minX: airfield.x - 230, maxX: airfield.x + 45, minZ: airfield.z - 920, maxZ: airfield.z + 50 },
@@ -656,7 +657,7 @@ function estate(cfg, areas) {
   // the house faces south: its drive leaves the gate 42 m south of it (house.js driveEnd), and the jet
   // park's gate is at its origin + (-120, 50); `junction` is where the jet park's road turns for the street
   const junction = cfg.junction ? [A.ox + cfg.junction[0], A.oz + cfg.junction[1]] : null;
-  return { home, airfield, plot, zones, cull, junction, homeGate: [home.x, home.z + 42], jetGate: [airfield.x - 120, airfield.z + 50] };
+  return { home, airfield, plot, zones, cull, junction, onto: cfg.onto || null, homeGate: [home.x, home.z + 42], jetGate: [airfield.x - 120, airfield.z + 50] };
 }
 let nextNodeId = 50_000_000; // nodes the bake adds itself (drive gates and joins), clear of every area's range
 const newNode = (nodes, x, z) => { const id = nextNodeId++; nodes.set(id, { x: +x.toFixed(2), z: +z.toFixed(2), ways: [], signals: false, crossing: null, giveWay: false, stop: false, mini: false, levelCrossing: false }); return id; };
@@ -671,11 +672,12 @@ const privateRoad = (name, pts, ids, nodes) => {
  * without crossing a link road or running through the estate, joined at the foot of the perpendicular. A
  * street end the crop left at an area's edge stops being one (no cap, no No Entry sign: the road goes on).
  */
-function addDrive(name, at, from, ways, nodes, avoid) {
+function addDrive(name, at, from, ways, nodes, avoid, onto = null) {
   const cands = [];
   for (const w of ways) {
     const r = RANK[w.cls] ?? 3;
-    if (w.oneway || w.rb || (w.synthetic && w.outer !== 'ring') || w.link || r < 2 || r > 5) continue;
+    // (or onto the road named in `onto`, whatever it is: the house out between two towns joins the link road between them)
+    if (onto ? w.name !== onto || w.oneway || w.rb : w.oneway || w.rb || (w.synthetic && w.outer !== 'ring') || w.link || r < 2 || r > 5) continue;
     for (let i = 0; i < w.pts.length - 1; i++) {
       const a = w.pts[i], b = w.pts[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1;
       const t = Math.max(0, Math.min(1, ((at[0] - a[0]) * dx + (at[1] - a[1]) * dz) / L2)), q = [a[0] + dx * t, a[1] + dz * t], d = hypot(q[0] - at[0], q[1] - at[1]);
@@ -683,7 +685,7 @@ function addDrive(name, at, from, ways, nodes, avoid) {
     }
   }
   cands.sort((p, q) => p.d - q.d);
-  const best = cands.find((c) => { const seg = [at, c.q]; return !avoid.lines.some((l) => cross(l, seg)) && [0.25, 0.5, 0.75].every((f) => !avoid.inside(at[0] + (c.q[0] - at[0]) * f, at[1] + (c.q[1] - at[1]) * f)); });
+  const best = cands.find((c) => { const seg = [at, c.q]; return !avoid.lines.some((l) => l !== c.w.pts && cross(l, seg)) && [0.25, 0.5, 0.75].every((f) => !avoid.inside(at[0] + (c.q[0] - at[0]) * f, at[1] + (c.q[1] - at[1]) * f)); });
   if (!best) throw new Error(`${name}: no street within 900 m of (${at}) reachable without crossing a link or the estate`);
   const { w, i, q } = best;
   let join;
@@ -712,7 +714,7 @@ function estateRoads(E, ways, nodes, avoid) {
   // kilometre from a house that is no longer there.
   const bend = [E.jetGate[0], J[1]];
   const jetRoad = privateRoad('Jet Centre Road', [E.jetGate, bend, J], [g2, 0, j], nodes);
-  const home = addDrive('Home Drive', E.homeGate, g1, ways, nodes, avoid);
+  const home = addDrive('Home Drive', E.homeGate, g1, ways, nodes, avoid, E.onto);
   const jets = addDrive('Jet Centre Road', J, j, ways, nodes, avoid);
   return { roads: [jetRoad, home.drive, jets.drive],
     note: `Home Drive ${home.m} m from the gate on to ${home.to}, Jet Centre Road ${Math.round(lengthOf(jetRoad.pts))} m from the jet park's gate, then ${jets.m} m on to ${jets.to}` };
@@ -729,7 +731,7 @@ CITY.areas.forEach((area, k) => {
 });
 const nodes = new Map();
 for (const A of areas.values()) for (const [id, n] of A.nodes) { if (nodes.has(id)) throw new Error(`node id ${id} in two areas`); nodes.set(id, n); }
-const E = CITY.home.house ? estate(CITY.home, areas) : null;
+const E = CITY.home.house || CITY.home.houseAt ? estate(CITY.home, areas) : null;
 const linkCtx = { zones: E ? E.zones : [], built: [] };
 const links = CITY.links.map((L) => link(L, areas, linkCtx));
 const all = (k) => [...areas.values()].flatMap((A) => A[k]);

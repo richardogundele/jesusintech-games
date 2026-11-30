@@ -25,7 +25,7 @@
   --gta-health: #359a47;     /* HUD_COLOUR_RADAR_HEALTH */
   --gta-grey: #8c8c8c;       /* HUD_COLOUR_MENU_GREY - de-emphasised text */
   --gta-panel: rgba(0, 0, 0, 0.73);  /* HUD_COLOUR_INGAME_BG - help text only */
-  --gta-shadow: 0 2px 3px rgba(0, 0, 0, 0.9), 0 0 10px rgba(0, 0, 0, 0.5);
+  --gta-shadow: 0 1px 2px rgba(0, 0, 0, 0.96), 0 2px 6px rgba(0, 0, 0, 0.85), 0 0 12px rgba(0, 0, 0, 0.55);
   --gta-edge: 2vh;
   --radar-h: 19vh;           /* frontend.xml: sizeY 0.1889 of screen height */
 }
@@ -66,11 +66,9 @@
 #faultbar.bad i { background: var(--gta-red); }
 #ctl-tip { margin-top: 2px; }
 
-/* ---------- bottom right: street and area, over the dashboard ----------
-   The stack sits above the dashboard and stays put whether or not you are in a car, so the street
-   name is there on foot too. The dashboard's own height is reserved below it. */
-.loc-stack { bottom: calc(var(--gta-edge) + 86px) !important; align-items: flex-end; }
-.hud-bottom-right .loc { text-align: right; margin-bottom: 6px; padding: 0 !important; }
+/* ---------- bottom right: street and area, stacked cleanly over the dashboard ---------- */
+.loc-stack { align-items: flex-end; }
+.hud-bottom-right .loc { text-align: right; margin-bottom: 2px; padding: 0 !important; }
 #loc-place {
   font-size: clamp(19px, 2.3vh, 27px) !important; font-weight: 700 !important;
   color: var(--gta-white) !important; letter-spacing: 0.01em; line-height: 1.1 !important; margin: 0 !important;
@@ -119,8 +117,14 @@
    over the first letter of the subtitle. Padding both sides keeps the text centred on screen. */
 .hud-bottom-centre {
   gap: 8px !important;
-  padding-left: calc(var(--radar-h) * 1.41 + 36px) !important;
-  padding-right: calc(var(--radar-h) * 1.41 + 36px) !important;
+  padding-left: min(calc(var(--radar-h) * 1.41 + 36px), 28vw) !important;
+  padding-right: min(calc(var(--radar-h) * 1.41 + 36px), 28vw) !important;
+}
+@media (max-width: 900px) {
+  .hud-bottom-centre {
+    padding-left: var(--edge) !important;
+    padding-right: var(--edge) !important;
+  }
 }
 #toast {
   padding: 0 !important; border-radius: 0 !important;
@@ -137,18 +141,28 @@
   color: var(--gta-white) !important; border-radius: 3px !important;
 }
 
-/* ---------- the instructor, as mission text ---------- */
-#lesson { padding: 0 !important; border-radius: 0 !important; }
+/* ---------- the instructor, as mission text (light dark scrim so bright clouds never wash it out) ---------- */
+#lesson {
+  padding: 7px 16px 8px !important;
+  border-radius: 10px !important;
+  background: rgba(10, 14, 20, 0.52) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  -webkit-backdrop-filter: blur(4px) !important;
+  backdrop-filter: blur(4px) !important;
+}
 #lesson .l-title { color: var(--gta-yellow) !important; }
 #lesson .l-text { color: var(--gta-white) !important; }
-#lesson .l-coach { color: var(--gta-white) !important; border-top: none !important; opacity: 0.9; }
+#lesson .l-coach { color: var(--gta-white) !important; border-top: none !important; opacity: 0.94; }
+#lesson #lesson-stop-btn { background: rgba(10, 14, 20, 0.72); color: var(--gta-white); border-color: rgba(255, 255, 255, 0.22); }
 
 /* ---------- the dashboard: ours, kept, but flattened to match ---------- */
 .dash { padding: 0 !important; }
 #speed { font-family: Anton, Inter, var(--font) !important; font-weight: 400 !important; color: var(--gta-white); }
 #dt-gear { color: var(--gta-white); }
 .dash-cap { color: var(--gta-white); }
-#dt-warn { color: var(--gta-yellow) !important; font-weight: 600; }
+#dt-warn { color: var(--gta-yellow) !important; font-weight: 700; }
+#dt-warn.red { color: var(--gta-red) !important; }
+#dt-warn.amber { color: var(--gta-yellow) !important; }
 
 /* ---------- the controls dock: Richard's, kept, just quieter ---------- */
 #controldock {

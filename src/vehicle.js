@@ -202,26 +202,44 @@ export class Car {
   /** set the car's condition (0-100): a badly knocked car holds the road a little worse and looks it */
   setCondition(pct) {
     this.condition = Math.max(0, Math.min(100, pct));
-    // darken the paint toward a scuffed grey as damage mounts (clone the material once so a shared
-    // gltf material is never touched)
-    if (this._paint === undefined) {
-      this._paint = null;
-      // the paint material is the loft body's white tint (its colour lives in vertex colours) or a
-      // gltf material recoloured to this car's paint colour — match either, and clone it before use
-      const targetHex = new THREE.Color(this.spec.color ?? 0xffffff).getHexString();
-      this.model.root.traverse((o) => {
-        if (this._paint || !o.isMesh || !o.material) return;
-        const arr = Array.isArray(o.material) ? o.material : [o.material];
-        const i = arr.findIndex((m) => m && m.color && (m.isMeshPhysicalMaterial || m.isMeshStandardMaterial)
-          && ((m.vertexColors && m.color.getHex() === 0xffffff) || m.color.getHexString() === targetHex));
-        if (i < 0) return;
-        const c = arr[i].clone();
-        this._base = c.color.clone();
-        this._paint = c;
-        if (Array.isArray(o.material)) o.material[i] = c; else o.material = c;
-      });
+    // darken every body paint material toward a scuffed grey as damage mounts
+    if (this._paints === undefined) {
+      this._paints = [];
+      if (this.model.paintMats?.length) {
+        for (const m of this.model.paintMats) this._paints.push({ mat: m, base: m.color.clone() });
+      } else {
+        const targetHex = new THREE.Color(this.spec.color ?? 0xffffff).getHexString();
+        const seen = new Map();
+        this.model.root.traverse((o) => {
+          if (!o.isMesh || !o.material) return;
+          const arr = Array.isArray(o.material) ? o.material : [o.material];
+          arr.forEach((m, i) => {
+            if (!m || !m.color || !(m.isMeshPhysicalMaterial || m.isMeshStandardMaterial)) return;
+            const match = (m.vertexColors && m.color.getHex() === 0xffffff) || m.color.getHexString() === targetHex;
+            if (!match) return;
+            let c = seen.get(m.uuid);
+            if (!c) {
+              c = m.clone();
+              seen.set(m.uuid, c);
+              this._paints.push({ mat: c, base: c.color.clone() });
+            }
+            if (Array.isArray(o.material)) o.material[i] = c; else o.material = c;
+          });
+        });
+      }
     }
-    if (this._paint) this._paint.color.copy(this._base).lerp(DAMAGE_GREY, (1 - this.condition / 100) * 0.55);
+    const t = (1 - this.condition / 100) * 0.55;
+    for (const p of this._paints) p.mat.color.copy(p.base).lerp(DAMAGE_GREY, t);
+  }
+
+  /** toggle dynamic 3D brake lights, amber turn indicators, and white reverse lights */
+  setLights({ braking = false, indicator = null, blinkOn = false, reverse = false } = {}) {
+    const l = this.model.lights;
+    if (!l) return;
+    l.brake.visible = !!braking;
+    l.indL.visible = indicator === 'left' && !!blinkOn;
+    l.indR.visible = indicator === 'right' && !!blinkOn;
+    l.rev.visible = !!reverse;
   }
 
   get name() { return `${this.spec.maker} ${this.spec.model}`; }
@@ -353,6 +371,7 @@ export class Car {
     this.accelSmoothed = 0;
     this.slip = 0;
     if (this.drive) this.drive.locked = false; // a teleport: the engine isn't dragged to zero with the wheels
+    this.setLights();
     this.sync(0);
   }
   /** at a lesson start: engine running (or not), handbrake on, in neutral / P */
@@ -361,11 +380,14 @@ export class Car {
   sync(dt) {
     const { root, body, wheels, wheelR } = this.model;
     root.position.copy(this.pos);
+    // Hill pitch sits on root (YXZ) so wheels, plates, body and shadow tilt together with the road slope;
+    // body only carries suspension roll and weight-transfer pitch.
+    root.rotation.order = 'YXZ';
     root.rotation.y = this.heading;
-    // body roll + pitch for weight transfer
+    const slope = -Math.atan(this.grade || 0);
+    root.rotation.x = dt > 0 ? root.rotation.x + (slope - root.rotation.x) * Math.min(1, dt * 10) : slope;
     const roll = THREE.MathUtils.clamp(-this.steer * this.vF * 0.006, -0.06, 0.06);
-    // weight transfer, plus the slope of the road under the car (nose up going uphill)
-    const pitch = THREE.MathUtils.clamp(-this.accelSmoothed * 0.004, -0.04, 0.04) - Math.atan(this.grade || 0);
+    const pitch = THREE.MathUtils.clamp(-this.accelSmoothed * 0.004, -0.04, 0.04);
     body.rotation.z += (roll - body.rotation.z) * Math.min(1, dt * 6);
     body.rotation.x += (pitch - body.rotation.x) * Math.min(1, dt * 6);
     for (const w of wheels) {

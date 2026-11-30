@@ -67,7 +67,7 @@ export function cityLights(scene, specs) {
 export function placeSigns(scene, list) {
   for (const s of list) {
     try {
-      const sign = makeSign({ id: s.id, band: s.band || '30', plate: s.plate });
+      const sign = makeSign({ id: s.id, band: s.band || '30', plate: s.plate, opts: s.opts });
       sign.position.set(s.x, s.y ?? 0, s.z); // y for signs standing on a hill
       sign.rotation.y = s.yaw || 0;
       scene.add(sign);

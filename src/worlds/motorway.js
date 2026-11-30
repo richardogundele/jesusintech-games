@@ -29,8 +29,8 @@ export function buildMotorway(renderer) {
   // ---- land + the two carriageways ----
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, LEG + 1200), pbr('leafy_grass', { repeat: [200, 900], color: 0x97b57f }));
   ground.rotation.x = -Math.PI / 2; ground.position.set(0, 0, LEG / 2); ground.receiveShadow = true; scene.add(ground);
-  const north = buildRoad(new THREE.LineCurve3(new THREE.Vector3(NB, 0, -200), new THREE.Vector3(NB, 0, LEG + 300)), { width: W, lanes: LANES, curbs: false, step: 6 });
-  const south = buildRoad(new THREE.LineCurve3(new THREE.Vector3(SB, 0, LEG + 300), new THREE.Vector3(SB, 0, -200)), { width: W, lanes: LANES, curbs: false, step: 6 });
+  const north = buildRoad(new THREE.LineCurve3(new THREE.Vector3(NB, 0, -200), new THREE.Vector3(NB, 0, LEG + 300)), { width: W, lanes: LANES, curbs: false, step: 6, oneway: true });
+  const south = buildRoad(new THREE.LineCurve3(new THREE.Vector3(SB, 0, LEG + 300), new THREE.Vector3(SB, 0, -200)), { width: W, lanes: LANES, curbs: false, step: 6, oneway: true });
   scene.add(north.mesh, south.mesh);
   // central reservation: grass strip + steel barrier
   const median = new THREE.Mesh(new THREE.PlaneGeometry(RES, LEG + 500), pbr('leafy_grass', { repeat: [1, 300], color: 0x88a872 }));
@@ -48,7 +48,7 @@ export function buildMotorway(renderer) {
   const vergeX = NB - W / 2 - 2.5;
   const signs = [];
   for (let z = 80; z < LEG - 400; z += 900) signs.push({ id: 'speed_nsl', x: vergeX, z, yaw: 0, band: '70' });
-  for (const [z, id] of [[LEG - 300, 'countdown_markers'], [LEG - 200, 'countdown_markers'], [LEG - 100, 'countdown_markers']]) signs.push({ id, x: vergeX, z, yaw: 0, band: '70' });
+  for (const [z, bars] of [[LEG - 300, 3], [LEG - 200, 2], [LEG - 100, 1]]) signs.push({ id: 'countdown_markers', x: vergeX, z, yaw: 0, band: '70', opts: { bars, status: 'motorway' } });
   placeSigns(scene, signs);
   // gantries: a steel portal every ~1 km carrying the destinations (a label sprite keeps the text crisp)
   const gantryMat = new THREE.MeshStandardMaterial({ color: 0x2a2f36, metalness: 0.75, roughness: 0.4 });
@@ -61,7 +61,7 @@ export function buildMotorway(renderer) {
   // the exit at the end: a slip road off to the LEFT of the northbound carriageway, with the destination board
   const exitZ = LEG - 40;
   const slipX0 = NB - W / 2 + 1;
-  const slip = buildRoad(new THREE.CatmullRomCurve3([new THREE.Vector3(slipX0, 0, LEG - 420), new THREE.Vector3(slipX0 - 8, 0, LEG - 200), new THREE.Vector3(slipX0 - 26, 0, LEG + 60)]), { width: 8, curbs: false, y: 0.027, lines: false });
+  const slip = buildRoad(new THREE.CatmullRomCurve3([new THREE.Vector3(slipX0, 0, LEG - 420), new THREE.Vector3(slipX0 - 8, 0, LEG - 200), new THREE.Vector3(slipX0 - 26, 0, LEG + 60)]), { width: 8, curbs: false, y: 0.032, lines: false, oneway: true });
   scene.add(slip.mesh);
   let exitBoard = label('', { size: 1.8, sub: 'Exit' }); exitBoard.position.set(slipX0 - 14, 9, LEG - 160); scene.add(exitBoard);
 

@@ -25,7 +25,7 @@ import {
 export const TILE = 500;
 export const OVERLAP = 15;
 
-const RANK = { trunk: 7, trunk_link: 6, primary: 6, primary_link: 5, secondary: 5, secondary_link: 4, tertiary: 4, tertiary_link: 3, unclassified: 3, residential: 2, living_street: 1, service: 0 };
+const RANK = { motorway: 8, motorway_link: 7, trunk: 7, trunk_link: 6, primary: 6, primary_link: 5, secondary: 5, secondary_link: 4, tertiary: 4, tertiary_link: 3, unclassified: 3, residential: 2, living_street: 1, service: 0 };
 const TOWN_CENTRE_R = 350;   // double yellows this close to a town's place point
 const FLARE_LEN = 40;        // roundabout approach widening
 const GORE_LEN = 60;         // slip-road taper
@@ -1385,19 +1385,19 @@ export function makeRoadMaterials({ pbr, decal = null, planting = null } = {}) {
     streetTop: tex('clean_asphalt', 0x82807a),     // side streets and closes: older, greyer tarmac
     laneTop: tex('asphalt_02', 0x6b6760),          // country lane: the worn, patched set
     settsTop: tex('rectangular_paving', 0x8d8075), // setts and cobbles
-    gravelTop: tex('leafy_grass', 0xb0a083),       // gravel and unsurfaced tracks
-    concreteTop: tex('clean_asphalt', 0xc8c6c0),   // concrete carriageway: pale slabs
+    gravelTop: tex('concrete_floor_02', 0x9e927d, { roughness: 0.96 }), // gravel and unsurfaced tracks: mineral grain, not grass
+    concreteTop: tex('concrete_floor_02', 0xc4c2bc), // concrete carriageway and speed humps: real pale slabs
     // a UK footway is grey tarmac or grey slabs. The paving set is brown brick, which made every
     // pavement in Kent look like a muddy driveway.
     paving: tex('clean_asphalt', 0xb4b0a8),
     // a street dressed as a high street gets block paving footways, not grey tarmac
     pavingBlock: tex('rectangular_paving', 0xd6cbb8),
-    grass: tex('leafy_grass', 0x8fab74),
-    white: flat(0xf2f2ee),
-    yellow: flat(0xe8c23a),
-    kerb: new THREE.MeshStandardMaterial({ color: 0xa9a59c, roughness: 0.9 }),
+    grass: tex('leafy_grass', 0x769856),
+    white: flat(0xdcdcd6, { roughness: 0.82 }), // calm off-white thermoplastic so markings don't bloom like neon
+    yellow: flat(0xdcb432, { roughness: 0.8 }),
+    kerb: tex('concrete_floor_02', 0xa6a299, { roughness: 0.92 }),
     barrier: new THREE.MeshStandardMaterial({ color: 0x8c9196, metalness: 0.25, roughness: 0.6 }), // dull galvanised, not glaring chrome-white
-    concrete: new THREE.MeshStandardMaterial({ color: 0xb9b5ad, roughness: 0.85 }),
+    concrete: tex('concrete_floor_02', 0xb6b2aa, { roughness: 0.88 }),
     decal, planting,
   };
 }
@@ -1587,8 +1587,20 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       const top = h.kind === 'cushion' ? 0.06 : 0.07;
       const hw = h.kind === 'cushion' ? Math.min(d.hw, 0.9) : d.hw;  // cushions leave a gap each side
       ribbonRuns(batch('concreteTop'), frames, -hw, hw, Y_ROAD + top, [[h.s - halfLen, h.s + halfLen]]);
-      // the white chevrons that warn you it is there
-      for (const e of [-1, 1]) transverse(W, frames, h.s + e * halfLen * 0.72, -hw, hw, 0.36, Y_ROAD + top + 0.004);
+      // authentic UK triangular shark-tooth chevrons pointing into the hump on both ramps
+      const nTri = Math.max(2, Math.round((hw * 2) / 0.9));
+      const slot = (hw * 2 - 0.3) / nTri;
+      for (const e of [-1, 1]) {
+        const fEdge = frameAt(frames, h.s + e * halfLen * 0.84);
+        const fTip = frameAt(frames, h.s + e * halfLen * 0.32);
+        for (let k = 0; k < nTri; k++) {
+          const c0 = -hw + 0.15 + (k + 0.5) * slot;
+          const bL = offsetPt(fEdge, c0 - slot * 0.28);
+          const bR = offsetPt(fEdge, c0 + slot * 0.28);
+          const tip = offsetPt(fTip, c0);
+          W.tri(bL, bR, tip, Y_ROAD + top + 0.005);
+        }
+      }
     }
     // centre line: hazard pattern near junctions / crossings / bends, else the normal broken line
     if (d.centreLine && !d.rb) {
@@ -1642,6 +1654,20 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
         for (const [a, c] of subtract([[0, p.len]], cutsS)) stripAlong(W, frames, a, c, (f) => side * ((side > 0 ? f.hwL : f.hwR) - 0.225 - we / 2), we, Y_MARK);
       }
     }
+    // unpaved rural / dual road edge skirt: closes the 14 cm drop from tarmac (+0.02) to terrain (-0.12)
+    if (!d.pave && !d.rb && !d.bridge && !d.tunnel) {
+      const tarmacRuns = runsFor(p, cuts.tarmac);
+      for (const side of [1, -1]) {
+        const hw = (f) => (side > 0 ? f.hwL : f.hwR);
+        for (const [a, c] of tarmacRuns) {
+          const S = samplesBetween(frames, a, c);
+          for (let i = 0; i < S.length - 1; i++) {
+            if (!inBox(S[i].x, S[i].z) && !inBox(S[i + 1].x, S[i + 1].z)) continue;
+            A.wall([offsetPt(S[i], side * hw(S[i])), offsetPt(S[i + 1], side * hw(S[i + 1]))], -0.13, Y_ROAD, side);
+          }
+        }
+      }
+    }
     // pavements + kerbs
     if (d.pave && !d.rb) {
       const P = batch(way.dress === 'high-street' ? 'pavingBlock' : 'paving'); // side streets keep tarmac footways
@@ -1668,31 +1694,57 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
         ribbonRuns(batch('kerb'), frames, side > 0 ? e1 : e0, side > 0 ? e0 : e1, Y_ROAD + 0.015, flush, null, inBox);
       }
     }
-    // double yellows at both kerbs through the town centre
+    // double yellows at both kerbs through the town centre, with UK 1018.1 transverse terminal T-bars
     if (cuts.yellowRuns) {
       const Yb = batch('yellow');
       const yw = PATTERNS.double_yellow_1018_1.w, gap = PATTERNS.double_yellow_1018_1.between;
-      for (const [a, c] of subtract(cuts.yellowRuns, cuts.yellow)) for (const side of [1, -1]) for (const k of [0, 1]) {
-        stripAlong(Yb, frames, a, c, (f) => side * ((side > 0 ? f.hwL : f.hwR) - 0.3 - k * (yw + gap)), yw, Y_MARK);
+      const barSpan = yw * 2 + gap;
+      for (const [a, c] of subtract(cuts.yellowRuns, cuts.yellow)) {
+        if (c - a < 0.6) continue;
+        for (const side of [1, -1]) {
+          for (const k of [0, 1]) {
+            stripAlong(Yb, frames, a, c, (f) => side * ((side > 0 ? f.hwL : f.hwR) - 0.3 - k * (yw + gap)), yw, Y_MARK);
+          }
+          // transverse end T-bars closing both ends of the double-yellow run
+          for (const sEnd of [a, c]) {
+            const f = frameAt(frames, sEnd);
+            const outer = side * ((side > 0 ? f.hwL : f.hwR) - 0.3 + yw / 2);
+            const inner = side * ((side > 0 ? f.hwL : f.hwR) - 0.3 - barSpan + yw / 2);
+            transverse(Yb, frames, sEnd, Math.min(outer, inner), Math.max(outer, inner), yw, Y_MARK);
+          }
+        }
       }
     }
-    // bridges: parapets; tunnels: cutting walls
+    // bridges: parapets; tunnels: full-height side walls + overhead roof deck
     if (d.bridge || d.tunnel) {
       const C = batch('concrete');
-      const off = d.hw + (d.pave && !d.tunnel ? PAVE_W + KERB_W + 0.05 : 0.15);
-      const h = d.tunnel ? 2.4 : 1.1, th = 0.3;
+      const pad = d.pave && !d.tunnel ? PAVE_W + KERB_W + 0.05 : 0.15;
+      const h = d.tunnel ? 4.6 : 1.1, th = 0.3;
       for (const side of [1, -1]) {
         const pts = [];
         for (let i = 0; i < frames.length - 1; i++) {
           const f0 = frames[i], f1 = frames[i + 1];
           if (!inBox(f0.x, f0.z) && !inBox(f1.x, f1.z)) continue;
-          const a = offsetPt(f0, side * (off + th / 2)), c = offsetPt(f1, side * (off + th / 2));
+          const o0 = side * ((side > 0 ? f0.hwL : f0.hwR) + pad + th / 2);
+          const o1 = side * ((side > 0 ? f1.hwL : f1.hwR) + pad + th / 2);
+          const a = offsetPt(f0, o0), c = offsetPt(f1, o1);
           const dx = c[0] - a[0], dz = c[1] - a[1], L = Math.hypot(dx, dz);
           C.box((a[0] + c[0]) / 2, 0, (a[1] + c[1]) / 2, th, h, L + 0.05, Math.atan2(dx, dz));
           if (!pts.length) pts.push(a);
           pts.push(c);
         }
         obbAlong(pts, th, false, [way.id]);
+      }
+      if (d.tunnel) {
+        // overhead concrete roof slab spanning wall-to-wall at 4.6 m clearance
+        for (let i = 0; i < frames.length - 1; i++) {
+          const f0 = frames[i], f1 = frames[i + 1];
+          if (!inBox(f0.x, f0.z) && !inBox(f1.x, f1.z)) continue;
+          const wSpan = ((f0.hwL + f0.hwR + f1.hwL + f1.hwR) / 2) + (pad + th) * 2;
+          const dx = f1.x - f0.x, dz = f1.z - f0.z, L = Math.hypot(dx, dz);
+          if (L < 0.05) continue;
+          C.box((f0.x + f1.x) / 2, h, (f0.z + f1.z) / 2, wSpan, 0.5, L + 0.1, Math.atan2(dx, dz));
+        }
       }
     }
   }
@@ -1724,7 +1776,8 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
     if (info.ring) continue;
     const J = batch(info.matKey);
     if (info.kind === 'junction' || info.kind === 'step') {
-      J.disc(info.x, info.z, info.R, Y_ROAD, info.R > 6 ? 48 : 32, uvWorld);
+      const discR = info.node.mini ? Math.max(info.R, Math.max(...info.arms.map((a) => a.hw)) + 2.0) : info.R;
+      J.disc(info.x, info.z, discR, Y_ROAD, discR > 6 ? 48 : 32, uvWorld);
       for (const a of info.arms) if (a.cap) { const p = info.raised ? null : prepWay(view, a.way); capFill(J, info, a, uvWorld, p, p ? p.nodeS.get(nid) : null); }
       for (const f of info.fillets) {
         const arc = filletArc(f);
@@ -1753,7 +1806,8 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
         K.wall(arc, Y_ROAD, KERB_H, -1);
         K.wall(arc.slice().reverse(), Y_ROAD, KERB_H, -1);
         if (f.rf > 2.6) {
-          const P = batch('paving');
+          const highStreet = f.A?.way?.dress === 'high-street' || f.B?.way?.dress === 'high-street';
+          const P = batch(highStreet ? 'pavingBlock' : 'paving');
           const a0 = Math.atan2(f.TA[1] - f.O[1], f.TA[0] - f.O[0]), a1raw = Math.atan2(f.TB[1] - f.O[1], f.TB[0] - f.O[0]);
           let da = a1raw - a0; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
           P.ring(f.O[0], f.O[1], Math.max(0.2, f.rf - KERB_W - PAVE_W), f.rf - KERB_W, a0, a0 + da, Y_PAVE, null, uvWorld);
@@ -1786,6 +1840,31 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
         }
         // lane arrows at signalised stop lines when OSM gives turn lanes (forward direction only)
         if (info.signals && a.d.turnLanes && ln.dir === -1) laneArrowsFor(p, a.d, ln.s - ln.dist, 1, a.d.turnLanes, laneArrow);
+      }
+    }
+    // yellow box junction (TSRGD 1043) on major urban signalised 4-way crossroads
+    if (info.signals && info.arms.length >= 4 && !info.gore && !info.node.mini && info.R >= 5) {
+      const refArm = info.arms[0];
+      const sideM = Math.min(info.R * 1.4, 10.5);
+      const mm = Math.round(sideM * 1000 / 500) * 500;
+      decalQuad('box_junction_1043', { wMm: mm, hMm: mm }, info.x, info.z, refArm.ax, refArm.az, sideM, sideM);
+    }
+    // painted UK speed roundel (TSRGD 1065) when entering a lower urban speed limit (20/30/40) from a faster road
+    if (info.arms.length >= 2 && !info.gore && !info.node.mini) {
+      const maxLim = Math.max(...info.arms.map((a) => a.d.limit || 30));
+      for (const a of info.arms) {
+        const lim = a.d.limit || 30;
+        if (lim >= maxLim || (lim !== 20 && lim !== 30 && lim !== 40) || !a.d.pave) continue;
+        if (a.d.oneway && a.dir === -1) continue; // drivers can't enter a one-way arm backwards
+        const p = prepWay(view, a.way);
+        const sN = p.nodeS.get(info.id);
+        if (sN == null) continue;
+        const sR = sN + a.dir * (info.R + 7.5);
+        if (sR < 3 || sR > p.len - 3) continue;
+        const f = frameAt(p.frames, sR);
+        const laneOff = a.d.oneway ? 0 : a.dir * ((a.dir > 0 ? f.hwL : f.hwR) / 2);
+        const pt = offsetPt(f, laneOff);
+        decalQuad('speed_roundel_1065', { limit: String(lim), large: lim >= 40 }, pt[0], pt[1], a.dir * f.tx, a.dir * f.tz, 1.5, lim >= 40 ? 6.0 : 4.3);
       }
     }
     // slip-road gore: taper fill, boundary, chevrons, broken edge line on the main
@@ -1833,7 +1912,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
     if (!partner || partner.way.id < p.way.id) continue;
     // (lifted from both: liftOf)
     mark({ res: [p, partner] });
-    drawReservation(p, partner, { batch, near, inBox, obbAlong: (pts, w, carOnly) => obbAlong(pts, w, carOnly, [p.way.id, partner.way.id]), uvWorld, trunk: p.d.cls === 'trunk' });
+    drawReservation(p, partner, { batch, near, inBox, obbAlong: (pts, w, carOnly) => obbAlong(pts, w, carOnly, [p.way.id, partner.way.id]), uvWorld, trunk: p.d.cls === 'trunk' || p.d.cls === 'motorway' });
   }
   // Bridges are drawn at grade for now, so a parapet or reservation barrier can lie across a road
   // that really passes under or over it: drop any such box that overlaps another way's carriageway.
@@ -2587,7 +2666,7 @@ function nearestOn(track, x, z) {
 function drawMini(view, info, batch, laneArrow, wordDecal, uvWorld) {
   const Rm = Math.max(...info.arms.map((a) => a.hw)) + 2.0;
   const J = batch(info.matKey), W = batch('white');
-  J.disc(info.x, info.z, Rm, Y_ROAD, 36, uvWorld);
+  if (info.kind !== 'junction' && info.kind !== 'step') J.disc(info.x, info.z, Rm, Y_ROAD, 36, uvWorld);
   const rDisc = 1.6;
   W.disc(info.x, info.z, rDisc, 0.1, 28);
   const ring = [];

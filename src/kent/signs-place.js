@@ -25,6 +25,7 @@ const DEG = Math.PI / 180;
 const hypot = Math.hypot;
 const norm180 = (a) => { a = ((a + 180) % 360 + 360) % 360 - 180; return a === -180 ? 180 : a; };
 const bearingOf = (dx, dz) => ((Math.atan2(dx, -dz) / DEG) % 360 + 360) % 360; // 0 = north (-z), clockwise
+const isM = (ref) => /^M\d/.test(ref || '');
 const isA = (ref) => /^A\d/.test(ref || '');
 const isAB = (ref) => /^[AB]\d/.test(ref || '');
 const ZONE_CLS = new Set(['residential', 'unclassified', 'living_street']);
@@ -49,18 +50,26 @@ function sharedParts() {
   }
   const lamp = new THREE.CircleGeometry(0.1, 14);
   lamp.rotateY(Math.PI); // faces -z like a sign face
+  const visor = new THREE.CylinderGeometry(0.108, 0.108, 0.14, 12, 1, true, -Math.PI * 0.5, Math.PI);
+  visor.rotateX(Math.PI / 2); // open half-cylinder arching over the top (+Y) along -Z
   shared = {
     post, pole: mergeSimple(poleParts),
     globe: new THREE.SphereGeometry(0.2, 14, 10),
     housing: new THREE.BoxGeometry(0.34, 1.0, 0.24),
+    backing: new THREE.BoxGeometry(0.46, 1.12, 0.03),
+    waitBox: new THREE.BoxGeometry(0.14, 0.28, 0.12),
+    visor,
     lamp,
     bollard: new THREE.CylinderGeometry(0.16, 0.16, 1.0, 16).translate(0, 0.5, 0),
     bollardBand: new THREE.CylinderGeometry(0.162, 0.162, 0.1, 16).translate(0, 0.05, 0),
     postMat: new THREE.MeshStandardMaterial({ color: 0x9a9ea3, roughness: 0.45, metalness: 0.6 }),
     poleMat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 }),
     // amber globes glow on their own; the builder's tick() blinks them
-    globeMat: new THREE.MeshStandardMaterial({ color: 0xffa21a, emissive: 0xff8a00, emissiveIntensity: 2.2, roughness: 0.4 }),
-    housingMat: new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.6 }),
+    globeMat: new THREE.MeshStandardMaterial({ color: 0xffa21a, emissive: 0xff8a00, emissiveIntensity: 1.75, roughness: 0.4 }),
+    housingMat: new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.55 }),
+    visorMat: new THREE.MeshStandardMaterial({ color: 0x111316, roughness: 0.6, side: THREE.DoubleSide }),
+    backingMat: new THREE.MeshStandardMaterial({ color: 0xe0e2e4, roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0.08 }),
+    waitBoxMat: new THREE.MeshStandardMaterial({ color: 0xebc018, roughness: 0.45 }),
     lampMat: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
     bollardMat: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, emissive: 0xfff6dc, emissiveIntensity: 0.35 }),
     bandMat: new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.8 }),
@@ -234,7 +243,8 @@ function makePlan(net, view) {
     const hw = wside > 0 ? f.hwL : f.hwR, pave = d.pave && !d.rb ? KERB_W + PAVE_W : 0;
     const ox = f.nx * wside, oz = f.nz * wside, tx = f.tx * tdir, tz = f.tz * tdir;
     const e = hw + pave;
-    const at = (x, z) => ({ x, z, ox, oz, tx, tz, yaw: Math.atan2(tx, tz), urban: !!d.pave, wayId: way.id, wside });
+    const deck = way.hasDeck && net.deckAt ? net.deckAt(way, s) : 0;
+    const at = (x, z) => ({ x, z, ox, oz, tx, tz, yaw: Math.atan2(tx, tz), urban: !!d.pave, wayId: way.id, wside, deck });
     // at a junction the ideal spot can fall inside a bell mouth: stand on its corner instead
     const x0 = f.x + ox * (e + 0.6), z0 = f.z + oz * (e + 0.6), moved = offFillet(x0, z0, pave);
     if (moved && clear(moved[0], moved[1])) return at(moved[0], moved[1]);
@@ -461,7 +471,7 @@ function makePlan(net, view) {
       const ref = a.refs[0] || null;
       const dest = exitDest(a);
       const text = dest.length || ref;
-      const rs = ref ? (isA(ref) && (a.cls === 'trunk' || a.cls === 'primary') ? 'primary' : 'nonprimary') : 'nonprimary';
+      const rs = ref ? (isM(ref) || a.cls === 'motorway' ? 'motorway' : isA(ref) && (a.cls === 'trunk' || a.cls === 'primary') ? 'primary' : 'nonprimary') : 'nonprimary';
       arms.push({ bearing: Math.round(rel), dest, route: ref || undefined, routeStatus: text ? rs : undefined });
     }
     return { type: 'map', status, band: b, arms };
@@ -618,10 +628,11 @@ function makePlan(net, view) {
       // a lay-by or a loop that rejoins the same road is not an exit
       const { end } = slipEnd(netArm(link.way, link.dir) || { way: link.way, dir: link.dir });
       if (end && !end.rb && end.arms().some((a) => !a.way.link && a.way.ref === main.ref)) continue;
-      if (main.cls === 'trunk') [300, 200, 100].forEach((yd, i) => {
-        add('countdown', 7, before(app.way, app.idx, app.dir, yd * 0.9144), [face(1, { sign: 'countdown_markers', size: 1200, opts: { bars: 3 - i, status: 'primary' } })], { tag: 'countdown_markers', lower: 0.9 });
+      if (main.cls === 'trunk' || main.cls === 'motorway') [300, 200, 100].forEach((yd, i) => {
+        const status = main.cls === 'motorway' || isM(main.ref) ? 'motorway' : 'primary';
+        add('countdown', 7, before(app.way, app.idx, app.dir, yd * 0.9144), [face(1, { sign: 'countdown_markers', size: 1200, opts: { bars: 3 - i, status } })], { tag: 'countdown_markers', lower: 0.9 });
       });
-      if (/^A(299|2)\b/.test(main.ref)) {
+      if ((main.cls === 'trunk' || main.cls === 'motorway') && main.ref) {
         const slipArm = netArm(link.way, link.dir);
         let at = null;
         for (const dist of [500, 400, 320]) if ((at = before(app.way, app.idx, app.dir, dist))) break;
@@ -803,13 +814,13 @@ function buildTile(tile, list, { clear, colliders, heads, gy = () => 0 }) {
   const byType = {};
   let dropped = 0;
   const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
-  const mat = (x, y, z, yaw) => new THREE.Matrix4().compose(new THREE.Vector3(x, y + gy(x, z), z), q.setFromAxisAngle(up, yaw), one);
-  const addFace = (F, x, y, z, yaw) => {
+  const mat = (x, y, z, yaw, deck = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y + gy(x, z) + deck, z), q.setFromAxisAngle(up, yaw), one);
+  const addFace = (F, x, y, z, yaw, deck = 0) => {
     // signFace's front is the ShapeGeometry turned half round; its back sits 3 mm behind with the same turn
     const fx = x - 0.04 * Math.sin(yaw), fz = z - 0.04 * Math.cos(yaw);
     let b = faces.get(F.key); if (!b) faces.set(F.key, (b = { face: F, matrices: [] }));
-    b.matrices.push(mat(fx, y, fz, yaw + Math.PI));
-    backs.push([F, mat(fx + 0.003 * Math.sin(yaw), y, fz + 0.003 * Math.cos(yaw), yaw + Math.PI)]);
+    b.matrices.push(mat(fx, y, fz, yaw + Math.PI, deck));
+    backs.push([F, mat(fx + 0.003 * Math.sin(yaw), y, fz + 0.003 * Math.cos(yaw), yaw + Math.PI, deck)]);
   };
   const collide = (x, z, w, d, yaw) => { if (colliders) { const h = colliders.obb(x, z, w, d, yaw, false); if (h) handles.push(h); } };
   const count = (tag) => { byType[tag] = (byType[tag] || 0) + 1; };
@@ -838,17 +849,18 @@ function buildTile(tile, list, { clear, colliders, heads, gy = () => 0 }) {
       cx += (c.ox || 0); cz += (c.oz || 0);
       if (!postAt(cx, cz).every(([x, z]) => clear(x, z))) { dropped++; continue; }
     }
+    const deck = c.deck || 0;
     const lower = c.lower ?? (c.urban ? 2.1 : 1.5);
     let top = 0;
     for (const facing of [1, -1]) {
       let y = lower;
       for (const e of built.filter((b) => (b.f.facing || 1) === facing)) {
-        addFace(e.F, cx, y + e.F.hM / 2, cz, facing > 0 ? c.yaw : c.yaw + Math.PI);
+        addFace(e.F, cx, y + e.F.hM / 2, cz, facing > 0 ? c.yaw : c.yaw + Math.PI, deck);
         y += e.F.hM + 0.05;
         top = Math.max(top, y - 0.05);
       }
     }
-    for (const [x, z] of postAt(cx, cz)) { posts.push([x, z, top - 0.02, 0.076]); collide(x, z, 0.25, 0.25, c.yaw); }
+    for (const [x, z] of postAt(cx, cz)) { posts.push([x, z, top - 0.02, 0.076, deck]); collide(x, z, 0.25, 0.25, c.yaw); }
     count(c.tag);
     for (const e of built.slice(1)) if (e.f.sign && e.f.sign !== c.tag) count(e.f.sign);
   }
@@ -857,7 +869,7 @@ function buildTile(tile, list, { clear, colliders, heads, gy = () => 0 }) {
     // the keep-left disc on the bollard's front at 0.7 m (makeSign's bollard), no grey back
     const fx = c.x - 0.165 * Math.sin(c.yaw), fz = c.z - 0.165 * Math.cos(c.yaw);
     let b = faces.get(F.key); if (!b) faces.set(F.key, (b = { face: F, matrices: [] }));
-    b.matrices.push(mat(fx, 0.7, fz, c.yaw + Math.PI));
+    b.matrices.push(mat(fx, 0.7, fz, c.yaw + Math.PI, c.deck || 0));
   }
 
   // ---- meshes ----
@@ -881,22 +893,35 @@ function buildTile(tile, list, { clear, colliders, heads, gy = () => 0 }) {
     group.add(m); meshes.push(m);
     m.userData.ownGeometry = true;
   }
-  for (const c of headList) posts.push([c.x, c.z, 2.5, 0.11]); // signal poles share the post mesh
-  inst(S.post, S.postMat, posts.map(([x, z, h, d]) => new THREE.Matrix4().compose(new THREE.Vector3(x, gy(x, z), z), q.identity(), new THREE.Vector3(d, h, d))));
-  inst(S.bollard, S.bollardMat, bollards.map((c) => mat(c.x, 0, c.z, c.yaw)));
-  inst(S.bollardBand, S.bandMat, bollards.map((c) => mat(c.x, 0, c.z, c.yaw)));
-  inst(S.pole, S.poleMat, beacons.map((c) => new THREE.Matrix4().compose(new THREE.Vector3(c.x, gy(c.x, c.z), c.z), q.identity(), new THREE.Vector3(0.12, 2.6, 0.12))));
-  inst(S.globe, S.globeMat, beacons.map((c) => mat(c.x, 2.8, c.z, 0)), false);
+  for (const c of headList) posts.push([c.x, c.z, 2.5, 0.11, c.deck || 0]); // signal poles share the post mesh
+  inst(S.post, S.postMat, posts.map(([x, z, h, d, deck = 0]) => new THREE.Matrix4().compose(new THREE.Vector3(x, gy(x, z) + deck, z), q.identity(), new THREE.Vector3(d, h, d))));
+  inst(S.bollard, S.bollardMat, bollards.map((c) => mat(c.x, 0, c.z, c.yaw, c.deck || 0)));
+  inst(S.bollardBand, S.bandMat, bollards.map((c) => mat(c.x, 0, c.z, c.yaw, c.deck || 0)));
+  inst(S.pole, S.poleMat, beacons.map((c) => new THREE.Matrix4().compose(new THREE.Vector3(c.x, gy(c.x, c.z) + (c.deck || 0), c.z), q.identity(), new THREE.Vector3(0.12, 2.6, 0.12))));
+  inst(S.globe, S.globeMat, beacons.map((c) => mat(c.x, 2.8, c.z, 0, c.deck || 0)), false);
 
-  // ---- signal heads: pole, housing, and every lamp of the tile in one instanced mesh ----
+  // ---- signal heads: pole, housing, white UK backing border, visors, and lamps ----
   const tileHeads = [];
   if (headList.length) {
-    inst(S.housing, S.housingMat, headList.map((c) => mat(c.x, 3.0, c.z, c.yaw)));
-    const lampMs = [];
-    headList.forEach((c) => {
+    inst(S.housing, S.housingMat, headList.map((c) => mat(c.x, 3.0, c.z, c.yaw, c.deck || 0)));
+    inst(S.backing, S.backingMat, headList.map((c) => {
       const sx = Math.sin(c.yaw), cz = Math.cos(c.yaw);
-      for (const y of [3.32, 3.0, 2.68]) lampMs.push(mat(c.x - 0.125 * sx, y, c.z - 0.125 * cz, c.yaw));
+      return mat(c.x + 0.02 * sx, 3.0, c.z + 0.02 * cz, c.yaw, c.deck || 0);
+    }));
+    const lampMs = [], visorMs = [], waitMs = [];
+    headList.forEach((c) => {
+      const sx = Math.sin(c.yaw), cz = Math.cos(c.yaw), deck = c.deck || 0;
+      for (const y of [3.32, 3.0, 2.68]) {
+        lampMs.push(mat(c.x - 0.125 * sx, y, c.z - 0.125 * cz, c.yaw, deck));
+        visorMs.push(mat(c.x - 0.19 * sx, y, c.z - 0.19 * cz, c.yaw, deck));
+      }
+      if (c.hkind === 'crossing') {
+        // classic UK yellow pedestrian push-button box at 1.2 m on crossing poles
+        waitMs.push(mat(c.x - 0.09 * sx, 1.2, c.z - 0.09 * cz, c.yaw, deck));
+      }
     });
+    inst(S.visor, S.visorMat, visorMs, false);
+    inst(S.waitBox, S.waitBoxMat, waitMs, true);
     const lamps = inst(S.lamp, S.lampMat, lampMs, false);
     const setColours = (k, state) => {
       const on = ASPECTS[state] || ASPECTS.off;
@@ -906,11 +931,12 @@ function buildTile(tile, list, { clear, colliders, heads, gy = () => 0 }) {
       lamps.instanceColor.needsUpdate = true;
     };
     headList.forEach((c, k) => {
+      const deck = c.deck || 0;
       const object = new THREE.Object3D();
-      object.position.set(c.x, 3.0 + gy(c.x, c.z), c.z); object.rotation.y = c.yaw;
+      object.position.set(c.x, 3.0 + gy(c.x, c.z) + deck, c.z); object.rotation.y = c.yaw;
       group.add(object);
       const h = {
-        x: c.x, z: c.z, y: 3.0 + gy(c.x, c.z), heading: c.yaw, group: c.group, node: c.node, kind: c.hkind, object, state: 'green',
+        x: c.x, z: c.z, y: 3.0 + gy(c.x, c.z) + deck, heading: c.yaw, group: c.group, node: c.node, kind: c.hkind, object, state: 'green',
         setState(state) { if (!ASPECTS[state] || state === h.state) return; h.state = state; setColours(k, state); },
       };
       setColours(k, 'green');

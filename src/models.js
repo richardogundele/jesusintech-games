@@ -53,11 +53,12 @@ export function blobShadow(w, l, opacity = 0.55) {
   }
   const m = new THREE.Mesh(
     new THREE.PlaneGeometry(w, l),
-    new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, opacity, depthWrite: false })
+    new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
   );
   m.rotation.x = -Math.PI / 2;
-  m.position.y = 0.03;
+  m.position.y = 0.036;
   m.renderOrder = 1;
+  m.userData.isBlobShadow = true;
   return m;
 }
 
@@ -131,6 +132,33 @@ const LOFTS = {
       [-0.1, 1.0, 0.3, 1.47, 0.78, 1.0, 1.42], [0.08, 1.0, 0.3, 1.47, 0.78, 0.99, 1.42],
       [0.22, 0.99, 0.3, 1.14, 0.84, 0.97, null], [0.3, 0.98, 0.3, 1.0, 0.9, null, null],
       [0.42, 0.95, 0.33, 0.92, 0.94, null, null], [0.5, 0.85, 0.38, 0.84, 0.96, null, null],
+    ],
+  },
+  // Modern SUV (Range Rover / Urus / everyday UK crossover): clean horizontal slatted grille
+  suv: {
+    n: 4.0, nb: 8, wheelR: 0.44, axles: [0.32, -0.31], hl: [0.49, 0.94], tl: 1.08, grille: 'suv',
+    st: [
+      [-0.5, 0.9, 0.44, 1.18, 0.92, null, null], [-0.46, 0.97, 0.36, 1.72, 0.85, 1.16, null], [-0.38, 1, 0.34, 1.80, 0.83, 1.15, 1.75],
+      [0.02, 1, 0.34, 1.82, 0.83, 1.14, 1.77], [0.14, 1, 0.34, 1.76, 0.84, 1.13, 1.72], [0.24, 0.99, 0.35, 1.36, 0.88, 1.12, null],
+      [0.31, 0.98, 0.35, 1.14, 0.93, null, null], [0.44, 0.96, 0.38, 1.06, 0.95, null, null], [0.5, 0.9, 0.44, 0.98, 0.96, null, null],
+    ],
+  },
+  // Compact UK 5-door hatchback (Golf / Fiesta / Corsa): short overhang, upright tailgate
+  hatch: {
+    n: 3.1, nb: 6, wheelR: 0.33, axles: [0.32, -0.31], hl: [0.47, 0.74], tl: 0.94, grille: 'suv',
+    st: [
+      [-0.5, 0.88, 0.36, 0.92, 0.94, null, null], [-0.46, 0.96, 0.28, 1.38, 0.84, 0.96, null], [-0.36, 1, 0.26, 1.48, 0.8, 0.96, 1.43],
+      [-0.08, 1, 0.26, 1.50, 0.79, 0.95, 1.45], [0.12, 1, 0.26, 1.45, 0.8, 0.94, 1.40], [0.24, 0.99, 0.27, 1.12, 0.86, 0.92, null],
+      [0.33, 0.97, 0.28, 0.96, 0.92, null, null], [0.45, 0.92, 0.31, 0.84, 0.95, null, null], [0.5, 0.82, 0.36, 0.74, 0.96, null, null],
+    ],
+  },
+  // UK commercial panel van (Transit / Sprinter): tall square cargo box, cab-only glass
+  van: {
+    n: 6.5, nb: 9, wheelR: 0.39, axles: [0.33, -0.31], hl: [0.49, 0.86], tl: 1.04, grille: 'van',
+    st: [
+      [-0.5, 0.96, 0.40, 2.12, 0.94, null, null], [-0.47, 1, 0.34, 2.18, 0.92, null, null], [0.08, 1, 0.34, 2.18, 0.92, null, null],
+      [0.14, 1, 0.34, 2.14, 0.90, 1.24, 2.06], [0.25, 1, 0.35, 2.02, 0.88, 1.22, null], [0.33, 0.99, 0.35, 1.34, 0.92, 1.20, null],
+      [0.42, 0.98, 0.38, 1.20, 0.95, null, null], [0.5, 0.92, 0.44, 1.06, 0.96, null, null],
     ],
   },
 };
@@ -243,15 +271,49 @@ function wheelGeos(r) {
   return out;
 }
 
-function wheel(r, { rim = M.rim, caliper = 0xb3121b } = {}) {
+function wheel(r, { rim = M.rim } = {}) {
+  const geos = wheelGeos(r);
+  const g = new THREE.Group();
+  g.add(mesh(geos.tyre, M.tire, { receive: true }));
+  g.add(mesh(geos.dark, M.darkRim, { cast: false, receive: true }));
+  g.add(mesh(geos.rim, rim, { cast: false, receive: true }));
+  return g;
+}
+function caliperMesh(r, caliper = 0xb3121b) {
   const geos = wheelGeos(r);
   if (!caliperMats.has(caliper)) caliperMats.set(caliper, new THREE.MeshStandardMaterial({ color: caliper, roughness: 0.4 }));
-  const g = new THREE.Group();
-  g.add(mesh(geos.tyre, M.tire));
-  g.add(mesh(geos.dark, M.darkRim, { cast: false }));
-  g.add(mesh(geos.rim, rim, { cast: false }));
-  g.add(mesh(geos.caliper, caliperMats.get(caliper), { cast: false }));
-  return g;
+  return mesh(geos.caliper, caliperMats.get(caliper), { cast: false, receive: true });
+}
+
+/** Subtle 3D dynamic brake / indicator / reverse light overlays attached to a player car's body. */
+function makeDynamicLights(body, L, W, { ry = 0.72, fy = 0.62, rzOff = 0, fzOff = 0 } = {}) {
+  const matBrake = new THREE.MeshStandardMaterial({ color: 0xcc0000, emissive: 0xdd0000, emissiveIntensity: 1.55, roughness: 0.2 });
+  const matInd = new THREE.MeshStandardMaterial({ color: 0xff9800, emissive: 0xff8000, emissiveIntensity: 1.85, roughness: 0.2 });
+  const matRev = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xf4f8ff, emissiveIntensity: 1.6, roughness: 0.2 });
+  const brake = new THREE.Group(), indL = new THREE.Group(), indR = new THREE.Group(), rev = new THREE.Group();
+  const rz = -L / 2 - 0.012 + rzOff, fz = L / 2 + 0.012 + fzOff;
+  const hw = W * 0.29;
+  const bGeo = new THREE.BoxGeometry(W * 0.19, 0.06, 0.025);
+  const iGeo = new THREE.BoxGeometry(0.10, 0.055, 0.028);
+  const rGeo = new THREE.BoxGeometry(0.12, 0.042, 0.024);
+  for (const s of [-1, 1]) {
+    const bm = new THREE.Mesh(bGeo, matBrake);
+    bm.position.set(s * hw, ry, rz);
+    brake.add(bm);
+    // +X is the car's left, -X is the car's right (facing +Z); tucked inside fender edges
+    const grp = s > 0 ? indL : indR;
+    const ir = new THREE.Mesh(iGeo, matInd);
+    ir.position.set(s * Math.min(W * 0.42, hw + 0.14), ry, rz);
+    const ifront = new THREE.Mesh(iGeo, matInd);
+    ifront.position.set(s * Math.min(W * 0.41, hw + 0.13), fy, fz);
+    grp.add(ir, ifront);
+    const rm = new THREE.Mesh(rGeo, matRev);
+    rm.position.set(s * (hw * 0.62), ry - 0.06, rz);
+    rev.add(rm);
+  }
+  brake.visible = indL.visible = indR.visible = rev.visible = false;
+  body.add(brake, indL, indR, rev);
+  return { brake, indL, indR, rev };
 }
 
 export function buildCar(spec) {
@@ -263,9 +325,9 @@ export function buildCar(spec) {
   const body = new THREE.Group();
   root.add(body);
 
-  const paint = new THREE.MeshPhysicalMaterial({ color: 0xffffff, vertexColors: true, metalness: 0.3, roughness: 0.38, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 0.9 });
+  const paint = new THREE.MeshPhysicalMaterial({ color: 0xffffff, vertexColors: true, metalness: 0.28, roughness: 0.4, clearcoat: 0.9, clearcoatRoughness: 0.08, envMapIntensity: 0.72 });
   const glass = new THREE.MeshPhysicalMaterial({ color: 0x020304, metalness: 0.1, roughness: 0.05, clearcoat: 1, envMapIntensity: 0.45 });
-  const shell = mesh(loftBody(def, L, W, { main: spec.color, accent: spec.accent }), [paint, glass]);
+  const shell = mesh(loftBody(def, L, W, { main: spec.color, accent: spec.accent }), [paint, glass], { receive: true });
   body.add(shell);
 
   const topAt = (zf) => {
@@ -275,66 +337,79 @@ export function buildCar(spec) {
     const a = st[k], b = st[k + 1], t = THREE.MathUtils.clamp((zf - a[0]) / (b[0] - a[0]), 0, 1);
     return { y1: a[3] + (b[3] - a[3]) * t, hw: (a[1] + (b[1] - a[1]) * t) * W / 2, y0: a[2] + (b[2] - a[2]) * t };
   };
-  // lights
+  // lights (parked cars keep headlights & taillights off)
+  const hlMat = spec.parked ? M.headlightOff : M.headlight;
+  const tlMat = spec.parked ? M.taillightOff : M.taillight;
   const front = topAt(def.hl[0]);
   for (const s of [-1, 1]) {
     if (def.round) {
-      const hl = mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.05, 18), M.headlight, { cast: false });
+      const hl = mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.05, 18), hlMat, { cast: false, receive: true });
       hl.rotation.x = Math.PI / 2;
       hl.position.set(s * W * 0.36, def.hl[1], L / 2 + 0.02);
       body.add(hl);
     } else {
-      const hl = mesh(new THREE.BoxGeometry(W * 0.17, 0.035, 0.28), M.headlight, { cast: false });
+      const hl = mesh(new THREE.BoxGeometry(W * 0.17, 0.035, 0.28), hlMat, { cast: false, receive: true });
       hl.position.set(s * front.hw * 0.6, front.y1 - 0.035, L * (def.hl[0] - 0.015));
       hl.rotation.x = -0.32;
       body.add(hl);
     }
-    const mirror = mesh(new THREE.BoxGeometry(0.2, 0.1, 0.14), M.trim);
+    const mirror = mesh(new THREE.BoxGeometry(0.2, 0.1, 0.14), M.trim, { receive: true });
     const cab = def.st.find((x) => x[5] != null && x[6] == null && x[0] > 0) || def.st[Math.floor(def.st.length / 2)];
     mirror.position.set(s * (cab[1] * W / 2 + 0.08), (cab[5] ?? 1) + 0.06, L * (cab[0] - 0.02));
     body.add(mirror);
   }
   const rear = topAt(-0.49);
-  const tl = mesh(new THREE.BoxGeometry(rear.hw * 1.75, 0.05, 0.06), M.taillight, { cast: false });
+  const tl = mesh(new THREE.BoxGeometry(rear.hw * 1.75, 0.05, 0.06), tlMat, { cast: false, receive: true });
   tl.position.set(0, def.tl, -L / 2 + 0.02);
   body.add(tl);
-  const diffuser = mesh(new THREE.BoxGeometry(W * 0.8, 0.14, 0.4), M.trim);
+  const diffuser = mesh(new THREE.BoxGeometry(W * 0.8, 0.14, 0.4), M.trim, { receive: true });
   diffuser.position.set(0, (def.st[0][2] + 0.05), -L / 2 + 0.25);
   body.add(diffuser);
   if (def.grille === 'rolls') {
-    const gr = mesh(new THREE.BoxGeometry(W * 0.34, 0.42, 0.06), M.chrome);
+    const gr = mesh(new THREE.BoxGeometry(W * 0.34, 0.42, 0.06), M.chrome, { receive: true });
     gr.position.set(0, 0.8, L / 2 + 0.02);
     body.add(gr);
   } else if (def.grille === 'g') {
-    const gr = mesh(new THREE.BoxGeometry(W * 0.46, 0.34, 0.05), M.trim);
+    const gr = mesh(new THREE.BoxGeometry(W * 0.46, 0.34, 0.05), M.trim, { receive: true });
     gr.position.set(0, 0.86, L / 2 + 0.01);
     body.add(gr);
     for (let i = 0; i < 3; i++) {
-      const slat = mesh(new THREE.BoxGeometry(W * 0.44, 0.03, 0.06), M.chrome, { cast: false });
+      const slat = mesh(new THREE.BoxGeometry(W * 0.44, 0.03, 0.06), M.chrome, { cast: false, receive: true });
       slat.position.set(0, 0.76 + i * 0.1, L / 2 + 0.03);
       body.add(slat);
     }
   } else if (spec.loft === 'chiron') {
-    const gr = mesh(new THREE.TorusGeometry(0.15, 0.022, 8, 24), M.chrome);
+    const gr = mesh(new THREE.TorusGeometry(0.15, 0.022, 8, 24), M.chrome, { receive: true });
     gr.scale.set(1, 1.2, 0.4);
     gr.position.set(0, 0.42, L / 2 - 0.06);
     body.add(gr);
   } else if (def.grille === 'ev') {
     // Tesla: no grille — a body-colour nose with a slim black lower intake and a connected light bar
-    const intake = mesh(new THREE.BoxGeometry(W * 0.5, 0.1, 0.05), M.trim, { cast: false });
+    const intake = mesh(new THREE.BoxGeometry(W * 0.5, 0.1, 0.05), M.trim, { cast: false, receive: true });
     intake.position.set(0, front.y0 + 0.14, L / 2 + 0.01);
-    const bar = mesh(new THREE.BoxGeometry(W * 0.86, 0.03, 0.04), M.headlight, { cast: false });
+    const bar = mesh(new THREE.BoxGeometry(W * 0.86, 0.03, 0.04), hlMat, { cast: false, receive: true });
     bar.position.set(0, front.y1 - 0.02, L / 2 - 0.02);
     body.add(intake, bar);
+  } else if (def.grille === 'suv' || def.grille === 'van') {
+    const gy = def.grille === 'van' ? 0.88 : Math.min(0.84, front.y1 - 0.16);
+    const gh = def.grille === 'van' ? 0.34 : 0.24;
+    const gr = mesh(new THREE.BoxGeometry(W * 0.46, gh, 0.05), M.trim, { cast: false, receive: true });
+    gr.position.set(0, gy, L / 2 + 0.01);
+    body.add(gr);
+    for (let i = -1; i <= 1; i++) {
+      const slat = mesh(new THREE.BoxGeometry(W * 0.42, 0.022, 0.06), def.grille === 'van' ? M.darkRim : M.chrome, { cast: false, receive: true });
+      slat.position.set(0, gy + i * (gh * 0.28), L / 2 + 0.025);
+      body.add(slat);
+    }
   } else if (def.grille === 'lexus') {
     // Lexus spindle grille: a dark pinched panel with a chrome surround and fine slats
-    const surround = mesh(new THREE.BoxGeometry(W * 0.44, 0.56, 0.05), M.chrome, { cast: false });
+    const surround = mesh(new THREE.BoxGeometry(W * 0.44, 0.56, 0.05), M.chrome, { cast: false, receive: true });
     surround.position.set(0, 0.74, L / 2 + 0.005);
-    const mouth = mesh(new THREE.BoxGeometry(W * 0.34, 0.46, 0.05), M.trim, { cast: false });
+    const mouth = mesh(new THREE.BoxGeometry(W * 0.34, 0.46, 0.05), M.trim, { cast: false, receive: true });
     mouth.position.set(0, 0.74, L / 2 + 0.03);
     body.add(surround, mouth);
     for (let i = -3; i <= 3; i++) {
-      const slat = mesh(new THREE.BoxGeometry(W * (0.3 - Math.abs(i) * 0.012), 0.012, 0.06), M.chrome, { cast: false });
+      const slat = mesh(new THREE.BoxGeometry(W * (0.3 - Math.abs(i) * 0.012), 0.012, 0.06), M.chrome, { cast: false, receive: true });
       slat.position.set(0, 0.74 + i * 0.065, L / 2 + 0.04);
       body.add(slat);
     }
@@ -354,20 +429,23 @@ export function buildCar(spec) {
     for (const s of [-1, 1]) {
       const pivot = new THREE.Group();
       pivot.position.set(s * (at.hw - def.wheelR * 0.3), def.wheelR, ax * L);
-      const w = wheel(def.wheelR, { caliper: spec.caliper ?? (spec.type === 'super' ? 0xc0141c : 0x2a2a2a) });
+      const w = wheel(def.wheelR);
       pivot.add(w);
+      // mount brake caliper on the non-spinning pivot so it steers with front hubs without rolling with tyres
+      pivot.add(caliperMesh(def.wheelR, spec.caliper ?? (spec.type === 'super' ? 0xc0141c : 0x2a2a2a)));
       root.add(pivot);
       wheels.push({ pivot, spin: w, front: frontAxle });
-      const arch = mesh(new THREE.TorusGeometry(def.wheelR + 0.07, 0.07, 6, 18, Math.PI), liner, { cast: false });
+      const arch = mesh(new THREE.TorusGeometry(def.wheelR + 0.07, 0.07, 6, 18, Math.PI), liner, { cast: false, receive: true });
       arch.rotation.y = Math.PI / 2;
       arch.position.set(s * (at.hw * 0.985), def.wheelR + 0.02, ax * L);
       body.add(arch);
     }
   }
 
+  const lights = spec.parked ? null : makeDynamicLights(body, L, W, { ry: def.tl + 0.02, fy: Math.max(0.45, front.y1 - 0.04) });
   root.add(blobShadow(W * 1.5, L * 1.22));
   const top = Math.max(...def.st.map((x) => x[3]));
-  return { root, body, wheels, wheelR: def.wheelR, radius: Math.max(L, W) * 0.48, length: L, width: W, height: top };
+  return { root, body, wheels, lights, paintMats: [paint], wheelR: def.wheelR, radius: Math.max(L, W) * 0.48, length: L, width: W, height: top };
 }
 
 // ---------- jets ----------
@@ -917,15 +995,15 @@ function buildGltfCar(spec) {
   body.add(holder);
   holder.add(scene);
 
-  const paint = new THREE.MeshPhysicalMaterial({ color: spec.color, metalness: 0.9, roughness: 0.42, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.1 });
-  const details = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.35 });
-  const glass = new THREE.MeshPhysicalMaterial({ color: 0x111418, metalness: 0.2, roughness: 0.02, transparent: true, opacity: 0.55, clearcoat: 1 });
+  const paint = new THREE.MeshPhysicalMaterial({ color: spec.color, metalness: 0.45, roughness: 0.24, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 1.05 });
+  const details = new THREE.MeshStandardMaterial({ color: 0xd8dce2, metalness: 0.85, roughness: 0.25 });
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0x111418, metalness: 0.15, roughness: 0.04, transparent: true, opacity: 0.55, clearcoat: 1 });
   scene.traverse((o) => {
     if (!o.isMesh) return;
     o.castShadow = true;
     o.receiveShadow = true;
     if (o.name === 'body') o.material = paint;
-    else if (/^rim_|^trim$/.test(o.name)) o.material = details;
+    else if (/^rim_/.test(o.name)) o.material = details;
     else if (o.name === 'glass') o.material = glass;
   });
 
@@ -948,14 +1026,16 @@ function buildGltfCar(spec) {
   // baked ambient-occlusion shadow that ships with the model
   const ao = new THREE.Mesh(
     new THREE.PlaneGeometry(0.655 * 4, 1.3 * 4),
-    new THREE.MeshBasicMaterial({ map: misc('ferrariAO'), blending: THREE.MultiplyBlending, toneMapped: false, transparent: true, depthWrite: false })
+    new THREE.MeshBasicMaterial({ map: misc('ferrariAO'), blending: THREE.MultiplyBlending, toneMapped: false, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
   );
   ao.rotation.x = -Math.PI / 2;
-  ao.position.y = 0.02;
+  ao.position.y = 0.036;
   ao.renderOrder = 2;
+  ao.userData.isBlobShadow = true;
   root.add(ao);
 
-  return { root, body, wheels, wheelR: 0.34, radius: Math.max(size.x, size.z) * 0.48, length: size.z, width: Math.min(size.x, spec.dims.W + 0.1), height: size.y };
+  const lights = makeDynamicLights(body, size.z, Math.min(size.x, spec.dims.W + 0.1), { ry: 0.68, fy: 0.56 });
+  return { root, body, wheels, lights, paintMats: [paint], wheelR: 0.34, radius: Math.max(size.x, size.z) * 0.48, length: size.z, width: Math.min(size.x, spec.dims.W + 0.1), height: size.y };
 }
 
 /**
@@ -988,20 +1068,95 @@ function buildFittedCar(spec) {
   holder.updateMatrixWorld(true);
   const size = box.getSize(new THREE.Vector3());
 
+  // One shared per-car paint material so setCondition() scuffs every panel together, plus per-model
+  // material fixes (clearcoat paint, glass transparency, alloy finish, emissive bloom clamping).
+  const cloned = new Map(); // source material -> per-car clone
+  const paintMats = [];
+  const isPolo = spec.gltf === 'car_polo';
+  const isG63 = spec.gltf === 'car_g63';
+  const isCullinan = spec.gltf === 'car_cullinan';
   scene.traverse((o) => {
+    // hide built-in German plate assemblies (Plate_0480 / Plate_048_ and all their children) on polo.glb
+    if (isPolo && /^Plate[_ ]/i.test(o.name)) {
+      o.visible = false;
+      return;
+    }
     if (!o.isMesh) return;
     o.castShadow = true;
     o.receiveShadow = true;
     const arr = Array.isArray(o.material) ? o.material : [o.material];
+    if (isPolo && arr.some((m) => /^dbl_(Plate_|D1_001)/i.test(m?.name || ''))) {
+      o.visible = false;
+      return;
+    }
     arr.forEach((m, i) => {
-      m.envMapIntensity = 1.1;
-      if (fit.paint && fit.paint.test(m.name) && (!m.map || fit.tint)) {
-        // the clone shares the loaded materials, so this car gets its own paint (two cars of the
-        // same model can wear different colours: your repainted test car and the one in the garage)
-        const p = m.clone();
-        p.color.set(spec.color); p.metalness = 0.55; p.roughness = 0.32;
-        if (Array.isArray(o.material)) o.material[i] = p; else o.material = p;
+      if (!m) return;
+      const isPaint = !!(fit.paint && fit.paint.test(m.name) && (!m.map || fit.tint)
+        && (!fit.paintMesh || fit.paintMesh.test(o.name)));
+      const key = isPaint ? `paint:${m.uuid}` : m.uuid;
+      let mat = cloned.get(key);
+      if (!mat) {
+        if (isPaint) {
+          // upgrade body paint to clearcoat physical material (fixes flat .3ds Polo & zero-specular G63)
+          mat = new THREE.MeshPhysicalMaterial({
+            color: spec.color,
+            map: m.map || null,
+            normalMap: m.normalMap || null,
+            roughnessMap: m.roughnessMap || null,
+            metalness: isG63 ? 0.32 : 0.38,
+            roughness: isG63 ? 0.28 : 0.26,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.06,
+            envMapIntensity: isG63 ? 1.35 : 1.1,
+            side: m.side,
+          });
+          paintMats.push(mat);
+        } else {
+          mat = m.clone();
+          mat.envMapIntensity = 1.05;
+          // clamp overly hot GLB emissives (emissiveStrength=10 blows out daylight bloom)
+          if (mat.emissiveIntensity > 1.45) mat.emissiveIntensity = 1.45;
+          // G63: replace neon blue front emission with a calm white DRL halo and tone down bright rims
+          if (isG63 && mat.name === 'blue_emission') {
+            mat.color.setHex(0xeef3ff);
+            mat.emissive.setHex(0xfff6e8);
+            mat.emissiveIntensity = 1.0;
+          }
+          if (isG63 && mat.name === 'silver_rim') {
+            mat.color.setHex(0xc4c8ce);
+            mat.metalness = 0.78;
+            mat.roughness = 0.26;
+          }
+          // fix metallic-mirror or milky-plastic transparent glass across GLBs
+          const isGlass = mat.transparent || /^(Windows|Windshield|Glass|material_3|dbl_sides_rear_0)$/i.test(mat.name);
+          if (isGlass && !/Vents-texture/i.test(mat.name)) {
+            mat.metalness = 0.12;
+            mat.roughness = 0.05;
+            if (isPolo && mat.name === 'dbl_sides_rear_0') {
+              mat.color.setHex(0x161d24);
+              mat.opacity = 0.44;
+              mat.transparent = true;
+            } else if (isCullinan && mat.name === 'material_3') {
+              mat.color.setHex(0x181f28);
+              mat.opacity = 0.52;
+              mat.transparent = true;
+            }
+          }
+          // Polo .3ds export ships alloy rims & chrome at roughness 0.6 / metalness 0 (flat bright white)
+          if (isPolo && mat.name === 'dbl_lights_009') {
+            mat.color.setHex(0xbcc2ca);
+            mat.metalness = 0.76;
+            mat.roughness = 0.26;
+          }
+          // Cullinan: brighten its dark unlit taillights slightly so they read cleanly on dark paint
+          if (isCullinan && /farz/i.test(o.name)) {
+            mat.emissive = new THREE.Color(0x550608);
+            mat.emissiveIntensity = 0.5;
+          }
+        }
+        cloned.set(key, mat);
       }
+      if (Array.isArray(o.material)) o.material[i] = mat; else o.material = mat;
     });
   });
 
@@ -1027,8 +1182,18 @@ function buildFittedCar(spec) {
     wheelR = Math.max(wheelR, (pb.max.y - pb.min.y) / 2);
     wheels.push({ pivot, spin, front: c.z > 0, spinSign: 1 });
   }
+  const carW = Math.min(size.x, spec.dims.W + 0.1);
+  const carH = fit.roofH ?? size.y;
+  const pl = fit.plates || {};
+  const lt = fit.lights || {};
+  const lights = makeDynamicLights(body, size.z, carW, {
+    ry: lt.ry ?? (pl.ry != null ? pl.ry + 0.26 : Math.min(carH * 0.56, 0.85)),
+    fy: lt.fy ?? (pl.fy != null ? pl.fy + 0.18 : Math.min(carH * 0.45, 0.68)),
+    rzOff: pl.rzOff || 0,
+    fzOff: pl.fzOff || 0,
+  });
   root.add(blobShadow(size.x * 1.15, size.z * 1.08, 0.45));
-  return { root, body, wheels, wheelR, radius: Math.max(size.x, size.z) * 0.48, length: size.z, width: Math.min(size.x, spec.dims.W + 0.1), height: size.y };
+  return { root, body, wheels, lights, paintMats, wheelR, radius: Math.max(size.x, size.z) * 0.48, length: size.z, width: carW, height: carH };
 }
 const isAncestor = (a, o) => { for (let p = o.parent; p; p = p.parent) if (p === a) return true; return false; };
 

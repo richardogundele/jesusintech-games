@@ -204,7 +204,7 @@ const DRILLS = {
   select: { pilot: 'select', text: 'Keep your foot on the brake and select D (press D). The handbrake stays on for now.', done: (r, c) => c.gear === 'D' },
   creep: { pilot: 'creep', text: 'Mirrors (Q), signal right (X), handbrake off (Space), then ease off the brake. No gas: let it creep at walking pace.', done: (r) => r.creepT > 3 },
   reverse: { pilot: 'reverse', text: 'Now reverse a car length. Foot on the brake, select R, handbrake off, look behind (Q), and let it creep back under the brake.', done: (r) => r.s < r.drillS - 4 },
-  select2: { pilot: 'select', text: "Stop with the brake and select D again (1). Then move off when you're ready.", done: (r, c) => c.gear === 'D' && Math.abs(c.vF) < 0.2 },
+  select2: { pilot: 'select', text: "Stop with the brake and select D again (press D). Then move off when you're ready.", done: (r, c) => c.gear === 'D' && Math.abs(c.vF) < 0.2 },
   secureP: { pilot: 'secureP', text: 'This is how you park: foot on the brake, handbrake on (Space), then P (press P).', done: (r, c) => c.parkingBrake && c.gear === 'P' },
 };
 const ORD_GEAR = ['', 'first', 'second', 'third', 'fourth', 'fifth'];

@@ -2,10 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content="Learn to drive a manual car on real UK streets. A desktop driving game with test routes in Guildford, Herne Bay, Leeds, Manchester, Birmingham and Coventry." />
     <link rel="canonical" href="https://driveuk.jesusintech.com/" />
     <title>Driving City | Learn manual driving on real UK streets</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23fff'/%3E%3Cpath d='M20 12h12v32h16v10H20z' fill='%23d42020'/%3E%3C/svg%3E" />
     <!-- Anton stands in for Pricedown (the GTA cash/title face, which is personal-use only) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -73,39 +74,39 @@
         <div id="ctl-tip" class="capsule hidden"><kbd>H</kbd>Controls</div>
       </div>
 
-      <!-- bottom right: where you are (GTA's street / area corner). Deliberately OUTSIDE #speedo,
-           which is hidden whenever you are on foot - the street name should not vanish with it. -->
-      <div class="hud-bottom-right loc-stack">
-        <div class="loc">
-          <div id="loc-place">Port Hercule</div>
-          <div id="loc-addr" class="hidden"></div>
-          <div id="loc-city">MONACO</div>
+      <!-- bottom right: street/area stacked cleanly over the dashboard so they never collide.
+           #speedo hides on foot while .loc stays visible. -->
+      <div class="hud-bottom-right hud-br-col">
+        <div class="loc-stack">
+          <div class="loc">
+            <div id="loc-place"></div>
+            <div id="loc-addr" class="hidden"></div>
+            <div id="loc-city"></div>
+          </div>
         </div>
-      </div>
-
-      <!-- the dashboard, under it -->
-      <div class="hud-bottom-right" id="speedo">
-        <div id="indicators" class="hidden" aria-hidden="true">
-          <span class="ind l"><svg viewBox="0 0 24 24"><path d="M3 12l8-7v4.5h10v5H11V19z"/></svg></span>
-          <span class="ind r"><svg viewBox="0 0 24 24"><path d="M21 12l-8-7v4.5H3v5h10V19z"/></svg></span>
-        </div>
-        <div id="dt-warn" class="hidden" role="status" aria-live="polite"></div>
-        <div class="dash">
-          <div class="dash-row">
-            <div id="limit" class="hidden"></div>
-            <div id="dtrain" class="hidden"><div id="dt-gear">N</div></div>
-            <div class="dash-speed">
-              <div id="dt-rev" class="hidden"><i></i></div>
-              <div id="speed">0</div>
-              <div class="dash-cap">
-                <span id="dt-pb" class="hidden" title="Parking brake on"><svg viewBox="0 0 28 20" aria-label="Parking brake on"><circle cx="14" cy="10" r="7.2"/><path d="M4.2 3.6a10 10 0 0 0 0 12.8M23.8 3.6a10 10 0 0 1 0 12.8"/><text x="14" y="13.6">P</text></svg></span>
-                <span id="speed-unit">km/h</span>
-                <span id="dt-badge"></span>
-                <span id="car-name"></span>
+        <div id="speedo">
+          <div id="indicators" class="hidden" aria-hidden="true">
+            <span class="ind l"><svg viewBox="0 0 24 24"><path d="M3 12l8-7v4.5h10v5H11V19z"/></svg></span>
+            <span class="ind r"><svg viewBox="0 0 24 24"><path d="M21 12l-8-7v4.5H3v5h10V19z"/></svg></span>
+          </div>
+          <div id="dt-warn" class="hidden" role="status" aria-live="polite"></div>
+          <div class="dash">
+            <div class="dash-row">
+              <div id="limit" class="hidden"></div>
+              <div id="dtrain" class="hidden"><div id="dt-gear">N</div></div>
+              <div class="dash-speed">
+                <div id="dt-rev" class="hidden"><i></i></div>
+                <div id="speed">0</div>
+                <div class="dash-cap">
+                  <span id="dt-pb" class="hidden" title="Parking brake on"><svg viewBox="0 0 28 20" aria-label="Parking brake on"><circle cx="14" cy="10" r="7.2"/><path d="M4.2 3.6a10 10 0 0 0 0 12.8M23.8 3.6a10 10 0 0 1 0 12.8"/><text x="14" y="13.6">P</text></svg></span>
+                  <span id="speed-unit">km/h</span>
+                  <span id="dt-badge"></span>
+                  <span id="car-name"></span>
+                </div>
               </div>
             </div>
+            <div id="dt-clutch" class="hidden"><span>Clutch</span><b><em></em><i></i></b></div>
           </div>
-          <div id="dt-clutch" class="hidden"><span>Clutch</span><b><em></em><i></i></b></div>
         </div>
       </div>
     </div>
@@ -141,13 +142,14 @@
     <!-- pause overlay (Esc while driving or on foot) -->
     <div id="pausescreen" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
       <div class="sheet glass-strong" style="text-align:center">
-        <div class="sheet-head"><h2 id="pause-title">Paused</h2></div>
+        <div class="sheet-head" style="justify-content:center"><h2 id="pause-title">Paused</h2></div>
+        <button id="pause-resume" class="btn-primary" type="button">Resume</button>
         <p class="sheet-foot"><kbd>Esc</kbd> to resume</p>
       </div>
     </div>
 
     <!-- Jet select -->
-    <div id="jets" class="screen hidden">
+    <div id="jets" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="jets-title">
       <div class="modal">
         <div class="eyebrow">Private Terminal</div>
         <h2 id="jets-title">Choose your jet</h2>
@@ -158,19 +160,19 @@
     </div>
 
     <!-- Phone -->
-    <div id="phone" class="screen hidden">
+    <div id="phone" class="screen hidden" role="dialog" aria-modal="true" aria-label="Phone">
       <div class="phone">
         <div class="phone-head">
           <div><div class="eyebrow">Driving City</div><div id="phone-balance"></div></div>
-          <button class="x" data-close aria-label="Close (Tab)" title="Close (Tab)">✕</button>
+          <button class="x" data-close aria-label="Close (Esc or Tab)" title="Close (Esc or Tab)">✕</button>
         </div>
-        <div id="phone-tabs"></div>
+        <div id="phone-tabs" role="tablist"></div>
         <div id="phone-body"></div>
       </div>
     </div>
 
-    <!-- Time trial result -->
-    <div id="quiz" class="screen hidden">
+    <!-- Quiz / Eyesight / Show Me / Road Signs -->
+    <div id="quiz" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="quiz-q">
       <div class="modal quiz">
         <div class="eyebrow" id="quiz-title"></div>
         <h2 id="quiz-q"></h2>
@@ -180,7 +182,7 @@
     </div>
     <div id="estop" class="hidden">STOP!</div>
 
-    <div id="result" class="screen hidden">
+    <div id="result" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="res-name">
       <div class="modal result">
         <div class="eyebrow" id="res-name"></div>
         <div id="res-medal"></div>

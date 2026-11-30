@@ -19,7 +19,7 @@ export class Phone {
     this.el = $('phone');
     this.body = $('phone-body');
     this.tab = 'drive';
-    $('phone-tabs').innerHTML = TABS.map(([id, label]) => `<button data-tab="${id}">${label}</button>`).join('');
+    $('phone-tabs').innerHTML = TABS.map(([id, label]) => `<button type="button" role="tab" data-tab="${id}">${label}</button>`).join('');
     this.el.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
@@ -108,8 +108,8 @@ export class Phone {
   settings() {
     const trans = state.uk.trans, dark = state.theme === 'dark';
     const keys = (rows) => `<div class="keys">${rows.map(([k, v]) => `<kbd>${k}</kbd><span>${v}</span>`).join('')}</div>`;
-    const manualKeys = [['C', 'Clutch (hold it down)'], ['B', 'Brake'], ['A', 'Accelerator'], ['← →', 'Steer'], ['1 – 5', 'Gears'], ['N', 'Neutral'], ['R', 'Reverse'], ['I', 'Engine on / off'], ['Space', 'Handbrake']];
-    const autoKeys = [['B', 'Brake'], ['A', 'Accelerator'], ['← →', 'Steer'], ['D', 'Drive'], ['R', 'Reverse'], ['N', 'Neutral'], ['P', 'Park'], ['I', 'Engine on / off'], ['Space', 'Handbrake']];
+    const manualKeys = [['C / Shift', 'Clutch (hold it down)'], ['B / ↓', 'Brake'], ['A / ↑', 'Accelerator'], ['← →', 'Steer'], ['1 – 5', 'Gears'], ['N', 'Neutral'], ['R', 'Reverse'], ['I', 'Engine on / off'], ['Space', 'Handbrake']];
+    const autoKeys = [['B / ↓', 'Brake'], ['A / ↑', 'Accelerator'], ['← →', 'Steer'], ['D', 'Drive'], ['R', 'Reverse'], ['N', 'Neutral'], ['P', 'Park'], ['I', 'Engine on / off'], ['Space', 'Handbrake']];
     const common = [['Q', 'Check your mirrors'], ['Z / X', 'Signal left / right'], ['V', 'Change camera'], ['E', 'Get in or out'], ['Tab', 'This phone']];
     return `<h3>Your name</h3>
       <div class="group">
@@ -118,17 +118,17 @@ export class Phone {
       </div>
       <h3>Learning in</h3>
       <div class="group">
-        <div class="seg" role="radiogroup" aria-label="Gearbox"><button class="${trans === 'auto' ? 'on' : ''}" data-act="trans" data-id="auto" aria-pressed="${trans === 'auto'}">Automatic</button><button class="${trans === 'manual' ? 'on' : ''}" data-act="trans" data-id="manual" aria-pressed="${trans === 'manual'}">Manual</button></div>
+        <div class="seg" role="radiogroup" aria-label="Gearbox"><button type="button" role="radio" class="${trans === 'auto' ? 'on' : ''}" data-act="trans" data-id="auto" aria-checked="${trans === 'auto'}">Automatic</button><button type="button" role="radio" class="${trans === 'manual' ? 'on' : ''}" data-act="trans" data-id="manual" aria-checked="${trans === 'manual'}">Manual</button></div>
         <div class="s">${trans === 'manual' ? 'Pass in a manual and you can drive both.' : 'It creeps forward in D, so keep your foot over the brake. Pass in an automatic and your licence is for automatics only.'}</div>
       </div>
       <h3>Car for lessons and tests</h3>
       <div class="group">
-        <div class="cars">${this.hooks.lessonCars().map((c) => `<button class="${c.sel ? 'on' : ''}" data-act="lessoncar" data-id="${c.id}" aria-pressed="${c.sel}">${esc(c.name)}</button>`).join('')}</div>
+        <div class="cars">${this.hooks.lessonCars().map((c) => `<button type="button" class="${c.sel ? 'on' : ''}" data-act="lessoncar" data-id="${c.id}" aria-pressed="${c.sel}">${esc(c.name)}</button>`).join('')}</div>
         <div class="s">Lessons, mocks and the test are in this car, with L plates and the calm handling of a learner car. Or get into any of your cars at home and start a lesson from it.</div>
       </div>
       <h3>Appearance</h3>
       <div class="group">
-        <div class="seg" role="radiogroup" aria-label="Appearance"><button class="${dark ? '' : 'on'}" data-act="theme" data-id="light" aria-pressed="${!dark}">Light</button><button class="${dark ? 'on' : ''}" data-act="theme" data-id="dark" aria-pressed="${dark}">Dark</button></div>
+        <div class="seg" role="radiogroup" aria-label="Appearance"><button type="button" role="radio" class="${dark ? '' : 'on'}" data-act="theme" data-id="light" aria-checked="${!dark}">Light</button><button type="button" role="radio" class="${dark ? 'on' : ''}" data-act="theme" data-id="dark" aria-checked="${dark}">Dark</button></div>
       </div>
       <h3>Number plate</h3>
       <div class="group">

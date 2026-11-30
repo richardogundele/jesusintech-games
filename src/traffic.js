@@ -105,13 +105,22 @@ export class Traffic {
     for (const c of this.cars) {
       const f = laneFrame(c.lane, c.u);
       c.x = f.x; c.z = f.z; c.heading = f.heading;
-      const { root, wheels, wheelR } = c.model;
+      const { root, wheels, wheelR, lights } = c.model;
       const near = !camPos || Math.hypot(c.x - camPos.x, c.z - camPos.z) < 420;
       root.visible = near;
       if (!near) continue;
       root.position.set(c.x, 0, c.z);
       root.rotation.y = c.heading;
-      for (const w of wheels) w.spin.rotation.x += (w.spinSign ?? 1) * (c.v / wheelR) * dt;
+      const dh = c.prevH != null ? Math.atan2(Math.sin(c.heading - c.prevH), Math.cos(c.heading - c.prevH)) : 0;
+      const targetSteer = dt > 0.001 ? THREE.MathUtils.clamp((dh / dt) * 0.45, -0.48, 0.48) : 0;
+      c.steerVis = (c.steerVis || 0) + (targetSteer - (c.steerVis || 0)) * Math.min(1, dt * 10);
+      for (const w of wheels) {
+        w.spin.rotation.x += (w.spinSign ?? 1) * (c.v / wheelR) * dt;
+        if (w.front) w.pivot.rotation.y = c.steerVis;
+      }
+      if (lights) lights.brake.visible = (c.prevV != null && (c.prevV - c.v) > 1.2 * dt) || c.v < 0.6;
+      c.prevH = c.heading;
+      c.prevV = c.v;
     }
     // ---- pedestrians ----
     for (const p of this.peds) {

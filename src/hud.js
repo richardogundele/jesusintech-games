@@ -57,8 +57,8 @@ const H_TIP_SESSIONS = 3;
 // ---------- the controls card (H) ----------
 const GROUPS = {
   foot: ['On foot', [[k('↑', '↓', '←', '→'), 'Walk'], [k('Shift'), 'Run'], [k('E'), 'Get in a car · interact']]],
-  drive: ['Driving', [[k('A'), 'Accelerate'], [k('B'), 'Brake'], [k('←', '→'), 'Steer'], [k('Space'), 'Handbrake'], [k('V'), 'Camera'], [k('E'), 'Get out']]],
-  manual: ['Gearbox <small>· manual</small>', [[k('C'), 'Clutch (hold)'], [`${k('1')}–${k('5')}`, 'Gears'], [k('R'), 'Reverse'], [k('N'), 'Neutral'], [k('I'), 'Engine on · off'], [k('Space'), 'Parking brake on · off']]],
+  drive: ['Driving', [[`${k('A')} / ${k('↑')}`, 'Accelerate'], [`${k('B')} / ${k('↓')}`, 'Brake'], [k('←', '→'), 'Steer'], [k('Space'), 'Handbrake'], [k('V'), 'Camera'], [k('E'), 'Get out']]],
+  manual: ['Gearbox <small>· manual</small>', [[`${k('C')} / ${k('Shift')}`, 'Clutch (hold)'], [`${k('1')}–${k('5')}`, 'Gears'], [k('R'), 'Reverse'], [k('N'), 'Neutral'], [k('I'), 'Engine on · off'], [k('Space'), 'Parking brake on · off']]],
   auto: ['Gearbox <small>· automatic</small>', [[k('D'), 'Drive'], [k('R'), 'Reverse'], [k('N'), 'Neutral'], [k('P'), 'Park'], [k('I'), 'Engine on · off'], [k('Space'), 'Parking brake on · off']]],
   lesson: ['Lessons', [[k('Z'), 'Left indicator'], [k('X'), 'Right indicator'], [k('Q'), 'Check your mirrors']]],
   game: ['Game', [[k('Tab'), 'Phone'], [k('M'), 'Sound on · off'], ...(AI_ON ? [[k('J'), 'AI instructor hint (in a car)']] : []), [k('H'), 'These controls']]],
@@ -476,7 +476,19 @@ export class Hud {
         .map(([keys, label]) => `<span class="dock-item">${keys}<em>${label}</em></span>`).join('')}</div>`;
     }).join('');
     // the dock can wrap onto a second row; give the rest of the HUD exactly that much room, no more
-    requestAnimationFrame(() => document.documentElement.style.setProperty('--dockh', `${this.dockEl.offsetHeight}px`));
+    this.syncDockHeight();
+  }
+
+  syncDockHeight() {
+    if (!this.dockEl || this.dockEl.classList.contains('hidden')) {
+      document.documentElement.style.setProperty('--dockh', '0px');
+      return;
+    }
+    requestAnimationFrame(() => {
+      if (!this.dockEl.classList.contains('hidden')) {
+        document.documentElement.style.setProperty('--dockh', `${this.dockEl.offsetHeight}px`);
+      }
+    });
   }
 
   // ---------- the controls card ----------

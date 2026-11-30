@@ -120,7 +120,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
   position: fixed; left: 0; right: 0; bottom: 0; min-height: 10vh; max-height: 26vh; z-index: 12;
   display: flex; flex-wrap: wrap; align-content: center; align-items: center; gap: 4px 16px;
   overflow-x: hidden; overflow-y: auto; scrollbar-width: thin;
-  padding: 8px clamp(12px, 2vw, 28px);
+  padding: 8px clamp(12px, 2vw, 28px) calc(8px + env(safe-area-inset-bottom, 0px));
   background: rgba(9, 13, 20, 0.86); backdrop-filter: blur(20px) saturate(1.3);
   -webkit-backdrop-filter: blur(20px) saturate(1.3);
   border-top: 1px solid rgba(255, 255, 255, 0.1); box-shadow: 0 -12px 30px rgba(0, 0, 0, 0.35);
@@ -140,7 +140,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 .dock-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .dock-item em { font-style: normal; font-size: var(--fs-xs); color: var(--text-2); }
 #controldock kbd { min-width: 22px; height: 22px; font-size: var(--fs-xs); }
-@media (max-height: 620px) { #controldock .dock-item em { display: none; } }
+@media (max-height: 480px) { #controldock .dock-item em { display: none; } }
 .glass { background: var(--glass); border: 1px solid var(--hairline); box-shadow: var(--shadow); }
 .frost { -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); }
 
@@ -171,7 +171,8 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 #exam { pointer-events: auto; }
 #exam button { pointer-events: auto; cursor: pointer; background: none; border: 0; padding: 0 1px; font: inherit; color: inherit;
   text-decoration: underline dotted; text-underline-offset: 3px; text-decoration-thickness: 1px; }
-#exam button:hover, #exam button:focus-visible { color: var(--gold); text-decoration-style: solid; outline: none; }
+#exam button:hover { color: var(--gold); text-decoration-style: solid; }
+#exam button:focus-visible { color: var(--gold); text-decoration-style: solid; outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 3px; }
 #faultsscreen { background: rgba(0, 0, 0, 0.35); z-index: 25; }
 #faultsscreen .sheet { width: min(560px, calc(100% - 32px)); }
 .faults-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: var(--sp-3); }
@@ -222,22 +223,22 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 #mirror { flex: none; width: 296px; height: 74px; border: 2px solid rgba(14, 15, 18, 0.95); border-radius: var(--r-xs);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.1); transition: border-color var(--dur-1) ease; }
 #mirror.flash { border-color: var(--gold); }
-/* the door mirrors: glass drawn by WebGL at 200 x 124, 22px in from each edge and centred on the game
-   view's height (main.js DOOR_*); the 2px frame sits round it (square glass, so only a small radius) */
-.door-mirror { position: absolute; top: calc(50% - 64px); width: 204px; height: 128px; border: 2px solid rgba(14, 15, 18, 0.95);
+/* the door mirrors: glass drawn by WebGL at 200 x 124, 22px in from each edge and centred on the 90vh
+   game canvas (main.js DOOR_* = 45vh); anchoring to 45vh keeps frames locked even when #controldock wraps */
+.door-mirror { position: absolute; top: calc(45vh - 64px); width: 204px; height: 128px; border: 2px solid rgba(14, 15, 18, 0.95);
   border-radius: var(--r-xs); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.1); transition: border-color var(--dur-1) ease; }
 #mirror-l { left: 20px; }
 #mirror-r { right: 20px; }
 .door-mirror.flash { border-color: var(--gold); }
-#lesson { max-width: min(620px, calc(100vw - 2 * (var(--edge) + 290px))); min-width: 280px; text-align: center; padding: 9px 18px 11px; border-radius: var(--r-lg); }
+#lesson { max-width: min(620px, calc(100vw - 2 * (var(--edge) + 290px))); min-width: 280px; text-align: center; padding: 7px 16px 8px; border-radius: var(--r-lg); }
 #lesson .l-title { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); }
 #lesson .l-title .bad { color: var(--red-soft); }
 #lesson .l-title .ok { color: var(--text-2); }
-#lesson .l-text { font-size: var(--fs-lg); font-weight: 600; line-height: 1.35; margin-top: 3px; letter-spacing: -0.005em; }
-#lesson .l-coach { font-size: var(--fs-sm); color: var(--text-2); line-height: 1.4; margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--hairline); }
+#lesson .l-text { font-size: var(--fs-md); font-weight: 600; line-height: 1.3; margin-top: 2px; letter-spacing: -0.005em; }
+#lesson .l-coach { font-size: var(--fs-sm); color: var(--text-2); line-height: 1.32; margin-top: 3px; padding-top: 4px; border-top: 1px solid var(--hairline); }
 /* always there once a lesson or test is running: end it now and go straight to the DL25 report */
 #lesson #lesson-stop-btn {
-  pointer-events: auto; cursor: pointer; display: block; margin: 8px auto 0; font: 600 var(--fs-xs) var(--font);
+  pointer-events: auto; cursor: pointer; display: block; margin: 5px auto 0; font: 600 var(--fs-xs) var(--font);
   letter-spacing: 0.04em; color: var(--text-2); background: rgba(255, 255, 255, 0.06); border: 1px solid var(--hairline);
   border-radius: var(--r-pill); padding: 5px 14px; transition: border-color var(--dur-1) ease, color var(--dur-1) ease;
 }
@@ -297,8 +298,10 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 #ctl-tip { font-size: var(--fs-xs); color: var(--text-2); padding: 4px 12px 4px 6px; }
 #ctl-tip kbd { margin-right: 6px; }
 
-/* bottom right: the dashboard */
-.hud-bottom-right { position: absolute; right: var(--edge); bottom: var(--edge); display: flex; flex-direction: column; align-items: stretch; }
+/* bottom right: street/area over the dashboard in one flex column so they never overlap */
+.hud-bottom-right { position: absolute; right: var(--edge); bottom: var(--edge); display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.hud-br-col #speedo { display: flex; flex-direction: column; align-items: stretch; }
+.hud-br-col .loc-stack { display: flex; flex-direction: column; align-items: flex-end; }
 .dash { align-self: flex-end; padding: 10px 16px 10px 12px; border-radius: var(--r-lg); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); }
 .dash-row { display: flex; align-items: center; gap: var(--sp-3); }
 .dash-speed { display: flex; flex-direction: column; align-items: flex-end; min-width: 88px; }
@@ -385,8 +388,8 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 }
 @media (max-width: 1000px) {
   .hud-bottom-centre { bottom: 150px; }
-  #lesson, #toast { max-width: calc(100vw - 2 * var(--edge)); }
-  #lesson { min-width: 0; }
+  #lesson, #toast, #sign-pop, #ai-coach { max-width: calc(100vw - 2 * var(--edge)); }
+  #lesson, #sign-pop, #ai-coach { min-width: 0; }
 }
 @media (max-width: 760px) {
   :root { --edge: 12px; --map: 112px; --fs-display: 36px; --fs-lg: 15px; }
