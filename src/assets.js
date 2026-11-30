@@ -282,9 +282,11 @@ async function loadRocketbox(manager, texLoader) {
     const head = await fetch(`${base}/rocketbox.fbx`, { method: 'HEAD' });
     if (!head.ok || (head.headers.get('content-type') || '').includes('text/html')) return;
   } catch { return; }
+  // the FBX references .tga files we don't ship; register a silent stub handler so FBXLoader doesn't log 55 warnings
+  const tgaRe = /\.tga$/i;
+  manager.addHandler(tgaRe, { load: () => new THREE.Texture() });
   const loader = new FBXLoader(manager);
-  // the FBX references .tga files we don't ship; textures are assigned by material name instead
-  manager.setURLModifier((url) => (/\.tga$/i.test(url) ? 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' : url));
+  manager.setURLModifier((url) => (tgaRe.test(url) ? 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' : url));
   const [model, idle, walk, run, sprint, tex] = await Promise.all([
     loader.loadAsync(`${base}/rocketbox.fbx`),
     loader.loadAsync(`${base}/rb_idle.fbx`),
@@ -308,6 +310,7 @@ async function loadRocketbox(manager, texLoader) {
     } catch (e) { console.warn(`civilian ${c.id} missing`, e); return null; }
   }))).filter(Boolean);
   manager.setURLModifier(undefined);
+  manager.removeHandler(tgaRe);
   const clips = {};
   for (const [k, src] of Object.entries({ idle, walk, run, sprint })) {
     const c = src.animations[0];

@@ -16,7 +16,7 @@ export const CARS = {
     // real scanned model in local dev only (licence unconfirmed); a lofted body on the public site
     // the 12Cilindri (2024): a front-engined V12, 830 cv, 340 km/h. The id stays f458 so saves keep it
     // (the scanned local-dev model is still the older 458's shape until a 12Cilindri model comes)
-    price: 395_000, maker: 'Ferrari', model: '12Cilindri', type: 'super', loft: 'revuelto', ...(import.meta.env.PROD ? {} : { gltf: 'ferrari' }),
+    price: 395_000, maker: 'Ferrari', model: '12Cilindri', type: 'super', loft: 'revuelto', ...(import.meta.env?.PROD ? {} : { gltf: 'ferrari' }),
     fit: { plates: { fy: 0.34, ry: 0.44, ly: 0.62, lx: 0.34 } },
     color: 0xa30b12, topSpeed: 340, accel: 12.5, grip: 8, steer: 0.64, engine: 'v12',
     dims: { L: 4.73, W: 2.18 },

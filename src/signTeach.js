@@ -119,7 +119,7 @@ export class SignTeacher {
     const { face } = best;
     const entry = SIGNS[face.sign];
     let image = null;
-    try { image = signTexture(face.sign, face.opts || face.o || {})?.image || null; } catch { image = null; }
+    try { image = signTexture(face.sign, { ...(face.opts || face.o || {}), cutout: true })?.image || null; } catch { image = null; }
     this.seen.set(face.sign, this.t);
     this.showing = face.sign;
     this.until = this.t + SHOW_MS / 1000;

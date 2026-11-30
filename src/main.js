@@ -18,7 +18,6 @@ import { buildCabin } from './worlds/cabin.js';
 import { buildUK, lPlateTex, MPH } from './worlds/uk.js';
 import { LESSONS, LessonRun, carefulDriver, TELL_ME, randomPlate, plateOptions, testDef } from './lessons.js';
 import { FreeExam } from './freedrive.js';
-import { ClaudeCoach, AI_ON } from './claudeCoach.js';
 import { SignTeacher } from './signTeach.js';
 import { KENT_ROUTES, KENT_AREAS, CENTRES } from './kent/lesson-routes.js';
 import { generateTest, signsOnRoute, shiftedPool } from './kent/test-routes.js';
@@ -118,29 +117,11 @@ const draw = () => {
 
 const hud = new Hud();
 const audio = new EngineAudio();
-const aiCoach = new ClaudeCoach();
 const signTeach = new SignTeacher(hud);
-// context snapshot for Claude: speed, limit, gear, indicator
-const coachCtx = () => {
-  if (!car) return {};
-  return {
-    speedMph: Math.round(car.speedKmh * 0.621371),
-    limitMph: world?.speedLimitAt?.(car.pos.x, car.pos.z) ?? 30,
-    gear: car.drive?.gear,
-    indicator: drive?.indicator ?? null,
-  };
-};
-const coachReply = (t, done) => { if (t) hud.coach(t, done ? 10000 : 20000); };
 // the examiner that's always on while you free-drive (route-based lessons use LessonRun instead)
 const freeExam = new FreeExam({
-  flash: (text, sev) => {
-    hud.toast(text, 2600); audio.sfx('spend');
-    aiCoach.ask({ type: 'fault', text, sev }, coachCtx(), coachReply);
-  },
-  tip: (text) => {
-    hud.toast(text, 2600);
-    aiCoach.ask({ type: 'tip', text }, coachCtx(), coachReply);
-  },
+  flash: (text) => { hud.toast(text, 2600); audio.sfx('spend'); },
+  tip: (text) => { hud.toast(text, 2600); },
 });
 const $ = (id) => document.getElementById(id);
 
@@ -170,7 +151,21 @@ function getWorld(id) {
       w.cars.push(c);
       return c;
     };
-    w.garage.forEach((g) => { if (!P.isWrittenOff(g.id)) addLearnerCar(w, g.id, g); }); // a written-off car isn't in the garage
+    w.garage.forEach((g) => {
+      if (!P.isWrittenOff(g.id)) addLearnerCar(w, g.id, g); // a written-off car isn't in the garage
+      // empty bay recovery action: if this starter car was written off, walk up and press E to recover it
+      w.interactions = w.interactions || [];
+      w.interactions.push({
+        x: g.x, z: g.z, r: 3.5,
+        when: () => P.isWrittenOff(g.id),
+        label: () => {
+          const spec = CARS[g.id];
+          const cost = Math.min(Math.max(0, state.balance), Math.round((spec?.price || 0) * 0.15));
+          return `Recover your ${spec?.maker || ''} ${spec?.model || g.id}${cost > 0 ? ` (${P.shortMoney(cost)})` : ''}`;
+        },
+        action: () => recoverOwnedCar(g.id),
+      });
+    });
     if (w.learnerAt) rebuildLearner(w);
     if (w.parked) addEyesightCar(w, { x: w.parked.x, z: w.parked.z, heading: 0 });
     for (const spot of w.eyesight || []) addEyesightCar(w, spot); // Kent: one at each test centre
@@ -286,27 +281,6 @@ faultsEl.addEventListener('click', (e) => {
   const t = e.target.closest('[data-kind]');
   if (t) { faultsKind = t.dataset.kind; renderFaults(); }
 });
-// ---- AI coach setup modal ----
-const coachSetupEl = document.getElementById('coach-setup');
-const coachKeyIn = document.getElementById('coach-key-in');
-function showCoachSetup() {
-  if (!coachSetupEl || !AI_ON) return; // the AI instructor is paused
-  coachKeyIn.value = aiCoach.key || '';
-  coachSetupEl.classList.remove('hidden');
-  setTimeout(() => coachKeyIn.focus(), 50);
-}
-document.getElementById('coach-save')?.addEventListener('click', () => {
-  const k = coachKeyIn?.value?.trim();
-  if (k) { aiCoach.setKey(k); hud.toast('AI instructor enabled — press J while driving for advice', 3500); }
-  coachSetupEl?.classList.add('hidden');
-});
-document.getElementById('coach-cancel')?.addEventListener('click', () => {
-  coachSetupEl?.classList.add('hidden');
-});
-coachKeyIn?.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') document.getElementById('coach-save')?.click();
-  if (e.key === 'Escape') coachSetupEl?.classList.add('hidden');
-});
 // the "goals today" chip opens the phone on Today
 hud.onGoals = () => { if (mode === 'foot' || mode === 'car') { phone.tab = 'today'; togglePhone(); } };
 // the top-left Settings button: straight to the phone's Settings tab (manual/auto, which car, plate, theme)
@@ -393,9 +367,6 @@ window.addEventListener('keydown', (e) => {
     drive.turned = 0;
   }
   if (mode === 'car' && e.code === 'KeyQ') { drive.mirrorPressed = true; drive.mirrorFlash = 0.6; }
-  if (mode === 'car' && e.code === 'KeyJ' && AI_ON) {
-    aiCoach.ask({ type: 'hint' }, coachCtx(), coachReply);
-  }
   if (e.code === 'KeyV' && mode === 'car') {
     camMode = (camMode + 1) % 3; // (C is the clutch)
     hud.toast(['Chase view', 'Wide view', 'Bonnet view'][camMode], 1200);
@@ -439,8 +410,9 @@ function nearIt(it, pos, extra) {
 }
 function activeInteraction() {
   const list = world.interactions || [];
-  if (mode === 'foot') return list.find((it) => nearIt(it, player.pos, 2));
-  if (mode === 'car') return list.find((it) => it.car && nearIt(it, car.pos, 4));
+  const ok = (it) => !it.when || it.when();
+  if (mode === 'foot') return list.find((it) => ok(it) && nearIt(it, player.pos, 2));
+  if (mode === 'car') return list.find((it) => ok(it) && it.car && nearIt(it, car.pos, 4));
   return null;
 }
 
@@ -742,6 +714,31 @@ P.onNotify((r) => {
   refreshHudExtras();
 });
 
+function recoverOwnedCar(carId) {
+  if (!P.recoverCar(carId)) return false;
+  const w = world;
+  const existing = w?.cars?.find((c) => c.id === carId);
+  if (existing) {
+    existing.setCondition?.(100);
+  } else if (w) {
+    const bay = w.garage?.find((g) => g.id === carId);
+    const at = bay || { x: player.pos.x + 3, z: player.pos.z, heading: player.heading || 0 };
+    addLearnerCar(w, carId, at);
+  }
+  const c = CARS[carId];
+  hud.toast(`${c?.maker || ''} ${c?.model || 'Car'} recovered and ready to drive`, 3200);
+  refreshHudExtras();
+  return true;
+}
+
+function repairOwnedCar(carId) {
+  if (!P.repairCar(carId)) { hud.toast('Not enough funds to repair', 2400); return false; }
+  if (car?.id === carId) car.setCondition?.(100);
+  for (const c of world?.cars || []) if (c.id === carId) c.setCondition?.(100);
+  refreshHudExtras();
+  return true;
+}
+
 const phone = new Phone({
   homeId,
   sfx: (k) => audio.sfx(k),
@@ -761,6 +758,9 @@ const phone = new Phone({
     if (car?.id === carId) car.setCondition?.(100);
     for (const c of world.cars) if (c.id === carId) c.setCondition?.(100);
   },
+  garageIssues: () => P.garageIssues(),
+  recoverCar: (carId) => recoverOwnedCar(carId),
+  repairCar: (carId) => repairOwnedCar(carId),
   onJetBought(jetId) { for (const id of ['city', ...CITY_IDS]) worlds[id]?.addJet?.(jetId); },
   setLook: (l) => { player.mesh.userData.setLook?.(l); save(); },
   startLesson: (id) => startLesson(id),
@@ -1177,6 +1177,7 @@ function quiz({ title, q, a, plate = false, img = null, cancelable = false }) {
     $('quiz-q').textContent = q;
     $('quiz-plate').innerHTML = img ? `<img src="${img}" alt="road sign">` : ''; // a road sign to name
     $('quiz-plate').classList.toggle('hidden', !img);
+    $('quiz').dataset.theme = state.theme === 'dark' ? 'dark' : 'light';
     $('quiz').classList.toggle('eyes', plate); // the eyesight check: nothing blurred over the view, and the card clear of the car
     const box = $('quiz-a');
     box.innerHTML = '';
@@ -1239,6 +1240,8 @@ const lessonHooks = {
     clearTimeout(lessonClearTimer);
     resetStopBtn();
     lesson = null;
+    freeExam.reset();
+    hud.exam(null, false);
     hud.lesson(null);
     hud.satnav(null);
     $('estop').classList.add('hidden');
@@ -1248,6 +1251,8 @@ const lessonHooks = {
     resetStopBtn();
     const run = lesson;
     lesson = null;
+    freeExam.reset();
+    hud.exam(null, false);
     clearTimeout(lessonClearTimer);
     lessonClearTimer = setTimeout(() => { if (!lesson) hud.lesson(null); }, 4000);
     const uk = state.uk;
@@ -1291,7 +1296,7 @@ const lessonHooks = {
     if (r.generated) { retry.dataset.retest = `${r.generated.centre}:${r.generated.seed}`; retry.classList.remove('hidden'); }
     else retry.classList.add('hidden');
     $('res-time').textContent = `${r.counts.minor}`;
-    $('res-sub').innerHTML = `driving fault${r.counts.minor === 1 ? '' : 's'} · ${r.counts.serious} serious · ${r.counts.dangerous} dangerous${reward ? ` · +€${reward.toLocaleString('en-GB')}` : ''}${sheetHtml(r)}`;
+    $('res-sub').innerHTML = `driving fault${r.counts.minor === 1 ? '' : 's'} · ${r.counts.serious} serious · ${r.counts.dangerous} dangerous${reward ? ` · +£${reward.toLocaleString('en-GB')}` : ''}${sheetHtml(r)}`;
     $('result').querySelector('.modal').classList.toggle('sheet', !!(r.sheet && r.mock));
     drawResultMap(r.map);
     prevMode = mode;
@@ -1623,7 +1628,7 @@ function applyCrash(sev) {
   if (r.insured) { audio.sfx('spend'); hud.toast(`Crash — insurance excess ${P.shortMoney(r.cost)}`, 3200); return; }
   if (r.writeOff) {
     audio.sfx('crash');
-    hud.toast(`Your ${r.car} is written off and has been towed away.`, 6500);
+    hud.toast(`Your ${r.car} is written off and has been towed away. Recover it in your garage or Phone → Settings.`, 6500);
     writeOffCurrentCar();
   } else {
     audio.sfx('spend');
@@ -1873,10 +1878,10 @@ function step(dt) {
         const ectx = { indicator: drive.indicator, mirrorPressed: drive.mirrorPressed };
         freeExam.update(dt, car, world, res, ectx);
         freeExam.coach(dt, car, world, ectx);
-        // the sign cards: free driving and mocks, never the real test (an examiner does not teach)
-        signTeach.update(dt, car, world, mode === 'car' && !lesson?.def?.real);
         hud.exam(freeExam.counts, true, careerRating());
       }
+      // road-sign teaching cards: run during free driving and mocks/lessons, never the real test
+      signTeach.update(dt, car, world, mode === 'car' && !lesson?.def?.real);
       // the motorway leg ends at the exit for your destination
       if (roadTrip && world.id === 'motorway' && car.pos.z > world.exitZ) arriveByRoad();
       if (lesson) {

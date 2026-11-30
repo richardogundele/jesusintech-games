@@ -481,7 +481,7 @@ function shared() {
   // Total: 3×180 + 4×80 + 34 trunk/branches = 894 triangles. Still one geometry, still instanced.
   const tg = new GB({ uv: false, color: true });
   const trunkCol = new THREE.Color(0x4e3b2a), crownCol = new THREE.Color(0x4a6e34), crownLight = new THREE.Color(0x5e8540);
-  const addGeo = (geo, col) => { const p = geo.toNonIndexed().attributes.position; for (let i = 0; i < p.count; i += 3) tg.tri([p.getX(i), p.getY(i), p.getZ(i)], [p.getX(i + 1), p.getY(i + 1), p.getZ(i + 1)], [p.getX(i + 2), p.getY(i + 2), p.getZ(i + 2)], col); };
+  const addGeo = (geo, col) => { const p = (geo.index ? geo.toNonIndexed() : geo).attributes.position; for (let i = 0; i < p.count; i += 3) tg.tri([p.getX(i), p.getY(i), p.getZ(i)], [p.getX(i + 1), p.getY(i + 1), p.getZ(i + 1)], [p.getX(i + 2), p.getY(i + 2), p.getZ(i + 2)], col); };
   addGeo(new THREE.CylinderGeometry(0.16, 0.34, 3.6, 7, 1, true).translate(0, 1.8, 0), trunkCol);
   addGeo(new THREE.CylinderGeometry(0.08, 0.15, 2.2, 5, 1, true).rotateZ(0.5).translate(0.55, 4.0, 0.2), trunkCol);
   addGeo(new THREE.CylinderGeometry(0.08, 0.15, 2.0, 5, 1, true).rotateZ(-0.45).rotateY(1.2).translate(-0.45, 4.1, -0.3), trunkCol);
@@ -504,7 +504,7 @@ function shared() {
   // than a cluster of blobs. ~1100 triangles, one geometry, instanced like everything else.
   const sg = new GB({ uv: false, color: true });
   const barkCol = new THREE.Color(0x5b4a39), leafCol = new THREE.Color(0x44682f), leafLight = new THREE.Color(0x5d8a3c);
-  const addTo = (b) => (geo, col) => { const p = geo.toNonIndexed().attributes.position; for (let i = 0; i < p.count; i += 3) b.tri([p.getX(i), p.getY(i), p.getZ(i)], [p.getX(i + 1), p.getY(i + 1), p.getZ(i + 1)], [p.getX(i + 2), p.getY(i + 2), p.getZ(i + 2)], col); };
+  const addTo = (b) => (geo, col) => { const p = (geo.index ? geo.toNonIndexed() : geo).attributes.position; for (let i = 0; i < p.count; i += 3) b.tri([p.getX(i), p.getY(i), p.getZ(i)], [p.getX(i + 1), p.getY(i + 1), p.getZ(i + 1)], [p.getX(i + 2), p.getY(i + 2), p.getZ(i + 2)], col); };
   const addS = addTo(sg);
   addS(new THREE.CylinderGeometry(0.19, 0.33, 5.2, 8, 1, true).translate(0, 2.6, 0), barkCol);
   for (const [ang, lean] of [[0, 0.42], [2.1, 0.38], [4.2, 0.4]]) {
@@ -526,7 +526,8 @@ function shared() {
   // street lamp: tapered post, short arm, lantern (about 36 triangles)
   const lg = new GB({ uv: false, color: true });
   const postCol = new THREE.Color(0x4f5459), lanternCol = new THREE.Color(0xf1ead2);
-  const post = new THREE.CylinderGeometry(0.06, 0.11, 8, 6, 1, true).translate(0, 4, 0).toNonIndexed();
+  const postRaw = new THREE.CylinderGeometry(0.06, 0.11, 8, 6, 1, true).translate(0, 4, 0);
+  const post = postRaw.index ? postRaw.toNonIndexed() : postRaw;
   const pp = post.attributes.position;
   for (let i = 0; i < pp.count; i += 3) lg.tri([pp.getX(i), pp.getY(i), pp.getZ(i)], [pp.getX(i + 1), pp.getY(i + 1), pp.getZ(i + 1)], [pp.getX(i + 2), pp.getY(i + 2), pp.getZ(i + 2)], postCol);
   lg.box(0, 7.75, 0.7, 0.1, 0.1, 1.4, 0, postCol);

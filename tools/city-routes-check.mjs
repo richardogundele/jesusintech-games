@@ -25,7 +25,7 @@ for (const a of net.data.areas) {
   const pool = KENT_AREAS[a.id] ? shiftedPool(KENT_AREAS[a.id], [a.x, a.z], { key: a.id, world: 'city', tc }) : autoPool(net, tc, { key: a.id, world: 'city', bounds: a.box, timeK: REGIONS[a.id]?.timeK });
   const out = [];
   for (let s = s0; s <= (s1 || s0); s++) {
-    let gen; try { gen = generateTest(net, pool, s); } catch (e) { out.push(`#${s} no route`); continue; }
+    let gen; try { gen = generateTest(net, pool, s); } catch (e) { bad++; out.push(`#${s} NO ROUTE (${e.message})`); continue; }
     const b = a.box;
     const worst = Math.max(0, ...gen.route.pts.map((p) => Math.max(b.minX - p.x, p.x - b.maxX, b.minZ - p.z, p.z - b.maxZ)));
     const outer = new Set(gen.route.pts.map((p) => net.ways.get(p.way)).filter((w) => w?.outer).map((w) => w.name));

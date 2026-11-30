@@ -22,6 +22,6 @@ export function signQuestion(rnd = Math.random) {
   const wrong = [];
   while (wrong.length < 3) { const n = others[Math.floor(rnd() * others.length)]; if (!wrong.includes(n)) wrong.push(n); }
   let img = null;
-  try { img = signTexture(id)?.image?.toDataURL?.() || null; } catch { img = null; }
+  try { img = signTexture(id, { cutout: true })?.image?.toDataURL?.() || null; } catch { img = null; }
   return { title: 'Name this sign', q: 'What does this sign mean?', a: [right, ...wrong], img };
 }

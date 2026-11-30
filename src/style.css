@@ -147,7 +147,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 @keyframes hud-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes hud-out { from { opacity: 1; } to { opacity: 0; transform: translateY(4px); } }
 @keyframes hud-pop { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }
-.capsule, #toast, #lesson, #satnav, #dt-warn, #goals, #ctl-tip, #trial, #indicators, #ai-coach { animation: hud-in var(--dur-2) var(--ease) both; }
+.capsule, #toast, #lesson, #satnav, #dt-warn, #goals, #ctl-tip, #trial, #indicators { animation: hud-in var(--dur-2) var(--ease) both; }
 #reward { animation: hud-pop var(--dur-2) var(--ease) both; }
 .leaving { animation: hud-out var(--dur-1) ease-in forwards !important; }
 
@@ -244,29 +244,12 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 }
 #lesson #lesson-stop-btn:hover { color: var(--text); border-color: var(--gold); }
 #toast { max-width: min(560px, calc(100vw - 2 * (var(--edge) + 290px))); min-width: 0; padding: 7px 16px; border-radius: 18px; font-size: var(--fs-sm); font-weight: 500; line-height: 1.4; text-align: center; }
-/* AI coach message — sits below the lesson card in the top-centre column */
-#ai-coach { max-width: min(500px, calc(100vw - 2 * (var(--edge) + 290px))); min-width: 240px; padding: 8px 16px 9px; border-radius: var(--r-lg); font-size: var(--fs-sm); font-weight: 500; line-height: 1.45; text-align: center; background: rgba(30, 140, 255, 0.14); border: 1px solid rgba(80, 160, 255, 0.28); color: var(--text); animation: hud-in var(--dur-2) var(--ease) both; }
 /* the sign card: the sign you are passing, its name, what to do */
 #sign-pop { display: flex; align-items: center; gap: 14px; max-width: min(560px, calc(100vw - 2 * (var(--edge) + 290px))); min-width: 300px; padding: 10px 16px 10px 12px; border-radius: var(--r-lg); background: var(--glass-strong, rgba(10, 12, 16, 0.78)); border: 1px solid rgba(255, 255, 255, 0.16); color: var(--text); text-align: left; animation: hud-in var(--dur-2) var(--ease) both; }
 #sign-pop.hidden { display: none; }
 #sign-pop .sp-img { width: 64px; height: 64px; flex: 0 0 64px; }
 #sign-pop .sp-name { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); }
 #sign-pop .sp-text { font-size: var(--fs-sm); font-weight: 500; line-height: 1.4; margin-top: 2px; }
-/* AI coach setup overlay */
-#coach-setup { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.7); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
-.coach-box { background: var(--glass-strong); border: 1px solid rgba(255,255,255,0.16); border-radius: var(--r-xl); padding: 28px 28px 24px; max-width: 400px; width: 90%; text-align: center; }
-.coach-icon { font-size: 36px; margin-bottom: 10px; }
-.coach-title { font: 700 var(--fs-xl)/1.2 var(--font-display); margin: 0 0 10px; color: var(--text); }
-.coach-desc { font-size: var(--fs-sm); color: var(--text-2); line-height: 1.5; margin: 0 0 16px; }
-#coach-key-in { width: 100%; padding: 9px 13px; border-radius: var(--r-md); border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.07); color: var(--text); font: var(--fs-sm)/1.4 var(--font); outline: none; margin-bottom: 14px; }
-#coach-key-in:focus { border-color: rgba(80,160,255,0.7); box-shadow: 0 0 0 3px rgba(80,160,255,0.15); }
-.coach-btns { display: flex; gap: var(--sp-3); justify-content: center; }
-.coach-btns button { padding: 8px 20px; border-radius: var(--r-pill); font: 600 var(--fs-sm)/1 var(--font); cursor: pointer; border: none; }
-#coach-save { background: rgba(80,160,255,0.85); color: #fff; }
-#coach-save:hover { background: rgba(80,160,255,1); }
-.coach-btns .ghost { background: transparent; color: var(--text-2); border: 1px solid rgba(255,255,255,0.18); }
-.coach-btns .ghost:hover { color: var(--text); }
-.coach-note { font-size: var(--fs-xs); color: var(--text-3); margin: 12px 0 0; line-height: 1.4; }
 
 /* time trial */
 #trial { text-align: center; padding: 8px 22px 10px; border-radius: var(--r-lg); background: var(--glass); border: 1px solid var(--hairline);
@@ -388,8 +371,8 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 }
 @media (max-width: 1000px) {
   .hud-bottom-centre { bottom: 150px; }
-  #lesson, #toast, #sign-pop, #ai-coach { max-width: calc(100vw - 2 * var(--edge)); }
-  #lesson, #sign-pop, #ai-coach { min-width: 0; }
+  #lesson, #toast, #sign-pop { max-width: calc(100vw - 2 * var(--edge)); }
+  #lesson, #sign-pop { min-width: 0; }
 }
 @media (max-width: 760px) {
   :root { --edge: 12px; --map: 112px; --fs-display: 36px; --fs-lg: 15px; }
@@ -482,6 +465,11 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 #quiz.eyes .modal.quiz { margin-bottom: var(--sp-5); max-width: 760px; }
 #quiz.eyes .modal.quiz h2 { margin-bottom: var(--sp-4); }
 #quiz.eyes .quiz-a { grid-template-columns: 1fr 1fr; }
+#quiz[data-theme="light"] .modal.quiz { background: #f3ebdd; border-color: rgba(107, 68, 38, 0.18); color: #241a10; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28); }
+#quiz[data-theme="light"] .modal.quiz .eyebrow { color: #6b4426; }
+#quiz[data-theme="light"] .quiz-a button { background: #fff; border-color: rgba(107, 68, 38, 0.18); color: #241a10; }
+#quiz[data-theme="light"] .quiz-a button:hover { border-color: #6b4426; background: #fbf7f0; }
+#quiz[data-theme="light"] .quiz-a button.plate { background: #f2d300; color: #111; border-color: #111; }
 #estop { position: fixed; left: 50%; top: 38%; transform: translate(-50%, -50%); font: 900 120px/1 Arial, sans-serif; color: #ff3b30; text-shadow: 0 6px 30px rgba(0,0,0,0.6); z-index: 15; pointer-events: none; letter-spacing: 0.04em; }
 
 

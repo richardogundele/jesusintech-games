@@ -1,5 +1,4 @@
 import { formatMoney, shortMoney } from './state.js';
-import { AI_ON } from './claudeCoach.js'; // the controls card lists J only while the AI instructor is on
 
 const $ = (id) => document.getElementById(id);
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -61,7 +60,7 @@ const GROUPS = {
   manual: ['Gearbox <small>· manual</small>', [[`${k('C')} / ${k('Shift')}`, 'Clutch (hold)'], [`${k('1')}–${k('5')}`, 'Gears'], [k('R'), 'Reverse'], [k('N'), 'Neutral'], [k('I'), 'Engine on · off'], [k('Space'), 'Parking brake on · off']]],
   auto: ['Gearbox <small>· automatic</small>', [[k('D'), 'Drive'], [k('R'), 'Reverse'], [k('N'), 'Neutral'], [k('P'), 'Park'], [k('I'), 'Engine on · off'], [k('Space'), 'Parking brake on · off']]],
   lesson: ['Lessons', [[k('Z'), 'Left indicator'], [k('X'), 'Right indicator'], [k('Q'), 'Check your mirrors']]],
-  game: ['Game', [[k('Tab'), 'Phone'], [k('M'), 'Sound on · off'], ...(AI_ON ? [[k('J'), 'AI instructor hint (in a car)']] : []), [k('H'), 'These controls']]],
+  game: ['Game', [[k('Tab'), 'Phone'], [k('M'), 'Sound on · off'], [k('H'), 'These controls']]],
 };
 
 // sat nav arrows (stroked, currentColor)
@@ -118,11 +117,9 @@ export class Hud {
     this.map = this.mapCanvas.getContext('2d');
     this.mapS = 0;
     window.addEventListener('resize', () => { this.mapS = 0; });
-    this.coachEl = $('ai-coach');
     this.signPopEl = $('sign-pop');
     this.last = {};
     this.toastTimer = null;
-    this._coachTimer = null;
     this.mode = 'menu';
     this.inLesson = false;
     this.coachOn = false;
@@ -535,18 +532,6 @@ export class Hud {
     reveal(this.toastEl, esc(text));
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => conceal(this.toastEl), ms);
-  }
-
-  /** Show an AI coach message (blue panel above the toast). Streaming-safe: call repeatedly with growing text. */
-  coach(text, ms = 9000) {
-    if (!text) { conceal(this.coachEl); return; }
-    if (this.coachEl._html !== text) {
-      this.coachEl.textContent = text;
-      this.coachEl._html = text;
-    }
-    if (!this.coachEl._shown) reveal(this.coachEl);
-    clearTimeout(this._coachTimer);
-    this._coachTimer = setTimeout(() => conceal(this.coachEl), ms);
   }
 
   /** A sign card: the sign you are passing, its name and what to do about it. */

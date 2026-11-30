@@ -47,13 +47,12 @@
         <div id="mirror" class="hidden"></div>
         <div id="trial" class="hidden"></div>
         <div id="lesson" class="hidden"><div class="l-title"></div><div class="l-text"></div><div class="l-coach"></div><button id="lesson-stop-btn" type="button">Stop and get my report</button></div>
-        <div id="ai-coach" class="hidden" role="status" aria-live="polite"></div>
         <div id="sign-pop" class="hidden" role="status" aria-live="polite"><canvas class="sp-img" width="96" height="96"></canvas><div class="sp-body"><div class="sp-name"></div><div class="sp-text"></div></div></div>
       </div>
 
       <!-- top right: money and reward pops (GTA keeps cash top right) -->
       <div class="hud-top-right">
-        <div id="money">€0</div>
+        <div id="money">£0</div>
         <div id="reward" class="hidden"><div class="r-title"></div><div class="r-amt"></div></div>
       </div>
 
@@ -202,21 +201,6 @@
     </div>
 
     <script type="module" src="/src/main.js"></script>
-
-    <!-- AI coach API key setup overlay -->
-    <div id="coach-setup" class="hidden" role="dialog" aria-modal="true" aria-label="AI Driving Instructor setup">
-      <div class="coach-box">
-        <div class="coach-icon">🎓</div>
-        <h2 class="coach-title">AI Driving Instructor</h2>
-        <p class="coach-desc">Enter your Claude API key to get real-time coaching as you drive — tips, fault explanations, and praise when you do well.</p>
-        <input id="coach-key-in" type="password" placeholder="sk-ant-api03-…" autocomplete="off" spellcheck="false" />
-        <div class="coach-btns">
-          <button id="coach-save" type="button">Enable coaching</button>
-          <button id="coach-cancel" type="button" class="ghost">Not now</button>
-        </div>
-        <p class="coach-note">Your key is stored only in this browser and only sent to api.anthropic.com.</p>
-      </div>
-    </div>
     <!-- Counts a page view on the admin dashboard. No cookies, nothing stored in the browser; skipped for Do Not Track. -->
     <script>
       (function(){var E='https://admin.jesusintech.com/api/visit',l='';function c(){try{if(navigator.doNotTrack==='1'||navigator.globalPrivacyControl)return;if(!/^driveuk\.jesusintech\.com$/.test(location.hostname))return;var p=location.pathname;if(p===l)return;var b=JSON.stringify({p:p,r:l?'':document.referrer});l=p;fetch(E,{method:'POST',body:b,keepalive:true,mode:'no-cors',credentials:'omit'}).catch(function(){})}catch(e){}}c();var h=history.pushState;history.pushState=function(){h.apply(this,arguments);c()};addEventListener('popstate',c)})();

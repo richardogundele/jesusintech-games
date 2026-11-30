@@ -1,6 +1,6 @@
 // Progress: what you own, what you have driven, purchases and repairs.
 // Everything flows through emit(event, data); main.js reports what happened in the world.
-import { state, save, addFunds, today, shortMoney } from './state.js';
+import { state, save, addFunds, spend, today, shortMoney } from './state.js';
 import { CARS, JETS, STARTER_CARS, STARTER_JETS } from './catalog.js';
 
 let notify = () => {};
@@ -84,6 +84,31 @@ export function repairCar(id) {
   save();
   notify({ kind: 'buy', title: `${c.maker} ${c.model} repaired`, amount: -cost });
   return true;
+}
+/** Recover a written-off car via insurance replacement (15% of list price, capped by balance so a starter car is never bricked). */
+export function recoverCar(id) {
+  const c = CARS[id]; if (!c?.price || !state.cars.writtenOff.includes(id)) return false;
+  const cost = Math.min(Math.max(0, state.balance), Math.round(c.price * 0.15));
+  if (cost > 0) addFunds(-cost, `Insurance replacement: ${c.maker} ${c.model}`);
+  const off = state.cars.writtenOff.indexOf(id);
+  if (off >= 0) state.cars.writtenOff.splice(off, 1);
+  state.cars.condition[id] = 100;
+  save();
+  notify({ kind: 'buy', title: `${c.maker} ${c.model} recovered`, amount: -cost });
+  return true;
+}
+/** Status of every starter/owned car that needs repair or write-off recovery. */
+export function garageIssues() {
+  const ids = [...new Set([...STARTER_CARS, ...state.owned.cars.map((c) => c.id)])];
+  return ids.map((id) => {
+    const c = CARS[id]; if (!c) return null;
+    const writtenOff = state.cars.writtenOff.includes(id);
+    const cond = state.cars.condition[id] ?? 100;
+    if (!writtenOff && cond >= 100) return null;
+    const cost = writtenOff ? Math.min(Math.max(0, state.balance), Math.round(c.price * 0.15))
+      : Math.max(1, Math.round(c.price * ((100 - cond) / 100) * 0.4));
+    return { id, name: `${c.maker} ${c.model}`, writtenOff, cond, cost };
+  }).filter(Boolean);
 }
 export function buyJet(id) {
   const j = JETS[id];

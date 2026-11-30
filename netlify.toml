@@ -5,9 +5,6 @@
 [build.environment]
   NODE_VERSION = "22"
 
-[functions]
-  directory = "netlify/functions"
-
 # served from the root of driveuk.jesusintech.com (2026-10-27); the old games.jesusintech.com and
 # jesusintech.com/games redirect here
 [[redirects]]

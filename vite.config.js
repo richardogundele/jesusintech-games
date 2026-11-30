@@ -26,23 +26,31 @@ const shotSaver = {
   },
 };
 
-// dev only: POST raw bytes to /__save?name=foo.glb and they are written to assets-src/inbox/foo.glb
-// (lets the browser hand over files it fetched, e.g. Sketchfab downloads, without Chrome's download pipeline)
+// dev only, OPT-IN (run with ASSET_INBOX=1): POST raw bytes to /__save?name=foo.glb to write into
+// assets-src/inbox/foo.glb. Off by default so running `npm run dev` never exposes a cross-origin upload sink.
+const LOCAL_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const fileInbox = {
   name: 'file-inbox',
   apply: 'serve',
   configureServer(server) {
+    if (process.env.ASSET_INBOX !== '1') return;
     server.middlewares.use('/__save', (req, res) => {
-      const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Allow-Private-Network': 'true' };
+      const origin = req.headers.origin || '';
+      if (origin && !LOCAL_ORIGIN.test(origin)) { res.statusCode = 403; return res.end('forbidden'); }
+      const cors = origin ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type' } : {};
       if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
       if (req.method !== 'POST') { res.writeHead(405, cors); return res.end(); }
-      const name = (new URL(req.url, 'http://x').searchParams.get('name') || 'file.bin').replace(/[^a-z0-9._-]/gi, '');
+      const u = new URL(req.url, 'http://localhost');
+      const name = path.basename((u.searchParams.get('name') || 'file.bin').replace(/[^a-z0-9._-]/gi, ''));
+      const overwrite = u.searchParams.get('overwrite') === '1';
+      const dir = path.join(server.config.root, 'assets-src', 'inbox');
+      const target = path.join(dir, name);
+      if (!overwrite && fs.existsSync(target)) { res.writeHead(409, cors); return res.end('exists'); }
       const chunks = []; let n = 0;
       req.on('data', (c) => { chunks.push(c); n += c.length; if (n > 200e6) req.destroy(); });
       req.on('end', () => {
-        const dir = path.join(server.config.root, 'assets-src', 'inbox');
         fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(path.join(dir, name), Buffer.concat(chunks));
+        fs.writeFileSync(target, Buffer.concat(chunks));
         res.writeHead(200, cors); res.end(String(n));
       });
     });

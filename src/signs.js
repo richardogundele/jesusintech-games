@@ -599,8 +599,8 @@ function drawRoundel(entry, opts, detail) {
     const lim = opts.limit || '30';
     prims = SIGNS[lim === 'nsl' ? 'speed_nsl' : `speed_${lim}`].symbol.prims;
   }
-  const edge = colour(prims[0].fill); // outermost disc colour bleeds past the cut-out edge
-  ctx.fillStyle = edge; ctx.fillRect(0, 0, cv.W, cv.H);
+  const edge = colour(prims[0].fill); // outermost disc colour bleeds past the cut-out edge (skipped in 2D cutout mode)
+  if (!opts.cutout) { ctx.fillStyle = edge; ctx.fillRect(0, 0, cv.W, cv.H); }
   ctx.setTransform(k, 0, 0, -k, ox + (ref / 2) * k, oy + (ref / 2) * k);
   const sign = { ref, ring: entry.bg === 'white' ? ref / 10 : ref / 50, bg: colour(entry.bg), border: edge };
   // background discs are never mirrored, symbols may be
@@ -615,7 +615,7 @@ function drawTriangle(entry, opts, detail) {
   const inverted = entry.shape === 'triangleDown';
   const cv = newCanvas(W, H, detail);
   const { ctx, k, ox, oy } = cv;
-  ctx.fillStyle = PALETTE.red; ctx.fillRect(0, 0, cv.W, cv.H);
+  if (!opts.cutout) { ctx.fillStyle = PALETTE.red; ctx.fillRect(0, 0, cv.W, cv.H); }
   // upright: origin at the base middle, y up. Inverted (GIVE WAY): origin at the top edge middle, y down.
   if (inverted) ctx.setTransform(k, 0, 0, k, ox + (W / 2) * k, oy);
   else ctx.setTransform(k, 0, 0, -k, ox + (W / 2) * k, oy + H * k);
@@ -642,11 +642,11 @@ function drawTriangle(entry, opts, detail) {
   return finish(cv, { shape: inverted ? 'triangleDown' : 'triangle', refMm: H });
 }
 
-function drawOctagon(entry, detail) {
+function drawOctagon(entry, opts, detail) {
   const D = 750;
   const cv = newCanvas(D, D, detail);
   const { ctx, k, ox, oy } = cv;
-  ctx.fillStyle = PALETTE.red; ctx.fillRect(0, 0, cv.W, cv.H);
+  if (!opts.cutout) { ctx.fillStyle = PALETTE.red; ctx.fillRect(0, 0, cv.W, cv.H); }
   ctx.setTransform(k, 0, 0, -k, ox + (D / 2) * k, oy + (D / 2) * k);
   octPath(ctx, D); ctx.fillStyle = PALETTE.red; ctx.fill();
   octPath(ctx, D, 12.5); ctx.lineWidth = 25; ctx.strokeStyle = PALETTE.white; ctx.stroke(); // 25 mm white edge
@@ -789,7 +789,7 @@ export function signTexture(id, opts = {}) {
     switch (entry.shape) {
       case 'circle': return drawRoundel(entry, o, detail);
       case 'triangle': case 'triangleDown': case 'triangle+plate': return drawTriangle(entry, o, detail);
-      case 'octagon': return drawOctagon(entry, detail);
+      case 'octagon': return drawOctagon(entry, o, detail);
       case 'bollard': return drawRoundel(SIGNS.keep_left, o, detail);
       case 'rectPortrait': return drawRectPrims(entry, o, detail);
       default:

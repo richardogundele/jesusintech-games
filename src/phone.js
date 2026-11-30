@@ -31,6 +31,8 @@ export class Phone {
       if (act === 'trans') { this.hooks.setTrans(id); this.render(); return; }
       if (act === 'name') { this.hooks.setName?.($('name-in')?.value); this.render(); return; }
       if (act === 'lessoncar') { this.hooks.setLessonCar(id); this.render(); return; }
+      if (act === 'recover') { this.hooks.recoverCar?.(id); this.render(); return; }
+      if (act === 'repair') { this.hooks.repairCar?.(id); this.render(); return; }
       if (act === 'theme') { state.theme = id === 'dark' ? 'dark' : 'light'; save(); this.render(); return; }
       if (act === 'lesson') { this.hooks.close(); this.hooks.startLesson(id); return; }
       if (act === 'plate') { this.hooks.setPlate($('plate-in')?.value); this.render(); return; }
@@ -111,11 +113,14 @@ export class Phone {
     const manualKeys = [['C / Shift', 'Clutch (hold it down)'], ['B / ↓', 'Brake'], ['A / ↑', 'Accelerator'], ['← →', 'Steer'], ['1 – 5', 'Gears'], ['N', 'Neutral'], ['R', 'Reverse'], ['I', 'Engine on / off'], ['Space', 'Handbrake']];
     const autoKeys = [['B / ↓', 'Brake'], ['A / ↑', 'Accelerator'], ['← →', 'Steer'], ['D', 'Drive'], ['R', 'Reverse'], ['N', 'Neutral'], ['P', 'Park'], ['I', 'Engine on / off'], ['Space', 'Handbrake']];
     const common = [['Q', 'Check your mirrors'], ['Z / X', 'Signal left / right'], ['V', 'Change camera'], ['E', 'Get in or out'], ['Tab', 'This phone']];
+    const issues = this.hooks.garageIssues?.() || [];
+    const garageHtml = issues.length ? `<h3>Garage recovery &amp; repairs</h3>
+      <div class="group">${issues.map((c) => `<div class="plate-row"><span><strong>${esc(c.name)}</strong> · ${c.writtenOff ? 'Written off' : `${c.cond}% condition`}</span><button type="button" class="buy" data-act="${c.writtenOff ? 'recover' : 'repair'}" data-id="${c.id}">${c.writtenOff ? 'Recover' : 'Repair'}${c.cost > 0 ? ` (${formatMoney(c.cost)})` : ''}</button></div>`).join('')}</div>` : '';
     return `<h3>Your name</h3>
       <div class="group">
         <div class="plate-row name-row"><input id="name-in" maxlength="24" value="${esc(state.name || '')}" placeholder="What should Sarah call you?" spellcheck="false" autocomplete="given-name" aria-label="Your name" /><button class="buy" data-act="name">Save</button></div>
         <div class="s">Your instructor greets you by it. It stays on this device.</div>
-      </div>
+      </div>${garageHtml}
       <h3>Learning in</h3>
       <div class="group">
         <div class="seg" role="radiogroup" aria-label="Gearbox"><button type="button" role="radio" class="${trans === 'auto' ? 'on' : ''}" data-act="trans" data-id="auto" aria-checked="${trans === 'auto'}">Automatic</button><button type="button" role="radio" class="${trans === 'manual' ? 'on' : ''}" data-act="trans" data-id="manual" aria-checked="${trans === 'manual'}">Manual</button></div>

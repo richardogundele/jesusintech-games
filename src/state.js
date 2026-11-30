@@ -41,11 +41,11 @@ function load() {
     out[k] = { ...d[k], ...(saved[k] && typeof saved[k] === 'object' ? saved[k] : {}) };
   }
   out.cars.condition = out.cars.condition && typeof out.cars.condition === 'object' ? out.cars.condition : {};
-  out.cars.writtenOff = Array.isArray(out.cars.writtenOff) ? out.cars.writtenOff : [];
-  out.career.last10 = Array.isArray(out.career.last10) ? out.career.last10.slice(-10) : [];
-  out.owned.cars = Array.isArray(out.owned.cars) ? out.owned.cars : [];
-  out.owned.jets = Array.isArray(out.owned.jets) ? out.owned.jets : [];
-  out.log = Array.isArray(out.log) ? out.log : [];
+  out.cars.writtenOff = Array.isArray(out.cars.writtenOff) ? out.cars.writtenOff.filter((id) => typeof id === 'string') : [];
+  out.career.last10 = Array.isArray(out.career.last10) ? out.career.last10.filter((x) => x && typeof x === 'object').slice(-10) : [];
+  out.owned.cars = Array.isArray(out.owned.cars) ? out.owned.cars.filter((c) => c && typeof c === 'object' && typeof c.id === 'string') : [];
+  out.owned.jets = Array.isArray(out.owned.jets) ? out.owned.jets.filter((id) => typeof id === 'string') : [];
+  out.log = Array.isArray(out.log) ? out.log.filter((e) => e && typeof e === 'object') : [];
   if ((saved.lookV || 0) < 2) { out.look.outfit = 'Realistic soldier'; out.lookV = 2; } // Richard chose the realistic soldier (2026-10-14)
   if ((saved.homeV || 0) < 1) { out.world = 'kent'; out.homeV = 1; } // home moved to Kent (2026-10-15)
   // the driving school (2026-10-16): the old boolean licence was won in the old automatic-only car, and a
@@ -58,7 +58,7 @@ function load() {
   // 'manual' written into it, whether or not anyone chose it, so move those across; a full licence
   // is the one proof the manual was meant, and the phone's Settings put it back in a tap.
   if ((saved.transV || 0) < 1) { if (uk.licence !== 'full') uk.trans = 'auto'; out.transV = 1; }
-  uk.history = Array.isArray(uk.history) ? uk.history.slice(-60) : [];
+  uk.history = Array.isArray(uk.history) ? uk.history.filter((t) => t && typeof t === 'object' && !Array.isArray(t)).slice(-60) : [];
   // the lessons went (2026-10-26): there are mock tests and the real test now. Every test driven
   // before that was a practice of the same format, so it reads as a mock
   for (const t of uk.history) if (t.kind !== 'real') t.kind = 'mock';
@@ -81,15 +81,22 @@ export function addFunds(amount, reason = '') {
   save();
 }
 
+export function spend(amount, reason = '') {
+  const cost = Math.max(0, Math.round(amount));
+  if (state.balance < cost) return false;
+  addFunds(-cost, reason);
+  return true;
+}
+
 export function formatMoney(n) {
-  return '€' + Math.round(n).toLocaleString('en-GB');
+  return '£' + Math.round(n).toLocaleString('en-GB');
 }
 
 export function shortMoney(n) {
-  if (n >= 1e9) return `€${+(n / 1e9).toFixed(2)}bn`;
-  if (n >= 1e6) return `€${+(n / 1e6).toFixed(1)}m`;
-  if (n >= 1e3) return `€${Math.round(n / 1e3)}k`;
-  return `€${n}`;
+  if (n >= 1e9) return `£${+(n / 1e9).toFixed(2)}bn`;
+  if (n >= 1e6) return `£${+(n / 1e6).toFixed(1)}m`;
+  if (n >= 1e3) return `£${Math.round(n / 1e3)}k`;
+  return `£${n}`;
 }
 
 /** Local calendar date, so "today" means your today. */
