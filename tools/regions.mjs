@@ -35,6 +35,10 @@
 // late test back by a shorter way: quicker lights, give-way lines where a side road joins by a
 // dogleg and crossing lines in their right places moved every town's times, and those four no
 // longer fitted (Guildford's is also the whole-city drive's, which starts there).
+// Guildford again on 2026-11-30, 1.02 to 1.06: with the house moved out of the town every car's
+// destination was dealt again, and seed 6 ran 17.4 to 18.4 minutes in queues at the Woking Road lights.
+// 0.96, 0.98 and 1.0 each left one to three of the six outside the window; 1.06 puts all six inside
+// (13.7-16.5), as 1.08 does with less room at the short end.
 
 export const REGIONS = {
   london: {
@@ -107,7 +111,7 @@ export const REGIONS = {
     // home in Driving City. gov.uk's finder for GU1 4AA, 2026-11-03: car, lorry and bus, ADI parts 2 and 3;
     // the coordinates are that result's own map link. Not `ready`: it is part of the city, not a world of its own.
     // 3 km out, not 4: the public Overpass servers timed out on the 8 km square all afternoon (2026-11-03)
-    id: 'guildford', timeK: 1.02, name: 'Guildford', place: 'Slyfield',
+    id: 'guildford', timeK: 1.06, name: 'Guildford', place: 'Slyfield',
     centre: { lat: 51.2593018, lon: -0.56542965 }, half: 3000,
     testCentre: { name: 'Guildford', lat: 51.2593018, lon: -0.56542965, address: 'Slyfield Industrial Estate, Off Moorfield Road, Guildford GU1 1SA' },
   },

@@ -1411,7 +1411,11 @@ export class KentTraffic {
         const rec = list[k];
         if ((s0 - rec.s) * (p.s - rec.s) > 0 || p.lastRec === rec) continue;
         p.lastRec = rec;
-        if (this.rnd() < 0.5 && this.#mayCross(p, rec)) { p.state = 'wait'; p.rec = rec; p.t = 0; p.s = rec.s; p.lat = p.side * p.off; p.plan = null; break; }
+        // (once over a crossing, never back over it: on a footway they can only turn back at both ends of,
+        // the 40 m of Townsend Avenue between its two roundabouts in Liverpool, everyone who came went over
+        // and back for as long as the learner was near, 277 crossings in six minutes by some thirty people,
+        // and neither roundabout moved again)
+        if (this.rnd() < 0.5 && rec !== p.over && rec !== p.over2 && this.#mayCross(p, rec)) { p.state = 'wait'; p.rec = rec; p.t = 0; p.s = rec.s; p.lat = p.side * p.off; p.plan = null; p.over = rec; p.over2 = p.rec2; break; }
       }
     }
     const f = wayFrame(p.way, p.s, p.i); p.i = f.i;
@@ -1600,7 +1604,7 @@ export class KentTraffic {
       p.way = w; p.i = seg; p.s = s;
       p.dir = dir; p.side = side; p.off = off;
       p.v = 1.15 + this.rnd() * 0.35; p.state = 'walk'; p.rec = null; p.rec2 = null; p.lastRec = null; p.inRoad = false; p.t = 0;
-      p.plan = null; p.dead = false; p.onIsland = false; p.bounceT = -99;
+      p.plan = null; p.dead = false; p.onIsland = false; p.bounceT = -99; p.over = null; p.over2 = null;
       const f = wayFrame(w, p.s, p.i);
       p.x = f.x + f.dz * p.side * p.off; p.z = f.z - f.dx * p.side * p.off;
       p.heading = Math.atan2(f.dx * p.dir, f.dz * p.dir); p.speed = p.v;
