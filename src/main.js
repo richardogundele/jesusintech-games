@@ -779,6 +779,7 @@ const phone = new Phone({
 });
 
 function togglePhone() {
+  keys.clear();
   if (mode === 'phone') {
     phone.show(false);
     mode = prevMode;
@@ -794,6 +795,8 @@ function togglePhone() {
 
 function closeResult() {
   if (mode !== 'result') return;
+  clearTimeout(lessonClearTimer);
+  if (!lesson) { hud.lesson(null); hud.satnav(null); }
   $('result').classList.add('hidden');
   mode = prevMode;
 }
@@ -1099,7 +1102,7 @@ function eyeViewpoint(spot, groundAt) {
     const cand = { x: at.x - fx * d + lx * s, y: bayY + h, z: at.z - fz * d + lz * s, d, at };
     aimAtPlate(cand);
     const seen = plateSeen(spot.plateMesh);
-    if (seen > 0.45) return { ...cand, seen }; // a plate with nothing in front of it shows about 0.78
+    if (seen > 0.68) return { ...cand, seen }; // a plate with nothing in front of it shows about 0.78; hedges covering part of it score lower
     if (seen > bestSeen) { bestSeen = seen; best = { ...cand, seen }; }
   }
   return best; // nothing clear anywhere: the least hidden, rather than refuse to run the test
@@ -1171,8 +1174,12 @@ function plateSeen(mesh) {
 
 // multiple-choice modal for the eyesight check and show me / tell me. Resolves true if right, or null if cancelled.
 let quizCancel = null;
-function quiz({ title, q, a, plate = false, img = null, cancelable = false }) {
+// reveal: shows green/red feedback before closing (everywhere except the real test, where the examiner stays silent)
+// autoAdvance: if false (Road Signs drill), waits for a click after a wrong pick instead of auto-skipping on a timer
+function quiz({ title, q, a, plate = false, img = null, cancelable = false, reveal = false, autoAdvance = true, keepMode = false }) {
   return new Promise((resolve) => {
+    keys.clear();
+    if (document.activeElement?.blur) document.activeElement.blur();
     const order = a.map((_, i) => i).sort(() => Math.random() - 0.5);
     $('quiz-title').textContent = title;
     $('quiz-q').textContent = q;
@@ -1180,13 +1187,47 @@ function quiz({ title, q, a, plate = false, img = null, cancelable = false }) {
     $('quiz-plate').classList.toggle('hidden', !img);
     $('quiz').dataset.theme = state.theme === 'dark' ? 'dark' : 'light';
     $('quiz').classList.toggle('eyes', plate); // the eyesight check: nothing blurred over the view, and the card clear of the car
+    const closeBtn = $('quiz-close');
+    if (closeBtn) {
+      closeBtn.classList.toggle('hidden', !cancelable);
+      closeBtn.onclick = cancelable ? () => done(null) : null;
+    }
     const box = $('quiz-a');
     box.innerHTML = '';
+    box.classList.remove('reveal');
+    box.parentElement.querySelector('.quiz-note')?.remove();
+    let shown = false, revealTimer = null, closed = false, pickedOk = false;
     for (const i of order) {
       const b = document.createElement('button');
       b.textContent = a[i];
       if (plate) b.className = 'plate';
-      b.onclick = () => done(i === 0);
+      if (i === 0) b.dataset.right = '1';
+      b.onclick = () => {
+        b.blur();
+        if (shown) { done(pickedOk); return; } // the answer is up: any click carries on
+        if (!reveal) { done(i === 0); return; }
+        shown = true;
+        pickedOk = i === 0;
+        box.classList.add('reveal');
+        if (pickedOk) {
+          audio.sfx('cp');
+          b.classList.add('right');
+          const note = document.createElement('p');
+          note.className = 'quiz-note ok';
+          note.textContent = 'Correct!';
+          box.after(note);
+          revealTimer = setTimeout(() => done(true), 650);
+        } else {
+          audio.sfx('spend');
+          b.classList.add('wrong');
+          box.querySelector('[data-right]').classList.add('right');
+          const note = document.createElement('p');
+          note.className = 'quiz-note';
+          note.textContent = 'Not quite — the right answer is in green. Click any button to continue.';
+          box.after(note);
+          if (autoAdvance) revealTimer = setTimeout(() => done(false), 7000);
+        }
+      };
       box.appendChild(b);
     }
     const back = mode;
@@ -1194,11 +1235,18 @@ function quiz({ title, q, a, plate = false, img = null, cancelable = false }) {
     $('quiz').classList.remove('hidden');
     quizCancel = cancelable ? () => done(null) : null;
     function done(ok) {
+      clearTimeout(revealTimer);
+      if (closed) return; // the reveal's timer and a click can both arrive
+      closed = true;
       quizCancel = null;
-      $('quiz').classList.add('hidden');
-      $('quiz').classList.remove('eyes');
-      mode = back;
-      if (ok != null) audio.sfx(ok ? 'cp' : 'spend');
+      if (closeBtn) closeBtn.onclick = null;
+      if (!keepMode) {
+        $('quiz').classList.add('hidden');
+        $('quiz').classList.remove('eyes');
+        mode = back;
+      }
+      if (ok != null && !shown) audio.sfx(ok ? 'cp' : 'spend'); // (a revealed answer already sounded)
+      keys.clear();
       resolve(ok);
     }
     if (window.__game?.autoQuiz) setTimeout(() => done(true), 0);
@@ -1206,23 +1254,37 @@ function quiz({ title, q, a, plate = false, img = null, cancelable = false }) {
 }
 
 /** ten road signs to name, from the phone (study at home; not marked) */
+let signDrillActive = false;
 async function signDrill(n = 10) {
-  if (mode === 'phone') togglePhone(); // close phone so the score toast isn't buried behind it
+  if (signDrillActive) return;
+  signDrillActive = true;
+  const returnMode = mode === 'phone' ? prevMode : mode;
+  if (mode === 'phone') { phone.show(false); hud.show(true); }
+  mode = 'quiz'; // hold paused across the whole drill so the car never rolls between questions
+  keys.clear();
   let right = 0, seen = 0;
-  for (let i = 0; i < n; i++) {
-    const ok = await quiz({ ...signQuestion(), title: `Road signs · ${i + 1} of ${n} (Esc to exit)`, cancelable: true });
-    if (ok == null) break;
-    seen++;
-    if (ok) right++;
+  try {
+    for (let i = 0; i < n; i++) {
+      const ok = await quiz({ ...signQuestion(), title: `Road signs · ${i + 1} of ${n}`, cancelable: true, reveal: true, autoAdvance: false, keepMode: i < n - 1 });
+      if (ok == null) break;
+      seen++;
+      if (ok) right++;
+    }
+  } finally {
+    $('quiz').classList.add('hidden');
+    $('quiz').classList.remove('eyes');
+    mode = returnMode;
+    keys.clear();
+    signDrillActive = false;
   }
-  if (seen > 0) hud.toast(`Road signs: ${right} of ${seen} right`, 3200);
+  if (seen > 0) hud.toast(`Road signs: ${right} of ${seen} right`, 3800);
 }
 let lessonClearTimer = null;
 const lessonHooks = {
   playerName: () => state.name || '',
   quiz: (item) => quiz(item),
   // at a red light in a lesson the instructor sometimes asks you to name a sign (not marked)
-  signQuiz: () => quiz({ ...signQuestion(), title: 'While we wait at the lights · not marked' }).then((ok) => { hud.toast(ok ? 'Right!' : 'Not quite: look it up in the Highway Code.', 1800); return ok; }),
+  signQuiz: () => quiz({ ...signQuestion(), title: 'While we wait at the lights · not marked', reveal: true }).then((ok) => { if (ok) hud.toast('Right!', 1800); return ok; }),
   estop(on) { $('estop').classList.toggle('hidden', !on); if (on) audio.sfx('go'); },
   say(text) { speak(text); },
   hud(info) { hud.lesson(info); },
@@ -1255,7 +1317,8 @@ const lessonHooks = {
     freeExam.reset();
     hud.exam(null, false);
     clearTimeout(lessonClearTimer);
-    lessonClearTimer = setTimeout(() => { if (!lesson) hud.lesson(null); }, 4000);
+    hud.lesson(null);
+    hud.satnav(null);
     const uk = state.uk;
     const rec = (uk.lessons[r.id] = uk.lessons[r.id] || { tries: 0, passed: false, best: null });
     const firstPass = r.passed && !rec.passed;
@@ -1263,7 +1326,9 @@ const lessonHooks = {
     if (r.passed) { rec.passed = true; rec.best = rec.best == null ? r.counts.minor : Math.min(rec.best, r.counts.minor); }
     // only the real test counts: the licence, the money and the tally. A mock is practice of the same
     // format, and it goes in the history so you can see yourself improve
-    if (r.real) uk.tests += 1;
+    // (a test you stopped yourself has no result, so it isn't a test taken and stays out of the history)
+    const stopped = r.terminated === 'player';
+    if (r.real && !stopped) uk.tests += 1;
     let reward = 0;
     if (r.real && r.passed && !uk.licence) reward = 5_000_000;
     // the real UK rule: pass in an automatic, drive automatics only; pass in a manual, drive both
@@ -1274,7 +1339,7 @@ const lessonHooks = {
     }
     if (licenceNews) setTimeout(() => hud.reward({ kind: 'level', title: licenceNews }), 1500);
     // the test history (Kent tests only): what you need to see yourself improve
-    if (r.mock && !r.practice && r.sheet) {
+    if (r.mock && !r.practice && r.sheet && !stopped) {
       const rows = {};
       for (const R of r.sheet.rows) if (R.d || R.s || R.x) rows[R.key] = [R.d, R.s, R.x];
       uk.history.push({ at: new Date().toISOString(), id: r.id, title: r.title, kind: r.real ? 'real' : 'mock', centre: r.generated?.centre || (r.id === 'mock-canterbury' ? 'canterbury' : 'herne'), centreName: r.generated?.centreName || null,
@@ -1335,7 +1400,7 @@ function sheetHtml(r) {
       ${g ? `<div class="route">${esc(g.centreName)} · seed ${g.seed} · ${g.manoeuvre === 'baypark' ? 'forward bay park' : 'pull up on the right and reverse'} · independent driving by ${g.indep.mode === 'signs' ? `signs for ${esc(g.indep.target)}` : 'sat nav'} · ${(r.time / 60).toFixed(1)} min · ${esc(g.stretches.join(', '))}</div>` : ''}
       ${g ? '<div class="map-panel"><canvas id="res-map" width="360" height="200"></canvas><div class="map-legend"><span class="start">Start</span><span class="d">Driving</span><span class="s">Serious / dangerous</span></div></div>' : '<canvas id="res-map" width="360" height="200"></canvas>'}
       <table><thead><tr><th>DL25</th><th>Driving faults</th><th>S</th><th>D</th></tr></thead><tbody>${rows}</tbody></table>
-      <div class="total">Total driving faults <b>${S.total}</b> · serious <b>${S.serious}</b> · dangerous <b>${S.dangerous}</b> · ${S.passed ? 'PASS' : 'FAIL'} (15 or fewer driving faults, no serious or dangerous)</div>
+      <div class="total">Total driving faults <b>${S.total}</b> · serious <b>${S.serious}</b> · dangerous <b>${S.dangerous}</b> · ${r.terminated === 'player' ? 'NO RESULT: stopped before the end' : `${S.passed ? 'PASS' : 'FAIL'} (15 or fewer driving faults, no serious or dangerous)`}</div>
       ${S.habitual.length ? `<div class="note">S* ${esc(S.habitual.join(', '))}: four or more driving faults of the same kind. Examiners can mark a fault repeated like that as serious (DT1: a fault can "by constant repetition, be regarded as serious").</div>` : ''}
       ${improve ? `<h4>What to improve</h4>${improve}` : '<h4>Nothing to improve today</h4>'}
       ${r.signs?.length ? `<h4>Signs on your route</h4><div class="signs">${r.signs.map((x) => `<span>${esc(x.sign)}${x.n > 1 ? ` ×${x.n}` : ''}</span>`).join('')}</div>` : ''}
@@ -1476,7 +1541,15 @@ async function goCity(id) {
   hud.show(true);
   await fade(0);
 }
+// set while a lesson or test is being set up (the fades, the eyesight check, the tell me question):
+// the learner car is already yours but the lesson isn't built yet, and free driving's tally must not
+// come back on in that gap and sit over the eyesight check
+let lessonStarting = false;
 async function startLesson(id) {
+  lessonStarting = true;
+  try { return await setUpLesson(id); } finally { lessonStarting = false; }
+}
+async function setUpLesson(id) {
   let def = typeof id === 'object' ? id : LESSONS.find((l) => l.id === id); // (let: the parking practice resolves its route where the car is, below)
   // Kent lessons start at their test centre; the Whitmore ones are practice in the made-up town; a
   // city's test starts at that city's centre
@@ -1496,6 +1569,22 @@ async function startLesson(id) {
     state.uk.lessonCar = car.id; save();
     for (const w of Object.values(worlds)) rebuildLearner(w);
   }
+  const prevSnap = { car, mode, px: player.pos.x, pz: player.pos.z, ph: player.heading };
+  const restoreBefore = () => {
+    eyeShot = null;
+    if (prevSnap.car && world.cars.includes(prevSnap.car)) {
+      car = prevSnap.car;
+      player.mesh.visible = false;
+      prevMode = 'car';
+    } else {
+      car = null;
+      player.pos.set(prevSnap.px, world.heightAt ? world.heightAt(prevSnap.px, prevSnap.pz) : 0, prevSnap.pz);
+      player.heading = prevSnap.ph;
+      player.mesh.visible = true;
+      prevMode = 'foot';
+    }
+    snapCamera();
+  };
   const learner = world.cars.find((c) => c.id === 'learner') || rebuildLearner(world);
   if (car && car !== learner) car.park();
   car = learner;
@@ -1539,7 +1628,7 @@ async function startLesson(id) {
       // the forecourt as the map has it first: ten of the twelve centres have a plain view across
       // their car park, and clearing those of their planting only costs them their car park
       let view = eyeViewpoint(spot, groundAt);
-      if (view.seen <= 0.45) { undo.push(clearSceneryForCheck()); view = eyeViewpoint(spot, groundAt); }
+      if (view.seen <= 0.68) { undo.push(clearSceneryForCheck()); view = eyeViewpoint(spot, groundAt); }
       aimAtPlate(view); // eyeViewpoint left the camera on its last trial shot, so set the chosen one
       player.pos.set(view.x - fx, groundAt(view.x - fx, view.z - fz), view.z - fz); // a step behind the camera, out of its shot
       return view;
@@ -1558,23 +1647,39 @@ async function startLesson(id) {
       view = frame();
     }
     snapCamera(); // the shot, exactly, at the moment of reading
-    const eyes = await quiz({ title: 'Eyesight check', q: `Read the number plate on the dark blue car ${centre === 'canterbury' ? 'parked in front of the test centre' : 'in the bay ahead'} (about ${Math.round(view.d)} metres away). Which is it?`, a: plateOptions(world.plate), plate: true });
-    if (!eyes) {
-      $('res-name').textContent = 'Driving test result';
-      $('res-medal').textContent = 'NOT PASSED · EYESIGHT';
-      $('res-medal').style.color = '#ff8a7a';
-      $('res-time').textContent = '-';
-      $('res-sub').innerHTML = "You couldn't read the number plate, so the test can't go ahead. On the real test you'd get a second try with a different car.";
-      prevMode = 'foot';
-      mode = 'result';
-      eyeShot = null;
+    const eyes = await quiz({ title: 'Eyesight check', q: `Read the number plate on the dark blue car ${centre === 'canterbury' ? 'parked in front of the test centre' : 'in the bay ahead'} (about ${Math.round(view.d)} metres away). Which is it?`, a: plateOptions(world.plate), plate: true, cancelable: true });
+    if (eyes == null) {
       replant();
+      restoreBefore();
+      mode = prevMode;
+      return;
+    }
+    if (!eyes) {
+      replant();
+      restoreBefore();
+      hud.exam(null, false);
+      hud.lesson(null);
+      $('res-name').textContent = def.real ? 'Driving test result' : 'Mock test result';
+      $('res-medal').textContent = 'NOT PASSED · EYESIGHT';
+      $('res-medal').style.color = 'var(--red-soft)';
+      $('res-time').textContent = 'Eyesight';
+      $('res-sub').innerHTML = `The plate was <b>${esc(world.plate)}</b>. You couldn't read the number plate, so the test can't go ahead. On the real test you'd get a second try with a different car.`;
+      $('res-retry').classList.add('hidden');
+      $('result').querySelector('.modal').classList.remove('sheet');
+      mode = 'result';
       $('result').dataset.theme = state.theme === 'dark' ? 'dark' : 'light';
       $('result').classList.remove('hidden');
       return;
     }
     const tm = TELL_ME[Math.floor(Math.random() * TELL_ME.length)];
-    if (!(await quiz({ title: 'Tell me', ...tm }))) pre.push('Show me/tell me: tell me question');
+    const tmRes = await quiz({ title: 'Tell me', ...tm, cancelable: true, reveal: !def.real });
+    if (tmRes == null) {
+      replant();
+      restoreBefore();
+      mode = prevMode;
+      return;
+    }
+    if (!tmRes) pre.push('Show me/tell me: tell me question');
     eyeShot = null;
     replant();
     if (tiled && !window.__game?.autoQuiz) { hud.show(false); await fade(1); }
@@ -1877,7 +1982,7 @@ function step(dt) {
       crashCooldown = Math.max(0, crashCooldown - dt);
       if (res.impact > 3.5 && crashCooldown <= 0) { audio.sfx('crash'); camShake = Math.min(1.1, res.impact * 0.11); crashCooldown = 0.4; }
       // free-driving is always a test: mark the faults that don't need a route and keep the tally live
-      if (!lesson) {
+      if (!lesson && !lessonStarting) {
         const ectx = { indicator: drive.indicator, mirrorPressed: drive.mirrorPressed };
         freeExam.update(dt, car, world, res, ectx);
         freeExam.coach(dt, car, world, ectx);

@@ -244,7 +244,8 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
   border-radius: var(--r-pill); padding: 5px 14px; transition: border-color var(--dur-1) ease, color var(--dur-1) ease;
 }
 #lesson #lesson-stop-btn:hover { color: var(--text); border-color: var(--gold); }
-#toast { max-width: min(560px, calc(100vw - 2 * (var(--edge) + 290px))); min-width: 0; padding: 7px 16px; border-radius: 18px; font-size: var(--fs-sm); font-weight: 500; line-height: 1.4; text-align: center; }
+#toast { max-width: min(560px, calc(100vw - 2 * (var(--edge) + 290px))); min-width: 0; padding: 8px 16px; border-radius: 18px; font-size: var(--fs-sm); font-weight: 500; line-height: 1.4; text-align: center;
+  background: var(--glass-strong); border: 1px solid var(--hairline); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); box-shadow: var(--shadow); }
 /* the sign card: the sign you are passing, its name, what to do */
 #sign-pop { display: flex; align-items: center; gap: 14px; max-width: min(560px, calc(100vw - 2 * (var(--edge) + 290px))); min-width: 300px; padding: 10px 16px 10px 12px; border-radius: var(--r-lg); background: var(--glass-strong, rgba(10, 12, 16, 0.78)); border: 1px solid rgba(255, 255, 255, 0.16); color: var(--text); text-align: left; animation: hud-in var(--dur-2) var(--ease) both; }
 #sign-pop.hidden { display: none; }
@@ -424,7 +425,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 #result { background: rgba(0,0,0,0.5); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
 .modal.result { max-width: 460px; }
 /* the verdict badge is tinted from its own text colour (set inline: green / red / medal), so one rule serves every state */
-#res-medal { display: inline-block; font-size: var(--fs-sm); letter-spacing: 0.22em; text-transform: uppercase; margin-top: var(--sp-4); font-weight: 700;
+#res-medal { display: block; width: fit-content; font-size: var(--fs-sm); letter-spacing: 0.22em; text-transform: uppercase; margin: var(--sp-4) auto 0; font-weight: 700;
   padding: 6px 16px; border-radius: var(--r-pill); background: color-mix(in srgb, currentColor 14%, transparent); border: 1px solid color-mix(in srgb, currentColor 32%, transparent); }
 #res-medal:empty { display: none; }
 #res-time { font-family: var(--font-display); font-size: var(--fs-display); font-weight: 800; margin: var(--sp-3) 0 var(--sp-1); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; line-height: 1; }
@@ -437,7 +438,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 .modal.result.sheet .res-actions { margin-bottom: 0; background: #14171c;
   border-top: 1px solid var(--hairline); display: flex; gap: var(--sp-2); justify-content: center; }
 .res-actions #res-retry { margin: 0; } /* Retry sits beside Continue as a ghost pill */
-#result[data-theme="light"] .modal.result { background: #f3ebdd; border-color: rgba(107, 68, 38, 0.18); color: #241a10; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28); }
+#result[data-theme="light"] .modal.result { background: #f3ebdd; border-color: rgba(107, 68, 38, 0.18); color: #241a10; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28); --red-soft: #b42318; --green-soft: #157035; --amber: #8a4f00; }
 #result[data-theme="light"] .modal.result .eyebrow { color: #6b4426; }
 #result[data-theme="light"] #res-sub, #result[data-theme="light"] .dl25, #result[data-theme="light"] .dl25 .total, #result[data-theme="light"] .dl25 .why { color: #3a2d20; }
 #result[data-theme="light"] .dl25 .route, #result[data-theme="light"] .dl25 .note, #result[data-theme="light"] .dl25 .tip,
@@ -449,8 +450,10 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 #result[data-theme="light"] .dl25 .verdict { border-left-color: #6b4426; }
 #result[data-theme="light"] .dl25 h4 { color: #6b4426; }
 #result[data-theme="light"] .dl25 .where { color: #1b5fa8; }
-#result[data-theme="light"] .dl25 .tally { color: #9c5b00; }
-#result[data-theme="light"] .dl25 td.s, #result[data-theme="light"] .dl25 td.x, #result[data-theme="light"] #res-sub .faults .serious, #result[data-theme="light"] #res-sub .faults .dangerous { color: #b82920; }
+#result[data-theme="light"] .dl25 .tally { color: #8a4f00; }
+#result[data-theme="light"] .dl25 .imp em { color: #b42318; background: rgba(180, 35, 24, 0.12); }
+#result[data-theme="light"] .dl25 .imp > span { color: #7a4500; background: rgba(154, 88, 0, 0.14); }
+#result[data-theme="light"] .dl25 td.s, #result[data-theme="light"] .dl25 td.x, #result[data-theme="light"] #res-sub .faults .serious, #result[data-theme="light"] #res-sub .faults .dangerous { color: #b42318; }
 #result[data-theme="light"] .dl25 .signs span, #result[data-theme="light"] #res-sub .tasks span { background: rgba(107, 68, 38, 0.1); color: #3a2d20; }
 #result[data-theme="light"] #res-sub .tasks span.done { background: rgba(31, 138, 66, 0.14); color: #176a32; }
 #result[data-theme="light"] .modal.result.sheet .res-actions { background: #f3ebdd; border-top-color: rgba(107, 68, 38, 0.18); }
@@ -470,7 +473,12 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 /* Test questions: a calm glass card, the answers a full-width stack */
 #quiz { background: rgba(0, 0, 0, 0.5); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); z-index: 25; }
 .modal.quiz { max-width: 620px; text-align: left; }
-.modal.quiz .eyebrow { display: block; margin-bottom: var(--sp-3); }
+.modal.quiz .quiz-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-3); }
+.modal.quiz .eyebrow { display: block; margin: 0; }
+.modal.quiz .quiz-x { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--hairline); background: rgba(255, 255, 255, 0.06); color: var(--text-2); font: 600 14px/1 var(--font); cursor: pointer; display: grid; place-items: center; }
+.modal.quiz .quiz-x:hover { color: var(--text); border-color: var(--gold); }
+#quiz[data-theme="light"] .modal.quiz .quiz-x { background: rgba(107, 68, 38, 0.08); border-color: rgba(107, 68, 38, 0.22); color: #573d28; }
+#quiz[data-theme="light"] .modal.quiz .quiz-x:hover { background: rgba(107, 68, 38, 0.14); color: #241a10; }
 .modal.quiz h2 { font-size: var(--fs-xl); line-height: 1.35; margin: 0 0 var(--sp-5); letter-spacing: -0.01em; }
 .quiz-a { display: grid; gap: var(--sp-2); }
 .quiz-a button { text-align: left; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--hairline); color: var(--text); border-radius: var(--r-md);
@@ -482,8 +490,8 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 .quiz-a button.plate:hover { background: #fbe033; border-color: #111; }
 /* The eyesight check has to be answerable by looking: no blur over the view, and the card down at
    the bottom in two columns, clear of the plate the camera has framed in the upper third. */
-#quiz.eyes { background: linear-gradient(to bottom, transparent 52%, rgba(0, 0, 0, 0.5)); -webkit-backdrop-filter: none; backdrop-filter: none; place-items: end center; }
-#quiz.eyes .modal.quiz { margin-bottom: var(--sp-5); max-width: 760px; }
+#quiz.eyes { background: linear-gradient(to bottom, transparent 48%, rgba(0, 0, 0, 0.65) 85%, #000 92%); -webkit-backdrop-filter: none; backdrop-filter: none; place-items: end center; }
+#quiz.eyes .modal.quiz { margin-bottom: var(--sp-4); max-width: 760px; }
 #quiz.eyes .modal.quiz h2 { margin-bottom: var(--sp-4); }
 #quiz.eyes .quiz-a { grid-template-columns: 1fr 1fr; }
 #quiz[data-theme="light"] .modal.quiz { background: #f3ebdd; border-color: rgba(107, 68, 38, 0.18); color: #241a10; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28); }
@@ -566,6 +574,13 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
   padding: 8px 16px; font: inherit; font-size: var(--fs-xs); font-weight: 600; cursor: pointer; margin-top: var(--sp-3);
   transition: background-color var(--dur-1) ease; }
 .modal button.mini:hover { background: color-mix(in srgb, var(--gold) 14%, transparent); }
+/* a wrong answer outside the real test: the right one shown, then a click (or a few seconds) carries on */
+.quiz-a.reveal button { cursor: pointer; }
+.quiz-a.reveal button.right, #quiz[data-theme="light"] .quiz-a.reveal button.right { border-color: #2f9e57; background: rgba(47, 158, 87, 0.16); }
+.quiz-a.reveal button.wrong, #quiz[data-theme="light"] .quiz-a.reveal button.wrong { border-color: #d0453a; background: rgba(208, 69, 58, 0.12); text-decoration: line-through; opacity: 0.8; }
+.quiz-a.reveal button:not(.right):not(.wrong) { opacity: 0.45; }
+.quiz-note { margin: var(--sp-3) 0 0; font-size: var(--fs-sm, 13px); opacity: 0.85; }
+.quiz-note.ok { color: #2f9e57; font-weight: 600; opacity: 1; }
 #quiz-plate { text-align: center; margin: 0 0 var(--sp-5); }
 #quiz-plate img { width: 150px; height: 150px; object-fit: contain; padding: var(--sp-3);
   background: rgba(255, 255, 255, 0.04); border: 1px solid var(--hairline); border-radius: var(--r-md); }

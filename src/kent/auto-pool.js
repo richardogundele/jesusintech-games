@@ -105,7 +105,9 @@ export function autoPool(net, tc, { key = 'auto', world = null, radius = null, b
     // pick an entry and an exit that are not the same arm, roughly across the ring
     const a = ins[0], b = outs.find((o) => (o.exitNode ?? o.node) !== a.node && Math.abs(((o.bearing - a.bearing + 540) % 360) - 180) < 110) || outs.find((o) => (o.exitNode ?? o.node) !== a.node);
     if (!b) continue;
-    mains[`rb${mi++}`] = { name: `the ${rb.name || 'roundabout'}`, vias: [a.node, b.exitNode ?? b.node], kind: 'ring' };
+    // an unnamed roundabout carries the map fetch's numbered stand-in ("Roundabout 57"), not a name to show
+    const rbName = rb.name && !/^Roundabout \d+$/.test(rb.name) ? rb.name : null;
+    mains[`rb${mi++}`] = { name: rbName ? `the ${rbName}` : `a roundabout`, vias: [a.node, b.exitNode ?? b.node], kind: 'ring' };
   }
 
   // ---- loops: the estates, residential junctions on a 350 m grid ----

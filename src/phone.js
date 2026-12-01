@@ -163,7 +163,7 @@ export class Phone {
     for (const t of h.slice(-10)) for (const [k, v] of Object.entries(t.rows || {})) count[k] = (count[k] || 0) + v[0] + 3 * (v[1] + v[2]);
     const top = Object.entries(count).sort((a, b) => b[1] - a[1])[0];
     const recent = h.slice(-10), max = Math.max(6, ...recent.map((t) => t.minor));
-    const bars = recent.map((t) => `<i class="${t.passed ? '' : 'fail'}" style="height:${Math.max(4, (t.minor / max) * 100)}%" title="${t.minor} driving faults"></i>`).join('');
+    const bars = recent.map((t) => `<i class="${t.passed ? '' : 'fail'}" style="height:${Math.max(4, (t.minor / max) * 100)}%" title="${t.minor} driving fault${t.minor === 1 ? '' : 's'}"></i>`).join('');
     const a = recent.slice(0, Math.ceil(recent.length / 2)), b = recent.slice(Math.ceil(recent.length / 2));
     const avg = (x) => x.reduce((s, t) => s + t.minor, 0) / Math.max(1, x.length);
     const trend = recent.length >= 4 ? (avg(b) < avg(a) - 0.5 ? 'Fewer driving faults lately: keep it up.' : avg(b) > avg(a) + 0.5 ? 'More driving faults lately: run a mock on the roads that catch you out.' : 'Steady.') : '';

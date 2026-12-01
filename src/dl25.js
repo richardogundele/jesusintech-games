@@ -137,12 +137,15 @@ export function adviceFor(cat) { const a = ADVICE[rowOf(cat).row]; return a ? [a
  * The examiner's debrief and "what to improve": { verdict, spoken, main, improve: [{ row, where, why,
  * tip, lesson }] }. where(f) names the place a fault happened ("Greenhill roundabout").
  */
-export function debrief(sheet, { where = () => '', mock = true, trans = 'manual', lessonTitle = (id) => id } = {}) {
+export function debrief(sheet, { where = () => '', mock = true, trans = 'manual', lessonTitle = (id) => id, stopped = false } = {}) {
   const bad = sheet.rows.filter((R) => R.d || R.s || R.x).sort((a, b) => (b.x - a.x) || (b.s - a.s) || (b.d - a.d));
   const improve = bad.map((R) => {
-    const [why, tip, lesson0] = ADVICE[R.key] || ['', '', null];
+    const [why, tip0, lesson0] = ADVICE[R.key] || ['', '', null];
+    const tip = R.key === 'control' && trans === 'auto'
+      ? 'Practise smooth braking, steering and creep control on a quiet road until the pedals and handbrake are second nature.'
+      : tip0;
     const lesson = R.key === 'control' && trans === 'auto' ? 'autocontrols' : R.key === 'control' && R.subs.gears ? 'gears' : lesson0;
-    const places = [...new Set(R.faults.map((f) => { const w = where(f); const what = f.cat.replace(/^[^:(]*: ?/, '').replace(/^\((.*)\)$/, '$1'); return `${w || 'on the route'}: ${what || f.cat}${f.sev !== 'minor' ? ` (${f.sev})` : ''}`; }))].slice(0, 4);
+    const places = [...new Set(R.faults.map((f) => { const w = where(f); const what = f.cat.replace(/^[^:(]*: ?/, '').replace(/^\((.*)\)$/, '$1'); return `${w || 'on the route'}: ${what || f.cat}`; }))].slice(0, 4);
     return { row: R.label, key: R.key, d: R.d, s: R.s, x: R.x, habitual: !!R.habitual, where: places, why, tip, lesson, lessonTitle: lesson ? lessonTitle(lesson) : null };
   });
   const main = improve[0];
@@ -151,6 +154,14 @@ export function debrief(sheet, { where = () => '', mock = true, trans = 'manual'
   const verdict = mock
     ? (sheet.passed ? "That's the end of the test and I'm pleased to say you've passed." : "That's the end of the test and I'm sorry you haven't passed. To help you I'll explain why.")
     : (sheet.passed ? 'Lovely. That was a good drive.' : "That's the end of the lesson. We've got a few things to work on.");
+  // stopped at the player's own request: no pass or fail, just what was marked before the stop
+  if (stopped) {
+    const v = mock ? "We stopped before the end, so there's no result for this test." : "We stopped before the end of the lesson.";
+    const s = sheet.total + sheet.serious + sheet.dangerous
+      ? ` Up to there: ${sheet.total} driving fault${sheet.total === 1 ? '' : 's'}${sheet.serious ? `, ${sheet.serious} serious` : ''}${sheet.dangerous ? `, ${sheet.dangerous} dangerous` : ''}${main ? `, mostly ${main.row.toLowerCase()}` : ''}.`
+      : ' Nothing was marked up to there.';
+    return { verdict: v, spoken: v + s, main: mainText, improve };
+  }
   let spoken = verdict;
   if (mock && !sheet.passed) {
     const sx = improve.filter((i) => i.s || i.x);

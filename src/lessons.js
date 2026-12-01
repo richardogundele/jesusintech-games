@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { buildRoute, MPH, LANE, LW, LOT, BAYS, inLot } from './worlds/uk.js';
 import { buildKentRoute, KENT_ROUTES, idxAtS, shiftSpec, CENTRES } from './kent/lesson-routes.js';
 import { pedalsManual, pedalsAuto, gearFor } from './pedals.js';
-import { seeded, estimateMinutes, longerWay, sameLine } from './kent/test-routes.js';
+import { seeded, estimateMinutes, longerWay, sameLine, signsOnRoute } from './kent/test-routes.js';
 import { scoreSheet, debrief } from './dl25.js';
 import { Coach } from './coach.js';
 
@@ -31,26 +31,26 @@ const INTO_BAY = [
 // question is asked before you drive, the show me question while you drive. The first answer is the
 // right one (DVSA's, shortened); the others are wrong. A wrong answer is one driving fault.
 export const TELL_ME = [
-  { q: "Tell me how you'd check that the brakes are working before starting a journey.", a: ["Brakes shouldn't feel spongy or slack. Test them as you set off: the car shouldn't pull to one side.", 'Press the horn and listen.', 'Pump the pedal ten times with the engine off.', 'Check the brake fluid is warm.'] },
-  { q: "Tell me where you'd find the information for the recommended tyre pressures for this car and how tyre pressures should be checked.", a: ["The manufacturer's guide. Use a reliable gauge, check and adjust them when the tyres are cold, don't forget the spare, and refit the valve caps.", 'On the speedometer; check them after a long drive while they are hot.', 'Any petrol pump: they are the same for every car.', 'On the number plate.'] },
-  { q: 'Tell me how you make sure your head restraint is correctly adjusted so it provides the best protection in the event of a crash.', a: ['The rigid part of the head restraint should be at least as high as the eye or top of the ears, and as close to the back of the head as is comfortable.', 'As low as it will go, so you can see over it.', 'Level with your shoulders.', "Take it out: it blocks the rear view."] },
-  { q: "Tell me how you'd check the tyres to ensure that they have sufficient tread depth and that their general condition is safe to use on the road.", a: ['No cuts or bulges, and at least 1.6 mm of tread across the central three-quarters of the tyre, all the way round.', 'At least 1 mm of tread anywhere on the tyre.', 'Kick them; if they feel firm they are fine.', 'Look for the tread-wear mark on the sidewall only.'] },
-  { q: "Tell me how you'd check that the headlights and tail lights are working.", a: ["Turn on the switch (turn on the ignition if needed), then walk round the car (as this is a 'tell me' question, you don't need to physically check the lights).", 'Flash the main beam at another car.', 'Check the bulbs are warm after a drive.', "Look at the dashboard: if the warning light is off, they work."] },
-  { q: "Tell me how you'd know if there was a problem with your anti-lock braking system.", a: ['A warning light will show if there is a problem with the anti-lock braking system.', 'The brake pedal goes hard.', 'The car pulls to the left when braking.', 'The handbrake light flashes.'] },
-  { q: "Tell me how you'd check the direction indicators are working.", a: ["Turn on the hazard warning light switch and walk round the car (as this is a 'tell me' question, you don't need to physically check the lights).", 'Listen for the ticking only.', 'Ask the examiner.', 'Indicate and watch the dashboard arrow only.'] },
-  { q: "Tell me how you'd check the brake lights are working on this car.", a: ['Use the reflections in windows or garage doors, or ask someone to help.', 'Press the brake pedal and look at the dashboard.', 'They come on with the headlights, so check those.', 'Pull the handbrake and look in the mirror.'] },
-  { q: "Tell me how you'd check the power-assisted steering is working before starting a journey.", a: ['If the steering becomes heavy, the system may not be working properly. Gentle pressure on the wheel while starting the engine should give a slight movement, or turning it just after moving off should feel the assistance.', 'Turn the wheel full lock with the engine off.', 'Listen for a whistle from the engine.', 'Check the steering fluid is hot.'] },
-  { q: "Tell me how you'd switch on the rear fog light(s) and explain when you'd use it/them.", a: ['Operate the switch (turn on dipped headlights and the ignition if needed), check the warning light, and use them when visibility drops below 100 metres.', 'Use them whenever it is dark.', 'Use them in light rain to be seen.', 'They come on with the main beam.'] },
-  { q: 'Tell me how you switch your headlight from dipped to main beam and explain how you\'d know the main beam is on.', a: ['Operate the switch (with the ignition or engine on if needed) and check the main beam warning light.', 'Turn the fog lights on.', 'Flash the hazards.', 'The dashboard goes brighter.'] },
+  { q: "Tell me how you'd check that the brakes are working before starting a journey.", a: ["Brakes shouldn't feel spongy or slack. Test them as you set off: the car shouldn't pull to one side.", 'Press the pedal several times with the engine off. If it stays firm, the brakes are working properly.', 'Check the brake warning light goes out when you start the engine; if it does, the brakes are working.', 'Look at the brake fluid reservoir: if the level is between the marks, the brakes are working properly.'] },
+  { q: "Tell me where you'd find the information for the recommended tyre pressures for this car and how tyre pressures should be checked.", a: ["The manufacturer's guide. Use a reliable gauge, check and adjust them when the tyres are cold, don't forget the spare, and refit the valve caps.", "The tyre's sidewall. Use a reliable gauge, and check and adjust them after a long drive, when the tyres are warm, as the reading is more accurate then.", "The manufacturer's guide. Check them by eye once a week: a tyre that doesn't look flat is at the right pressure.", "The manufacturer's guide. Inflate them to the maximum pressure printed on the sidewall, so they wear less and last longer."] },
+  { q: 'Tell me how you make sure your head restraint is correctly adjusted so it provides the best protection in the event of a crash.', a: ['The rigid part of the head restraint should be at least as high as the eye or top of the ears, and as close to the back of the head as is comfortable.', 'The top of the head restraint should be level with the base of your neck, with a gap of a few inches behind your head.', 'The rigid part of the head restraint should be level with the top of your shoulders, so it supports your upper back and holds you firmly upright in a crash.', 'As low as it will go, so it does not block your view through the rear window, and tilted forward to touch your head.'] },
+  { q: "Tell me how you'd check the tyres to ensure that they have sufficient tread depth and that their general condition is safe to use on the road.", a: ['No cuts or bulges, and at least 1.6 mm of tread across the central three-quarters of the tyre, all the way round.', 'No cuts or bulges, and at least 1 mm of tread across the whole width of the tyre, measured at one point.', 'At least 1.6 mm of tread on the outer edges of the tyre; small cuts and bulges in the sidewall are not a problem.', 'No cuts or bulges, and at least 1.6 mm of tread in the centre of the tyre, checked at the valve only.'] },
+  { q: "Tell me how you'd check that the headlights and tail lights are working.", a: ["Turn on the switch (turn on the ignition if needed), then walk round the car (as this is a 'tell me' question, you don't need to physically check the lights).", 'Turn on the switch and look at the dashboard: if the warning light is lit, the headlights and tail lights are all working.', 'Turn on the switch (turn on the ignition if needed), then flash the main beam at a wall in front of you: the reflection checks the front and the rear lights together.', 'Turn on the switch with the engine off, then press the brake pedal and look for a red reflection behind the car.'] },
+  { q: "Tell me how you'd know if there was a problem with your anti-lock braking system.", a: ['A warning light will show if there is a problem with the anti-lock braking system.', 'The brake pedal will pulse and vibrate under your foot when there is a problem with the system.', 'The car will pull to one side under braking, which shows the anti-lock system has failed.', 'The handbrake warning light will flash when you start the engine if the system has a fault.'] },
+  { q: "Tell me how you'd check the direction indicators are working.", a: ["Turn on the hazard warning light switch and walk round the car (as this is a 'tell me' question, you don't need to physically check the lights).", 'Turn on each indicator in turn and listen for the ticking (there is no need to get out of the car): if you can hear it at the normal rate, all the lights on that side are working.', 'Turn on the indicator and watch the arrow on the dashboard: if it flashes, the indicators at the front and back are working.', 'Turn on the sidelights and walk round the car: the indicators share the same bulbs, so they are checked at the same time.'] },
+  { q: "Tell me how you'd check the brake lights are working on this car.", a: ['Use the reflections in windows or garage doors, or ask someone to help.', 'Press the brake pedal and look for the brake light symbol on the dashboard.', 'Turn on the headlights and walk round: the brake lights share the tail light bulbs.', 'Pull on the handbrake and look in the mirror for a red glow at the back.'] },
+  { q: "Tell me how you'd check the power-assisted steering is working before starting a journey.", a: ['If the steering becomes heavy, it may not be working. Gentle pressure on the wheel as you start the engine, or turning it just after moving off, should let you feel the assistance.', 'Turn the wheel from lock to lock with the engine off: if it turns freely and lightly, the power steering is working properly.', 'Check the power steering warning light goes out as you start the engine. The steering should feel light while you are parked and then heavier once you move off, which shows the assistance is working.', 'Listen as you start the engine: a high whine from the front of the car means the power steering pump is working properly.'] },
+  { q: "Tell me how you'd switch on the rear fog light(s) and explain when you'd use it/them.", a: ['Operate the switch (turn on dipped headlights and the ignition if needed), check the warning light, and use them when visibility drops below 100 metres.', 'Operate the switch (turn on the sidelights if needed), and use them whenever it is raining or dark so that you can be seen from behind.', 'Operate the switch (turn on dipped headlights and the ignition if needed), check the warning light, and use them whenever visibility drops below 300 metres.', 'Operate the switch (turn on main beam if needed), check the warning light, and leave them on in fog until you reach your destination.'] },
+  { q: 'Tell me how you switch your headlight from dipped to main beam and explain how you\'d know the main beam is on.', a: ['Operate the switch (with the ignition or engine on if needed) and check the main beam warning light.', 'Operate the switch (with the ignition on if needed) and check for the green warning light on the dashboard.', 'Pull the stalk towards you and hold it: the main beam only stays on for as long as you hold it there.', 'Operate the switch (with the engine on if needed) and look at the road ahead: if it gets brighter, it is on.'] },
 ];
 export const SHOW_ME = [
-  { q: "When it's safe to do so, can you show me how you wash and clean the rear windscreen?", a: ['Operate the rear wiper and washer control.', 'Switch on the hazard lights.', 'Open the rear window.', 'Turn on the heated seats.'] },
-  { q: "When it's safe to do so, can you show me how you wash and clean the front windscreen?", a: ['Operate the front washer and wiper control.', 'Switch on the rear demister.', 'Flash the headlights.', 'Open the sunroof.'] },
-  { q: "When it's safe to do so, can you show me how you'd switch on your dipped headlights?", a: ['Operate the light switch to dipped beam (and turn it back off).', 'Flash the headlights twice.', 'Switch on the front fog lights.', 'Switch on the interior light.'] },
-  { q: "When it's safe to do so, can you show me how you'd set the rear demister?", a: ['Operate the rear demister switch (and turn it back off).', 'Turn the heater to full.', 'Use the rear wiper.', 'Open the rear windows.'] },
-  { q: "When it's safe to do so, can you show me how you'd operate the horn?", a: ['Press the horn (only where it is safe and appropriate).', 'Flash the headlights.', 'Wind the window down and shout.', 'Switch on the hazard lights.'] },
-  { q: "When it's safe to do so, can you show me how you'd demist the front windscreen?", a: ['Set the fan and the heater to the front windscreen, with air conditioning on if the car has it.', 'Open the sunroof.', 'Use the rear wiper.', 'Turn the heater to the footwell only.'] },
-  { q: "When it's safe to do so, can you show me how you'd open and close the side window?", a: ['Operate the window switch (or winder) to open it, then close it.', 'Open the door.', 'Switch on the air conditioning.', 'Press the central locking.'] },
+  { q: "When it's safe to do so, can you show me how you wash and clean the rear windscreen?", a: ['Operate the rear wiper and washer control.', 'Operate the rear demister and heated mirrors.', 'Pull the front washer stalk: it cleans both screens.', 'Operate the front wipers on their fastest speed.'] },
+  { q: "When it's safe to do so, can you show me how you wash and clean the front windscreen?", a: ['Operate the front washer and wiper control.', 'Operate the rear wiper and washer control.', 'Switch on the front demister and the fan.', 'Set the wipers to intermittent, without the washer.'] },
+  { q: "When it's safe to do so, can you show me how you'd switch on your dipped headlights?", a: ['Operate the light switch to dipped beam (and turn it back off).', 'Operate the light switch to sidelights (and turn it back off).', 'Push the light stalk forward to main beam (and pull it back again).', 'Switch on the front fog lights (and turn them back off).'] },
+  { q: "When it's safe to do so, can you show me how you'd set the rear demister?", a: ['Operate the rear demister switch (and turn it back off).', 'Operate the rear wiper and washer (and turn it back off).', 'Set the fan to the rear footwells (and turn it back off).', 'Switch on the rear fog light (and turn it back off).'] },
+  { q: "When it's safe to do so, can you show me how you'd operate the horn?", a: ['Press the horn (only where it is safe and appropriate).', 'Flash the headlights (the horn is not used on a test).', 'Press the horn twice, long and loud, so it is heard.', 'Press the hazard switch, which sounds the horn as well.'] },
+  { q: "When it's safe to do so, can you show me how you'd demist the front windscreen?", a: ['Set the fan and the heater to the front windscreen, with air conditioning on if the car has it.', 'Set the fan and the heater to the footwell on full, and open the side windows a little way to let the damp air out.', 'Switch on the rear demister and the fan: together they clear the front and rear screens.', 'Run the front wipers and the washer on their fastest speed until the windscreen clears.'] },
+  { q: "When it's safe to do so, can you show me how you'd open and close the side window?", a: ['Operate the window switch (or winder) to open it, then close it.', 'Operate the window lock switch (or winder) to open it, then close it.', 'Open the door slightly, then close it again firmly.', 'Operate the sunroof switch to open it, then close it.'] },
 ];
 const LETTERS = 'ABCDEFGHJKLMNPRSTUVWXYZ';
 export function randomPlate() {
@@ -318,9 +318,10 @@ export class LessonRun {
     this.lastExtra = null;
     if (!this.def.real) this.hooks.flash?.(`${SEV[sev]}: ${cat}`, sev); // the real test keeps it for the debrief
     this.coach?.onFault(this.faults[this.faults.length - 1]); // a lesson: say what went wrong and why
-    // (NO_SERIOUS_STOP=1, headless only: drive on after a serious fault as the old game did, so a gate
-    // can be compared like for like with a baseline that never stopped on one)
-    const stopOnSerious = !(typeof process !== 'undefined' && process.env?.NO_SERIOUS_STOP);
+    // On a real test a serious or dangerous fault ends the test immediately; on a mock test only a
+    // dangerous fault ends the drive early so the learner can finish practising the rest of the route.
+    // (NO_SERIOUS_STOP=1, headless only: drive on after a serious fault for like-for-like gate comparisons)
+    const stopOnSerious = !!this.def.real && !(typeof process !== 'undefined' && process.env?.NO_SERIOUS_STOP);
     if ((sev === 'dangerous' || (sev === 'serious' && stopOnSerious)) && this.isTest() && !this.endNow) this.endNow = sev === 'dangerous' ? 'danger' : 'serious'; // ends the test (handled next frame in update)
   }
 
@@ -333,13 +334,14 @@ export class LessonRun {
   track(car) {
     const pts = this.route.pts;
     let best = this.idx, bd = Infinity;
-    // follow the route as it is driven, 25 m ahead at most: where it comes back past itself (Stoke's two-arm
-    // ring, the road out beside the way in) the later stretch can be nearer, and jumping to it skipped the
-    // whole roundabout -- the exit signal was never counted and the bot steered for the road beyond
-    const lo = Math.max(0, this.idx - 15), hi = Math.min(pts.length - 1, this.idx + 80), sMax = pts[this.idx].s + 25;
+    // follow the route as it is driven, 40 m ahead at most: where it comes back past itself (Stoke's two-arm
+    // ring, Herne Bay's first roundabout on the way out and back) a later stretch can be nearer; never jump
+    // across the whole route onto a return leg (that skipped 6 km and dumped 40+ phantom faults at once —
+    // genuinely driving off-route triggers reroute(car) cleanly instead).
+    const lo = Math.max(0, this.idx - 25), hi = Math.min(pts.length - 1, this.idx + 120), sMax = pts[this.idx].s + 40;
     const scan = (a, b, lim) => { for (let i = a; i <= b && (i <= this.idx + 2 || pts[i].s <= lim); i++) { const d = (pts[i].x - car.pos.x) ** 2 + (pts[i].z - car.pos.z) ** 2; if (d < bd) { bd = d; best = i; } } };
     scan(lo, hi, sMax);
-    if (bd > 400) scan(0, pts.length - 1, Infinity); // lost: search everywhere
+    if (bd > 400) scan(Math.max(0, this.idx - 60), Math.min(pts.length - 1, this.idx + 260), pts[this.idx].s + 110);
     this.idx = best;
     const p = pts[best], q = pts[Math.min(pts.length - 1, best + 1)], o = pts[Math.max(0, best - 1)];
     let dx = q.x - o.x, dz = q.z - o.z;
@@ -363,6 +365,7 @@ export class LessonRun {
     if (this.endNow) { this.endOnFault(car, this.endNow); return; } // a dangerous or serious fault last frame: stop the test now
     this.t += dt;
     this.carPos = car.pos;
+    this.ctl = ctl;
     const prevS = this.s;
     this.track(car);
     const s = this.s, mph = Math.abs(car.vF) * MPH;
@@ -371,7 +374,7 @@ export class LessonRun {
     const signalled = (dir, s0, s1) => this.sig.some((x) => x.dir === dir && x.s >= s0 && x.s <= s1);
     const anySignal = (s0, s1) => this.sig.find((x) => x.s >= s0 && x.s <= s1)?.dir;
     const mirrors = (s0, s1) => this.mirror.some((m) => m.s >= s0 && m.s <= s1);
-    const crossed = (line) => prevS < line && s >= line;
+    const crossed = (line) => prevS < line && s >= line && (s - prevS) < 80;
 
     // ---- moving off ----
     if (car.drive) this.drills(dt, car, mph);
@@ -551,7 +554,7 @@ export class LessonRun {
       this.showMeDone = true;
       this.waiting = true;
       const item = SHOW_ME[Math.floor(this.rnd() * SHOW_ME.length)];
-      this.hooks.quiz({ title: 'Show me', ...item }).then((ok) => {
+      this.hooks.quiz({ title: 'Show me', ...item, reveal: !this.def.real }).then((ok) => {
         this.waiting = false;
         if (!ok) this.fault('minor', 'Show me/tell me: show me question');
       });
@@ -1229,7 +1232,7 @@ export class LessonRun {
     const sheet = scoreSheet(this.faults, { test: !!this.def.mock, man });
     const c = { minor: sheet.total, serious: sheet.serious, dangerous: sheet.dangerous };
     const passed = terminated === 'player' ? false : sheet.passed;
-    const brief = debrief(sheet, { where: (f) => this.where(f), mock: !!this.def.mock, trans: this.trans || car.trans, lessonTitle: (id) => LESSONS.find((l) => l.id === id)?.title || id });
+    const brief = debrief(sheet, { where: (f) => this.where(f), mock: !!this.def.mock, trans: this.trans || car.trans, lessonTitle: (id) => LESSONS.find((l) => l.id === id)?.title || id, stopped: terminated === 'player' });
     const groups = {};
     for (const f of this.faults) {
       const k = `${f.sev}|${f.cat}`;
@@ -1239,16 +1242,20 @@ export class LessonRun {
       .sort((a, b) => ['dangerous', 'serious', 'minor'].indexOf(a.sev) - ['dangerous', 'serious', 'minor'].indexOf(b.sev));
     if (!terminated) this.say(this.def.mock ? `Please switch off the engine and give me a moment to complete my test report. ${brief.spoken}` : brief.verdict);
     const map = this.kent || this.route.pts.length ? { pts: this.route.pts.filter((q, i) => i % 6 === 0).map((q) => [+q.x.toFixed(1), +q.z.toFixed(1)]), faults: this.faults.filter((f) => f.at).map((f) => ({ x: f.at.x, z: f.at.z, sev: f.sev })) } : null;
+    const signs = terminated && this.kent && this.world.net ? signsOnRoute(this.world.net, this.route, this.s) : (this.def.signs || null);
     this.hooks.result({ id: this.def.id, title: this.def.title, mock: !!this.def.mock, real: !!this.def.real, practice: !!this.def.practice, passed, counts: c, lines, time: this.t, tasks: this.tasks, trans: this.trans || car.trans,
-      sheet, brief, map, generated: this.def.generated || null, skill: this.coach?.summary() || null, signs: this.def.signs || null, terminated: terminated || false });
+      sheet, brief, map, generated: this.def.generated || null, skill: this.coach?.summary() || null, signs, terminated: terminated || false });
   }
 
   /** where a fault happened, for the debrief: the roundabout or junction near it, else the road */
   where(f) {
+    if (/show me\/tell me: tell me/i.test(f.cat || '')) {
+      return this.def.generated?.centreName ? `${this.def.generated.centreName} test centre` : 'the test centre';
+    }
     const s = f.s ?? 0, net = this.world.net;
     const e = this.events.find((q) => (q.kind === 'rb' && s > q.entryS - 60 && s < q.exitS + 30) || (['emerge', 'turn', 'cross', 'mini', 'lights', 'zebra'].includes(q.kind) && Math.abs((q.lineS ?? q.s) - s) < 35));
     if (e && net) {
-      if (e.kind === 'rb') { const rb = net.roundabouts.get(e.rb); const nm = rb?.name && !rb.name.includes('?') ? rb.name.replace(/ Roundabout$/i, '') : null; return nm ? `${nm} roundabout` : 'the roundabout'; }
+      if (e.kind === 'rb') { const rb = net.roundabouts.get(e.rb); const nm = rb?.name && !rb.name.includes('?') && !/^Roundabout \d+$/.test(rb.name) ? rb.name.replace(/ Roundabout$/i, '') : null; return nm ? `${nm} roundabout` : 'the roundabout'; }
       const node = e.node ? net.nodes.get(e.node) : null;
       if (node) { const names = [...new Set(node.ways.map((r) => r.way.name || r.way.ref).filter(Boolean))]; if (names.length >= 2) return `the ${e.kind === 'lights' ? 'lights' : e.kind === 'zebra' ? 'zebra crossing' : 'junction'} of ${names.slice(0, 2).join(' and ')}`; }
     }

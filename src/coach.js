@@ -265,9 +265,9 @@ export class Coach {
     if (run.coachText) return;
     const o = this.open.find((q) => q.focus && q.e.kind !== 'moveoff');
     if (!o) return;
-    const e = o.e, from = Math.max(o.s0 - 5, e.prevEnd ?? -Infinity);
+    const e = o.e, from = Math.max(o.s0 - 5, Math.min(o.s0, e.prevEnd ?? -Infinity));
     const mirrors = run.mirror.some((m) => m.s >= from - 40);
-    const signal = o.want && o.want !== 'none' ? run.sig.some((x) => x.dir === o.want && x.s >= from) : null;
+    const signal = o.want && o.want !== 'none' ? (run.ctl?.indicator === o.want || run.sig.some((x) => x.dir === o.want && x.s >= from)) : null;
     const line = e.lineS ?? e.entryS ?? e.s;
     const target = e.kind === 'rb' ? 15 : e.kind === 'turn' ? 12 : e.kind === 'zebra' || e.kind === 'lights' ? 20 : e.kind === 'merge' ? null : 7;
     const items = [];

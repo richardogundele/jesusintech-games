@@ -245,16 +245,18 @@ export function validateRoute(net, route, { minMin = 14, maxMin = 16, timeK = 1,
 }
 
 /** the signs a driver passes along a route, for the score sheet ("signs on your route") */
-export function signsOnRoute(net, route) {
+export function signsOnRoute(net, route, maxS = Infinity) {
   const out = new Map(), add = (k, n = 1) => out.set(k, (out.get(k) || 0) + n);
   let lim = null, nsl = null;
   for (const p of route.pts) {
+    if (p.s > maxS) break;
     const r = p.road; if (!r || p.park) continue;
     if (r.nsl && nsl !== true) { add('National speed limit'); nsl = true; lim = null; continue; }
     if (!r.nsl && r.limit !== lim) { if (lim != null || nsl) add(`${r.limit} mph limit`); lim = r.limit; nsl = false; }
   }
   const seen = new Set();
   for (const e of route.events) {
+    if ((e.entryS ?? e.lineS ?? e.s) > maxS) continue;
     const node = e.node ? net.nodes.get(e.node) : null;
     if (e.kind === 'rb') add(net.roundabouts.get(e.rb)?.mini ? 'Mini roundabout' : 'Roundabout');
     if (e.kind === 'mini') add('Mini roundabout');
@@ -267,7 +269,7 @@ export function signsOnRoute(net, route) {
     // a one-way street the other way (no entry) at a junction the route goes through
     if (node && !seen.has(node.id)) { seen.add(node.id); if (node.arms().some((a) => !a.legal)) add('No entry'); }
   }
-  if (route.pts.some((p) => p.road?.dual)) add('Dual carriageway');
+  if (route.pts.some((p) => p.s <= maxS && p.road?.dual)) add('Dual carriageway');
   const oneways = new Set(route.pts.filter((p) => { const w = net.ways.get(p.way); return w?.oneway && !w.rb && !w.link && !w.dual && (w.lanesF || 1) <= 2 && p.road?.limit <= 30; }).map((p) => p.way));
   if (oneways.size) add('One-way street', oneways.size);
   return [...out.entries()].map(([sign, n]) => ({ sign, n }));
