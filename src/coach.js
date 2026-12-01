@@ -72,7 +72,7 @@ const CORRECT = [
   [/signals: necessary/i, 'You didn\'t signal there. Mirrors first, then signal, before you start to slow down.'],
   [/indicator left on/i, 'Your indicator was still on from the last turn. Cancel it once you are round, or it tells everyone the wrong thing.'],
   [/signals: correctly/i, 'That was the wrong signal for where we were going. Check the direction before you signal.'],
-  [/move off: safety/i, 'Before you move off: mirrors, then a look over your right shoulder for the blind spot.'],
+  [/move off: safety/i, 'Before you move off, the six-point check: left shoulder, left mirror, inside mirror, ahead, right mirror, and last the blind spot over your right shoulder.'],
   [/mirrors: signalling|mirrors.*pulling up/i, 'Check your mirrors before you signal to pull up.'],
   [/mirrors/i, 'Check your mirrors before you signal or change direction. You need to know what is behind before you do anything.'],
   [/wrong lane for the roundabout/i, 'Wrong lane for that exit. Left lane for left and usually ahead, right lane for exits to the right: pick it early, after mirrors.'],
@@ -267,7 +267,7 @@ export class Coach {
     if (!o) return;
     const e = o.e, from = Math.max(o.s0 - 5, Math.min(o.s0, e.prevEnd ?? -Infinity));
     const mirrors = run.mirror.some((m) => m.s >= from - 40);
-    const signal = o.want && o.want !== 'none' ? (run.ctl?.indicator === o.want || run.sig.some((x) => x.dir === o.want && x.s >= from)) : null;
+    const signal = o.want && o.want !== 'none' ? (run.ctlIn?.indicator === o.want || run.sig.some((x) => x.dir === o.want && x.s >= from)) : null;
     const line = e.lineS ?? e.entryS ?? e.s;
     const target = e.kind === 'rb' ? 15 : e.kind === 'turn' ? 12 : e.kind === 'zebra' || e.kind === 'lights' ? 20 : e.kind === 'merge' ? null : 7;
     const items = [];

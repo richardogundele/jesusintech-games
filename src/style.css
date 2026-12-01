@@ -574,6 +574,34 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
   padding: 8px 16px; font: inherit; font-size: var(--fs-xs); font-weight: 600; cursor: pointer; margin-top: var(--sp-3);
   transition: background-color var(--dur-1) ease; }
 .modal button.mini:hover { background: color-mix(in srgb, var(--gold) 14%, transparent); }
+/* study guides and the cockpit drill (guides.js): the quiz card's look, with room for a picture */
+#guide { background: rgba(0, 0, 0, 0.5); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); z-index: 26; }
+#guide .modal.guide { max-width: 640px; max-height: 92vh; overflow-y: auto; animation: sheet-pop 0.22s var(--ease) both; }
+#guide .modal.guide h2 { margin-bottom: var(--sp-3); }
+#guide .guide-pic { margin: 0 auto var(--sp-3); max-width: 360px; color: var(--text); }
+#guide .guide-pic.small { max-width: 220px; }
+#guide .guide-text p { margin: 0 0 var(--sp-2); line-height: 1.5; }
+#guide .steps { margin: 0 0 var(--sp-3); padding-left: 1.3em; line-height: 1.5; }
+#guide .steps li { margin-bottom: 4px; }
+#guide .guide-nav { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); margin-top: var(--sp-4); }
+#guide .guide-nav button { border-radius: var(--r-md); padding: 10px 18px; font-weight: 700; border: 1px solid var(--gold); background: var(--gold); color: #1b140b; cursor: pointer; }
+#guide .guide-nav button.ghost { background: transparent; color: inherit; border-color: var(--hairline); }
+#guide .guide-nav button + button { margin-left: auto; }
+#guide .guide-nav button:disabled { opacity: 0.4; cursor: default; }
+#guide .guide-nav .note { font-size: 13px; opacity: 0.75; }
+#guide .cockpit { display: grid; gap: var(--sp-2); }
+#guide .cockpit button { display: flex; gap: 12px; align-items: center; text-align: left; padding: 10px 14px; border-radius: var(--r-md); border: 1px solid var(--hairline); background: rgba(255, 255, 255, 0.04); color: inherit; cursor: pointer; }
+#guide .cockpit button b { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: rgba(200, 150, 47, 0.25); flex: none; }
+#guide .cockpit button.next { border-color: var(--gold); }
+#guide .cockpit button.ticked b { background: #2f9e57; color: #fff; }
+#guide .cockpit button:disabled { opacity: 0.45; cursor: default; }
+#guide[data-theme="light"] .modal.guide { background: #f3ebdd; border-color: rgba(107, 68, 38, 0.18); color: #241a10; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28); }
+#guide[data-theme="light"] .eyebrow { color: #6b4426; }
+#guide[data-theme="light"] .modal.quiz .quiz-x { background: rgba(107, 68, 38, 0.08); border-color: rgba(107, 68, 38, 0.22); color: #573d28; }
+#guide[data-theme="light"] .guide-pic { color: #241a10; }
+#guide[data-theme="light"] .cockpit button { background: #fff; border-color: rgba(107, 68, 38, 0.18); }
+#guide[data-theme="light"] .guide-nav button.ghost { border-color: rgba(107, 68, 38, 0.3); }
+@media (prefers-reduced-motion: reduce) { #guide .modal.guide { animation: none; } }
 /* a wrong answer outside the real test: the right one shown, then a click (or a few seconds) carries on */
 .quiz-a.reveal button { cursor: pointer; }
 .quiz-a.reveal button.right, #quiz[data-theme="light"] .quiz-a.reveal button.right { border-color: #2f9e57; background: rgba(47, 158, 87, 0.16); }

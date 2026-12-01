@@ -1342,6 +1342,7 @@ export class RoadNet {
     //    smoothed afterwards in one pass by arc length (2b), so a 1 m leg between two ways, a sharp
     //    vertex inside a way and a clean junction all get the same kind of fillet.
     const raw = [], marks = []; // marks: { pt: raw point, ... event seed }
+    const passes = []; // every junction node the path goes through: which roads join there, for "the second road on the left"
     const push = (x, z, meta) => { const pt = { x, z, ...meta }; raw.push(pt); return pt; };
     const lanePt = (p, s) => {
       const c = this.laneCentre(p.way, p.dir > 0 ? p.lane : -p.lane, s);
@@ -1467,6 +1468,7 @@ export class RoadNet {
         // only line is the next one the route turns at, which on a dual carriageway is the far
         // carriageway's, leaving a car correctly stopped there with its body across this one.
         if (s === startS || s === endS) continue;
+        { const jn = this.#nodeAtS(p.way, s); if (jn && jn.kind === 'junction' && !jn.rb && !jn.mini) passes.push({ pt: lastPt, node: jn, ways: [p.way], out: p }); }
         const thru = this.#thruNodeAt(p, s);
         if (thru) marks.push({ pt: lastPt, kind: 'junction', node: thru, inPiece: p, outPiece: p, thru: true });
       }
@@ -1561,6 +1563,7 @@ export class RoadNet {
         events.push({ kind: 'laneChange', s: sC, toLane: p.lane, by: sC + 40, dir: toRight ? 'right' : 'left', text: `Move into the ${toRight ? 'right' : 'left'}-hand lane.` });
       } else if (m.kind === 'junction') {
         events.push(...this.#junctionEvent(m, sOf(m.pt), pts));
+        if (!m.thru && m.node && !m.node.rb && !m.node.mini) passes.push({ pt: m.pt, node: m.node, ways: [m.inPiece.way, m.outPiece.way], out: m.outPiece });
       }
     }
     // crossings along every piece (zebra / signal-controlled)
@@ -1617,9 +1620,67 @@ export class RoadNet {
       next.lineS = e.lineS; next.node2 = e.node;
       events.splice(i, 1);
     }
+    this.#countRoads(events, passes.map((q) => ({ ...q, s: sOf(q.pt) })));
     const p0 = pts[0], p3 = pts[Math.min(3, pts.length - 1)];
     const start = p0 ? { x: p0.x, z: p0.z, heading: Math.atan2(p3.x - p0.x, p3.z - p0.z) } : null;
     return { pts, events, length, start };
+  }
+  /**
+   * "Take the second road on the left": a turn with side roads on its side just before it is counted
+   * the way an examiner counts it (DT1: "Take the second road on the left, please"). Each junction the
+   * path passes is looked at from the way it leaves along: the roads joining on the turn's side that a
+   * car may drive into are roads to count; a service road (a car park, a yard) or a one-way street
+   * coming out towards us is a road too, to the eye, but not one an examiner would count, so the
+   * direction is given after it instead and never asks you to count past one. Up to the third road;
+   * a turn sets e.nth (1 = the next road) and e.sayS, where along the route the direction is given.
+   */
+  #countRoads(events, passes) {
+    const SAY_BEFORE = 40, NEXT_LEAD = 65, LOOK = 200, SAME = 15;
+    for (const e of events) {
+      if (e.kind !== 'turn' || (e.dir !== 'left' && e.dir !== 'right')) continue;
+      // the junctions before this one, nearest first, one per junction (OSM splits a junction into nodes a few metres apart)
+      // only what comes after the last direction: a road behind the corner you have just turned isn't
+      // one to count, and this direction isn't given until that one has been carried out
+      const prevS = Math.max(-1e9, ...events.filter((q) => q !== e && q.text && q.kind !== 'signs' && q.s < e.s - 1).map((q) => q.exitS ?? q.s));
+      const side = [];
+      for (const q of passes.filter((q) => q.s < e.s - 8 && q.s > Math.max(e.s - LOOK, prevS + 3)).sort((a, b) => b.s - a.s)) {
+        const out = q.node.arms().find((a) => a.way === q.out.way && a.dir === q.out.dir);
+        if (!out) continue;
+        let road = false, blocker = false, name = null;
+        for (const a of q.node.arms()) {
+          if (q.ways.includes(a.way) || a.way.rb) continue;
+          const rel = norm180(a.bearing - out.bearing);
+          if ((e.dir === 'left' ? -rel : rel) < 30 || Math.abs(rel) > 150) continue; // not on the turn's side
+          if (a.way.cls === 'service' || !a.legal) blocker = true; else { road = true; name ||= a.way.name || a.way.ref || `way ${a.way.id}`; }
+        }
+        if (!road && !blocker) continue;
+        const prev = side[side.length - 1];
+        if (prev && prev.s - q.s < SAME) { prev.road ||= road; prev.blocker ||= blocker; prev.name ||= name; continue; }
+        side.push({ s: q.s, road, blocker, name });
+      }
+      // Count back from the turn. Where the direction would be given if counting stopped here:
+      // NEXT_LEAD before the turn for "the next road", else SAY_BEFORE before the first road counted.
+      // A junction past that point (between it and the turn) has to be counted, or the direction
+      // given after it. A side road within 130 m is counted even when it isn't in the way, so the
+      // learner meets "the second road" often, as on a test.
+      let nth = 1, fixed = null;
+      const sayAt = () => (nth === 1 ? e.s - NEXT_LEAD : side[nth - 2].s - SAY_BEFORE);
+      for (const j of side) {
+        const inTheWay = j.s >= sayAt() - 5, worth = nth === 1 && j.road && !j.blocker && j.s >= e.s - 130;
+        if (!inTheWay && !worth) break;
+        if (j.road && !j.blocker && nth < 3) { nth++; continue; }
+        // can't be counted: say it once we are past this one -- unless that leaves too little room to
+        // act on it, when a car park entrance or a no-entry close to the turn is left uncounted, as before
+        fixed = j.s + 6 > e.s - 30 ? null : j.s + 6;
+        break;
+      }
+      e.sayS = Math.min(Math.max(fixed ?? sayAt(), prevS + 10), e.s - 20);
+      // held back past a counted road (by the last direction, or the turn's own minimum): that road is behind you by then
+      while (nth > 1 && side[nth - 2].s < e.sayS + 5) nth--;
+      e.nth = nth;
+      e.counted = side.slice(0, nth - 1).map((j) => j.name); // the roads passed on the way, for a check or a debrief
+      e.text = `Take the ${['next', 'second', 'third'][nth - 1]} road on the ${e.dir}.`;
+    }
   }
   /**
    * Round off every sharp corner of a raw lane polyline with a quadratic Bezier, by arc length:

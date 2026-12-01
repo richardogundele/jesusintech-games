@@ -166,7 +166,7 @@ export class FreeExam {
       this.movedOffAt = this.t;
       if (!fresh) {
         this.taughtMirror = true;
-        this.tip('Moving off: mirrors, signal, then a blind spot check over your shoulder before you go. Q checks your mirrors.', 'pom', 14);
+        this.tip('Moving off: the six-point check. Left shoulder, left mirror, inside mirror, ahead, right mirror, then the blind spot over your right shoulder last. Q is that look.', 'pom', 14);
       }
     } else if (stopped) this.wasStopped = true;
 

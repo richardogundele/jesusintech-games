@@ -81,27 +81,27 @@ const DT1_START = 'Throughout the drive continue ahead, unless traffic signs dir
 // test centre; `route` names its entry in KENT_ROUTES.
 const KENT = [
   {
-    id: 'moveoff', world: 'kent', route: 'moveoff', title: 'Moving off and stopping', blurb: 'The Boulevard by the Herne Bay test centre: mirrors, signal, move off, pull up on the left, an angled start.',
+    id: 'moveoff', world: 'kent', route: 'moveoff', cockpit: true, guide: { id: 'moveoff', pages: [1] }, title: 'Moving off and stopping', blurb: 'The Boulevard by the Herne Bay test centre: mirrors, signal, move off, pull up on the left, an angled start.',
     intro: "Hi {name}, I'm Sarah, your instructor. We're outside the Herne Bay test centre on The Boulevard. Today: moving off and stopping. Check your mirrors with Q, signal right with X, then move off and keep to the left.",
   },
   // the gearbox lessons: only the ones for the car you're learning in are offered (def.trans)
   {
-    id: 'clutch', world: 'kent', route: 'clutch', trans: 'manual', engineOff: true, title: 'Clutch control', blurb: 'The Boulevard: start the engine, find the biting point, move off and stop again and again, and a stall on purpose so you know how to recover.',
+    id: 'clutch', world: 'kent', route: 'clutch', trans: 'manual', engineOff: true, cockpit: true, guide: { id: 'moveoff', pages: [0, 2] }, title: 'Clutch control', blurb: 'The Boulevard: start the engine, find the biting point, move off and stop again and again, and a stall on purpose so you know how to recover.',
     intro: "Hi {name}, I'm Sarah. Today it's all about the clutch, here on The Boulevard. The engine's off and the handbrake's on.",
     drills: { start: ['start', 'bite', 'biteDown'], stop2: ['stall', 'recover'] },
   },
   {
-    id: 'gears', world: 'kent', route: 'gears', trans: 'manual', title: 'Gears', blurb: 'Up through the gears on Reculver Road and the A299 link at the right speeds, down for the Eddington roundabouts, fifth on the Thanet Way.',
+    id: 'gears', world: 'kent', route: 'gears', trans: 'manual', guide: { id: 'controls', pages: [1, 2] }, title: 'Gears', blurb: 'Up through the gears on Reculver Road and the A299 link at the right speeds, down for the Eddington roundabouts, fifth on the Thanet Way.',
     intro: "Gears today. Change up as the engine note rises: second about 10 mph, third about 17, fourth about 27, fifth about 38. Change down for junctions and roundabouts: you can skip gears, fourth straight to second. Clutch down for every change.",
     tasks: ['up4', 'down', 'block'],
   },
   {
-    id: 'autocontrols', world: 'kent', route: 'autocontrols', trans: 'auto', engineOff: true, title: 'Automatic controls', blurb: 'P, R, N and D, creeping at walking pace with just the brake, reversing a car length, and the handbrake at every stop.',
+    id: 'autocontrols', world: 'kent', route: 'autocontrols', trans: 'auto', engineOff: true, cockpit: true, title: 'Automatic controls', blurb: 'P, R, N and D, creeping at walking pace with just the brake, reversing a car length, and the handbrake at every stop.',
     intro: "Hi {name}, I'm Sarah. An automatic has no clutch: the lever does the work. P to park, R reverse, N neutral, D drive. In D it creeps forward on its own, so your right foot covers the brake.",
     drills: { start: ['astart', 'select', 'creep'], stop1: ['reverse', 'select2'], stop2: ['secureP', 'select2'] },
   },
   {
-    id: 'junctions', world: 'kent', route: 'junctions', title: 'Junctions', blurb: "About twenty junctions in Herne Bay's town streets: turning left and right into side roads, emerging at T-junctions, crossroads and a mini roundabout.",
+    id: 'junctions', world: 'kent', route: 'junctions', guide: { id: 'junctions', pages: [1] }, title: 'Junctions', blurb: "About twenty junctions in Herne Bay's town streets: turning left and right into side roads, emerging at T-junctions, crossroads and a mini roundabout.",
     intro: "Junctions today: about twenty of them, in the town. For each one I'll tell you the routine as we come up to it, and tick the steps off as you do them. It's always mirrors, signal, then slow down, and at a give-way line, look both ways and only go when it's clear.",
   },
   {
@@ -365,7 +365,7 @@ export class LessonRun {
     if (this.endNow) { this.endOnFault(car, this.endNow); return; } // a dangerous or serious fault last frame: stop the test now
     this.t += dt;
     this.carPos = car.pos;
-    this.ctl = ctl;
+    this.ctlIn = ctl; // (not this.ctl: that is the gearbox fault tracker in controlFaults)
     const prevS = this.s;
     this.track(car);
     const s = this.s, mph = Math.abs(car.vF) * MPH;
@@ -389,7 +389,7 @@ export class LessonRun {
     // ---- events ----
     for (const e of this.events) {
       const lead = e.kind === 'pullup' ? 70 : e.kind === 'rb' ? 75 : 65;
-      if (e.text && !e.said && s > e.s - lead && this.moved) {
+      if (e.text && !e.said && s > (e.sayS ?? e.s - lead) && this.moved) { // (a counted turn is given before the roads it counts: net.js #countRoads)
         e.said = true;
         // independent driving: the sat nav gives the directions, not the examiner (in Kent the sat nav card speaks for itself)
         if (this.kent && this.independent) { if (TALK_ANYWAY.includes(e.kind)) this.say(e.text); }
@@ -1317,7 +1317,7 @@ function touching(car, p) {
 // every arc length an event carries, for a route that takes over part way along another (reroute,
 // spliceRoute). laneChangeS was not among them: a roundabout met after a reroute kept its "change lane
 // from here" at the new route's own zero, so the learner looked for its gap from wherever it was.
-const S_KEYS = ['s', 'lineS', 'entryS', 'exitS', 'signalLeftS', 'stopS', 'endS', 'laneChangeS'];
+const S_KEYS = ['s', 'lineS', 'entryS', 'exitS', 'signalLeftS', 'stopS', 'endS', 'laneChangeS', 'sayS'];
 /** where a manoeuvre's own signalling is over (moving off after a stop signals for another 15-20 m) */
 const endOf = (e) => (e.kind === 'rb' ? e.exitS + 8 : e.kind === 'diverge' ? e.s + 110 : e.kind === 'stop' ? e.s + 30 : e.kind === 'pullright' ? e.stopS + 40 : (e.lineS ?? e.s) + 12);
 const FRONT = 2; // m from the middle of the car to its front bumper (a Polo is 4.07 m long)
@@ -1330,7 +1330,7 @@ const FRONT = 2; // m from the middle of the car to its front bumper (a Polo is 
 function dt1Text(e, test) {
   const lane = (e.text || '').match(/ Use the [a-z-]+ lane\./)?.[0] || '';
   switch (e.kind) {
-    case 'turn': return e.dir === 'none' ? e.text : `Take the next road on the ${e.dir}, please.`;
+    case 'turn': return e.dir === 'none' ? e.text : `Take the ${['next', 'second', 'third'][(e.nth || 1) - 1]} road on the ${e.dir}, please.`;
     case 'emerge': return e.dir === 'none' ? 'At the end of the road, go straight ahead, please.' : `At the end of the road turn ${e.dir}, please.`;
     case 'rb': { const ord = ORDW[e.exit - 1] || `${e.exit}th`; return `At the roundabout ${e.dir === 'left' ? 'turn left please' : e.dir === 'right' ? 'turn right please' : 'follow the road ahead'} (it is the ${ord} exit).${lane}`; }
     case 'stop': return test ? (e.angled ? 'Pull up on the left just before you get to the next parked car, please.' : 'Pull up on the left at a safe place, please.') : e.text;

@@ -16,13 +16,14 @@ import { buildCabin } from './worlds/cabin.js';
 // Whitmore (uk) is no longer a place you can go: it stays built only so tools/lesson-check.mjs can
 // drive its fixture routes headless
 import { buildUK, lPlateTex, MPH } from './worlds/uk.js';
-import { LESSONS, LessonRun, carefulDriver, TELL_ME, randomPlate, plateOptions, testDef } from './lessons.js';
+import { LESSONS, LessonRun, carefulDriver, TELL_ME, SHOW_ME, randomPlate, plateOptions, testDef } from './lessons.js';
 import { FreeExam } from './freedrive.js';
 import { SignTeacher } from './signTeach.js';
 import { KENT_ROUTES, KENT_AREAS, CENTRES } from './kent/lesson-routes.js';
 import { generateTest, signsOnRoute, shiftedPool } from './kent/test-routes.js';
 import { autoPool, wholeCityPool } from './kent/auto-pool.js';
 import { signQuestion } from './sign-quiz.js';
+import { showGuide, testEverything, cockpitCheck } from './guides.js';
 import { buildCar } from './models.js';
 import { TRAFFIC } from './catalog.js';
 import { loadAll, updateCulling, loadRegion, misc } from './assets.js';
@@ -766,6 +767,8 @@ const phone = new Phone({
   startLesson: (id) => startLesson(id),
   startTest: (centre, seed, kind) => startTest(centre, seed, kind),
   signDrill: () => signDrill(10),
+  guide: (id) => { if (mode === 'phone') togglePhone(); if (mode === 'foot' || mode === 'car') showGuide(id, guideHooks); },
+  testAll: () => { if (mode === 'phone') togglePhone(); if (mode === 'foot' || mode === 'car') testEverything(guideHooks, [...TELL_ME, ...SHOW_ME]); },
   setTrans: (t) => setLearnerTrans(t),
   setLessonCar: (id) => setLessonCar(id),
   lessonCars: () => lessonCarList(),
@@ -1253,6 +1256,16 @@ function quiz({ title, q, a, plate = false, img = null, cancelable = false, reve
   });
 }
 
+// the study guides (guides.js): the world waits while one is open, as it does for a question
+let guideBack = null;
+const guideHooks = {
+  open: () => { keys.clear(); guideBack = mode; mode = 'guide'; },
+  close: () => { if (mode === 'guide') mode = guideBack || 'foot'; guideBack = null; },
+  quiz: (item) => quiz(item),
+  toast: (t, ms) => hud.toast(t, ms),
+  sfx: (k) => audio.sfx(k),
+  theme: () => (state.theme === 'dark' ? 'dark' : 'light'),
+};
 /** ten road signs to name, from the phone (study at home; not marked) */
 let signDrillActive = false;
 async function signDrill(n = 10) {
@@ -1713,6 +1726,14 @@ async function setUpLesson(id) {
     const centreName = def.generated?.centreName || (centre === 'canterbury' ? 'Canterbury' : 'Herne Bay');
     hud.toast(`${centreName} driving test centre · ${car.trans === 'manual' ? 'manual' : 'automatic'}. Z and X are the indicators, Q checks your mirrors.`, 4000);
   }
+  // a first lesson starts with the cockpit drill, and some with the picture that goes with them
+  // (the gear stick for the gears lesson, the clutch and gas see-saw for the clutch one)
+  if (!window.__game?.autoQuiz && (def.cockpit || def.guide)) {
+    lesson.waiting = true;
+    if (def.cockpit) await cockpitCheck(guideHooks);
+    if (def.guide) await showGuide(def.guide.id, guideHooks, { pages: def.guide.pages, quiz: false, title: 'Before we start' });
+    if (lesson) lesson.waiting = false;
+  }
 }
 
 // ---------- the learner gearbox: dashboard, sounds, messages ----------
@@ -1726,7 +1747,30 @@ function driveFeedback(c) {
   fb.crank = d.crank;
   // the stall itself is on the dashboard (warning) and in the hint, so no third copy as a toast
   if (d.msg && d.msg.t !== fb.msgT) { fb.msgT = d.msg.t; if (!/^Stalled/.test(d.msg.text)) hud.toast(d.msg.text, 2600); }
+  habits(c, d);
   hud.drivetrain(c);
+}
+/**
+ * Two habits an instructor keeps coming back to, said now and then in a manual (never on the real
+ * test, where nobody teaches): after a stall, the clutch and gas see-saw; and at a long wait, the
+ * handbrake and neutral so the left leg can rest instead of holding the clutch down.
+ */
+const habit = { stalls: null, waitT: 0, last: { stall: -1e9, rest: -1e9 } };
+function habits(c, d) {
+  const now = performance.now() / 1000;
+  if (d.kind !== 'manual' || lesson?.def?.real || window.__game?.autoDrive) { habit.stalls = d.stalls; habit.waitT = 0; return; }
+  if (habit.stalls != null && d.stalls > habit.stalls && now - habit.last.stall > 90) {
+    habit.last.stall = now;
+    setTimeout(() => hud.toast('Clutch and gas are a see-saw: as your left foot lifts the clutch to the bite, your right foot adds a little gas. Lift too far with too little gas and it stalls.', 6500), 2800);
+  }
+  habit.stalls = d.stalls;
+  // stopped, engine running, in gear with the clutch held down: count the seconds
+  const holding = d.engineOn && Math.abs(c.vF) < 0.05 && d.gear !== 'N' && d.pedal >= 0.72;
+  habit.waitT = holding ? (habit.waitT || now) : 0;
+  if (holding && now - habit.waitT > 7 && now - habit.last.rest > 180) {
+    habit.last.rest = now;
+    hud.toast('A long wait? Handbrake on (Space), neutral (N), and take your foot off the clutch to rest your leg. Back into first when it is nearly time to go.', 6500);
+  }
 }
 
 // ---------- crash damage ----------
@@ -1926,7 +1970,7 @@ function frame() {
 }
 
 function step(dt) {
-  if (mode === 'phone' || mode === 'result' || mode === 'quiz' || controlsOpen) return; // the phone (and modals, the controls card) pause the world
+  if (mode === 'phone' || mode === 'result' || mode === 'quiz' || mode === 'guide' || controlsOpen) return; // the phone (and modals, the controls card) pause the world
   elapsed += dt;
   world.tick(elapsed);
   P.tick(dt);
@@ -2025,7 +2069,7 @@ function step(dt) {
     updateCamera(dt);
     const p = car ? car.pos : player.pos;
     world.env.follow(p);
-    const hudMode = eyeShot || !$('quiz').classList.contains('hidden') ? 'menu' : mode;
+    const hudMode = eyeShot || !$('quiz').classList.contains('hidden') || mode === 'guide' ? 'menu' : mode;
     hud.update({ world, x: p.x, z: p.z, car, balance: state.balance, prompt: mode === 'jets' ? '' : currentPrompt(), mode: hudMode, gas: input.up, trans: state.uk.trans, mirror: mirrorThisFrame });
     mirrorThisFrame = false;
     hud.minimap(world, p.x, p.z, car ? car.heading : player.heading, world.cars.filter((c) => c !== car), [], lesson?.path());

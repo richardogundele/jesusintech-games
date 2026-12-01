@@ -4,6 +4,7 @@
 import { state, formatMoney, save } from './state.js';
 import { DL25_ROWS } from './dl25.js';
 import { LESSONS } from './lessons.js';
+import { GUIDES } from './guides.js';
 import { PARKED_ON } from './kent/parked.js';
 
 const $ = (id) => document.getElementById(id);
@@ -39,6 +40,8 @@ export class Phone {
       if (act === 'mock') { this.hooks.close(); this.hooks.startTest(id, null, 'mock'); return; }
       if (act === 'real') { this.hooks.close(); this.hooks.startTest(id, null, 'real'); return; }
       if (act === 'signs') { this.hooks.signDrill(); return; }
+      if (act === 'guide') { this.hooks.guide(id); return; }
+      if (act === 'testall') { this.hooks.testAll(); return; }
       if (act === 'jump') { $(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; } // a quick-start button: down to its section
       if (act === 'retest') { const i = id.lastIndexOf(':'); this.hooks.close(); this.hooks.startTest(id.slice(0, i), +id.slice(i + 1), 'mock'); return; } // (the whole-city centre is whole:<from>:<to>, colons of its own)
       if (act === 'gohome') { this.hooks.close(); this.hooks.goHome(); return; }
@@ -103,7 +106,10 @@ export class Phone {
       <h3>The driving test</h3>
       ${start('real', 'any', 'Driving test', `15 driving faults or fewer and no serious faults to pass. The examiner says nothing until the debrief. A pass gets you your licence.${!reals.length && !mocksPassed ? ' Take a mock first to see how you are marked.' : ''}`)}
       ${this.testHistory()}
-      <h3>Study</h3>${start('signs', '', 'Road signs', 'Name ten Highway Code signs. Not marked: just practice.', true)}`;
+      <h3>Study</h3><p class="note">What your instructor explains between drives, with pictures, and a few questions at the end of each. Not marked.</p>
+      ${GUIDES.map((g) => start('guide', g.id, g.title, g.blurb, true)).join('')}
+      ${start('signs', '', 'Road signs', 'Name ten Highway Code signs. Not marked: just practice.', true)}
+      ${start('testall', '', 'Test me on everything', 'Twelve questions from all of the above and the show me / tell me questions. The right answer is shown when you miss one.', true)}`;
   }
 
   /** the gearbox you learn in and your number plate (the lesson car and paint pickers were taken out, at Richard's word) */
