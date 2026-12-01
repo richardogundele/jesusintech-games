@@ -11,7 +11,7 @@ import { makeTerrain } from './terrain.js';
 import { hdri, pbr, instanced } from '../assets.js';
 import { macroVary } from '../kent/surface.js';
 import { markingTexture } from '../signs.js';
-import { buildJet, buildCar, buildPedestrian } from '../models.js';
+import { buildJet, buildCar, buildPedestrian, buildYacht } from '../models.js';
 import { JETS, STARTER_JETS, TRAFFIC } from '../catalog.js';
 import { state } from '../state.js';
 import { label } from '../materials.js';
@@ -23,6 +23,7 @@ import { makeParkedBuilder } from '../kent/parked-build.js';
 import { makeSignBuilder } from '../kent/signs-place.js';
 import { buildKentHouse } from '../kent/house.js';
 import { buildAirfield } from '../kent/airfield.js';
+import { buildSeaShips } from '../kent/ships.js';
 import { SignalSystem } from '../kent/signals.js';
 import { KentTraffic } from '../kent/traffic.js';
 import { testCentreLayout } from '../kent/lesson-routes.js';
@@ -77,6 +78,7 @@ export function buildCity(renderer, { data }) {
   const house = buildKentHouse({ scene, colliders, tickers, origin: data.home, interactions, hooks, materials: { pbr }, driveEnd: 44 });
   const bought = state.owned.jets.filter((id) => !STARTER_JETS.includes(id));
   const air = buildAirfield({ scene, colliders, tickers, origin: data.airfield, JETS, STARTER_JETS, buildJet, ownedJets: bought, materials: { pbr } });
+  const ships = buildSeaShips({ scene, data, scenery, buildYacht });
 
   // every area's test centre: its name over it, and the eyesight check's parked car (main.js builds it)
   const centres = data.testCentres.map((tc) => {
@@ -120,6 +122,7 @@ export function buildCity(renderer, { data }) {
       last = t;
       tiles.update(this.player?.x ?? player.x, this.player?.z ?? player.z, dt);
       signals.update(dt);
+      ships?.tick(t, this.player?.x ?? player.x, this.player?.z ?? player.z);
       for (const f of tickers) f(t);
     },
     spawn: house.spawn, garage: house.garage, slots: house.slots, learnerAt: house.learnerAt,
@@ -128,12 +131,13 @@ export function buildCity(renderer, { data }) {
     terminal: air.terminal, jetPark: air.jetPark, runway: air.runway, addJet: air.addJet,
     landmarks,
     place(x, z, y = 0) {
-      const h = house.place(x, z, y) || air.place(x, z)?.replace('Kent Jet Centre', 'Guildford Jet Park');
+      const h = house.place(x, z, y) || air.place(x, z);
       if (h) return h;
       const c = centres.find((k) => Math.hypot(x - k.tc.x, z - k.tc.z) < 60);
       if (c) return `${centreName(c.tc)} test centre`;
       return net.placeAt(x, z) || areaAt(x, z)?.name;
     },
+    nearSea: (x, z, d = 380) => scenery.inSea(x, z) || scenery.inSea(x + d, z) || scenery.inSea(x - d, z) || scenery.inSea(x, z + d) || scenery.inSea(x, z - d),
     addressAt: (x, z) => net.addressAt?.(x, z),
     indoors: (x, z) => house.indoors(x, z),
     floorY: (x, z, yPrev) => (house.indoors(x, z) ? house.floorY(x, z, yPrev) : heightAt(x, z, yPrev)),

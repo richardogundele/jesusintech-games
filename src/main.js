@@ -815,6 +815,7 @@ function showDriveResult(r, title = 'Drive report') {
   prevMode = 'foot';
   mode = 'result';
   audio.sfx(r.passed ? 'medal' : 'spend');
+  $('result').dataset.theme = state.theme === 'dark' ? 'dark' : 'light';
   $('result').classList.remove('hidden');
 }
 $('res-ok').onclick = closeResult;
@@ -1303,6 +1304,7 @@ const lessonHooks = {
     mode = 'result';
     if (car) car.park();
     audio.sfx(r.passed ? 'medal' : 'spend');
+    $('result').dataset.theme = state.theme === 'dark' ? 'dark' : 'light';
     $('result').classList.remove('hidden');
     return run;
   },
@@ -1567,6 +1569,7 @@ async function startLesson(id) {
       mode = 'result';
       eyeShot = null;
       replant();
+      $('result').dataset.theme = state.theme === 'dark' ? 'dark' : 'light';
       $('result').classList.remove('hidden');
       return;
     }
@@ -1660,8 +1663,8 @@ function updateSoundscape() {
   if (key !== musicKey) { musicKey = key; audio.music.play(track, level); }
   const p = car ? car.pos : player.pos;
   const kind = world.id === 'cabin' ? 'indoor'
-    // Driving City: the sea along Herne Bay's front (Kent's own z, moved by where the area sits)
-    : world.id === 'city' ? (world.indoors?.(p.x, p.z) ? 'indoor' : world.kentAt && p.z - world.kentAt[1] < -5500 && world.areaAt(p.x, p.z)?.id === 'kent' ? 'coast' : 'city')
+    // Driving City: coastal ambience near Herne Bay's inlet or any shore around the island
+    : world.id === 'city' ? (world.indoors?.(p.x, p.z) ? 'indoor' : world.nearSea?.(p.x, p.z) ? 'coast' : 'city')
     : ['uk', 'motorway', ...CITY_IDS].includes(world.id) ? 'city' : 'none';
   audio.ambience.set(kind, mode === 'car');
 }
@@ -1879,6 +1882,8 @@ function step(dt) {
         freeExam.update(dt, car, world, res, ectx);
         freeExam.coach(dt, car, world, ectx);
         hud.exam(freeExam.counts, true, careerRating());
+      } else {
+        hud.exam(null, false);
       }
       // road-sign teaching cards: run during free driving and mocks/lessons, never the real test
       signTeach.update(dt, car, world, mode === 'car' && !lesson?.def?.real);
@@ -1915,7 +1920,8 @@ function step(dt) {
     updateCamera(dt);
     const p = car ? car.pos : player.pos;
     world.env.follow(p);
-    hud.update({ world, x: p.x, z: p.z, car, balance: state.balance, prompt: mode === 'jets' ? '' : currentPrompt(), mode, gas: input.up, trans: state.uk.trans, mirror: mirrorThisFrame });
+    const hudMode = eyeShot || !$('quiz').classList.contains('hidden') ? 'menu' : mode;
+    hud.update({ world, x: p.x, z: p.z, car, balance: state.balance, prompt: mode === 'jets' ? '' : currentPrompt(), mode: hudMode, gas: input.up, trans: state.uk.trans, mirror: mirrorThisFrame });
     mirrorThisFrame = false;
     hud.minimap(world, p.x, p.z, car ? car.heading : player.heading, world.cars.filter((c) => c !== car), [], lesson?.path());
     const inLearner = mode === 'car' && !!car?.drive; // the rear-view mirror is the learner car's

@@ -71,7 +71,7 @@ function mulberry32(seed) {
   };
 }
 // the share of houses with room for a drive that get one; see "off-street parking" in makeSceneryBuilder
-const DRIVE_SHARE = 0.87;
+const DRIVE_SHARE = 0.90;
 const tileSeed = (tx, tz) => ((tx * 73856093) ^ (tz * 19349663) ^ 0x9e3779b9) >>> 0;
 const tileKey = (tx, tz) => `${tx},${tz}`;
 const hash2 = (x, z) => { const h = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453; return h - Math.floor(h); };

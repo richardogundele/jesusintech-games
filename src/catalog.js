@@ -102,7 +102,7 @@ export const CARS = {
 };
 // the driving-school car in Whitmore (not for sale, so it isn't in CARS)
 export const LEARNER = {
-  gltf: 'car_polo', fit: { yaw: Math.PI / 2, wheels: /^wheel_sto/, paint: /^dbl_skp6854_002$/, plates: { fy: 0.46, ry: 0.50, ly: 0.67, lx: 0.34, fzOff: -0.02, rzOff: -0.02 }, lights: { ry: 0.88, fy: 0.66 }, roofH: 1.48 }, // the body shell (the model ships it red); hides built-in German plates
+  gltf: 'car_polo', fit: { yaw: Math.PI / 2, wheels: /^wheel_sto/, paint: /^dbl_skp6854_002$/, plates: { fy: 0.46, ry: 0.525, ly: 0.67, lx: 0.34, fzOff: -0.02, rzOff: -0.02 }, lights: { ry: 0.88, fy: 0.66 }, roofH: 1.48 }, // the body shell (the model ships it red); hides built-in German plates
   loft: 'sedan', maker: 'Volkswagen', model: 'Polo (learner)', type: 'sedan',
   color: 0xb1070d, topSpeed: 187, accel: 4.4, grip: 7.5, steer: 0.66, engine: 'i4',
   dims: { L: 4.07, W: 1.75 },

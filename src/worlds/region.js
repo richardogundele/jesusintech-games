@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { setupSky, UK_GOLDEN, Colliders } from './common.js';
 import { hdri, pbr, instanced } from '../assets.js';
 import { markingTexture } from '../signs.js';
-import { buildJet, buildCar, buildPedestrian, mesh } from '../models.js';
+import { buildJet, buildCar, buildPedestrian, buildYacht, mesh } from '../models.js';
 import { JETS, STARTER_JETS, TRAFFIC } from '../catalog.js';
 import { state } from '../state.js';
 import { label } from '../materials.js';
@@ -18,6 +18,7 @@ import { makeRoadBuilder, makeRoadMaterials } from '../kent/roads.js';
 import { makeSceneryBuilder, UNDERLAY } from '../kent/scenery.js';
 import { makeSignBuilder } from '../kent/signs-place.js';
 import { buildAirfield } from '../kent/airfield.js';
+import { buildSeaShips } from '../kent/ships.js';
 import { SignalSystem } from '../kent/signals.js';
 import { KentTraffic } from '../kent/traffic.js';
 import { testCentreLayout } from '../kent/lesson-routes.js';
@@ -74,6 +75,7 @@ export function buildRegion(renderer, { id, name, data, arena = false }) {
   // the jet centre: the city's gateway, on the open land south of the real streets
   const bought = state.owned.jets.filter((jid) => !STARTER_JETS.includes(jid));
   const air = buildAirfield({ scene, colliders, tickers, origin: data.airfield, JETS, STARTER_JETS, buildJet, ownedJets: bought, materials: { pbr } });
+  const ships = buildSeaShips({ scene, data, scenery, buildYacht });
   const airLabel = label(`${name} Jet Centre`, { size: 1.6, sub: 'Fly or drive to the other cities' });
   airLabel.position.set(air.terminal.x, 12, air.terminal.z); scene.add(airLabel);
 
@@ -135,6 +137,7 @@ export function buildRegion(renderer, { id, name, data, arena = false }) {
       last = t;
       tiles.update(this.player?.x ?? player.x, this.player?.z ?? player.z, dt);
       signals.update(dt);
+      ships?.tick(t, this.player?.x ?? player.x, this.player?.z ?? player.z);
       for (const f of tickers) f(t);
     },
     spawn, garage, slots, learnerAt, testCentre: tc,

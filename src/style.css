@@ -230,7 +230,8 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 #mirror-l { left: 20px; }
 #mirror-r { right: 20px; }
 .door-mirror.flash { border-color: var(--gold); }
-#lesson { max-width: min(620px, calc(100vw - 2 * (var(--edge) + 290px))); min-width: 280px; text-align: center; padding: 7px 16px 8px; border-radius: var(--r-lg); }
+#lesson { max-width: min(620px, calc(100vw - 2 * (var(--edge) + 290px))); min-width: 280px; text-align: center; padding: 8px 16px 9px; border-radius: var(--r-lg);
+  background: var(--glass); border: 1px solid var(--hairline); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); box-shadow: var(--shadow); }
 #lesson .l-title { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); }
 #lesson .l-title .bad { color: var(--red-soft); }
 #lesson .l-title .ok { color: var(--text-2); }
@@ -431,10 +432,30 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 #res-sub .faults { text-align: left; margin: var(--sp-3) auto 0; max-width: 360px; font-size: var(--fs-sm); line-height: 1.8; }
 #res-sub .faults .serious, #res-sub .faults .dangerous { color: var(--red-soft); }
 /* Continue pinned to the foot of the (scrolling) sheet. Plain on the short trial card; a solid toolbar on the sheet */
-.res-actions { position: sticky; bottom: 0; margin: var(--sp-5) calc(-1 * var(--sp-6)) calc(-1 * var(--sp-6)); padding: var(--sp-4) var(--sp-6); }
-.modal.result.sheet .res-actions { background: var(--glass-strong); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
+.res-actions { position: sticky; bottom: 0; margin: var(--sp-5) calc(-1 * var(--sp-6)) calc(-1 * var(--sp-6)); padding: var(--sp-4) var(--sp-6); z-index: 2; }
+.modal.result.sheet { padding-bottom: 0; }
+.modal.result.sheet .res-actions { margin-bottom: 0; background: #14171c;
   border-top: 1px solid var(--hairline); display: flex; gap: var(--sp-2); justify-content: center; }
 .res-actions #res-retry { margin: 0; } /* Retry sits beside Continue as a ghost pill */
+#result[data-theme="light"] .modal.result { background: #f3ebdd; border-color: rgba(107, 68, 38, 0.18); color: #241a10; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28); }
+#result[data-theme="light"] .modal.result .eyebrow { color: #6b4426; }
+#result[data-theme="light"] #res-sub, #result[data-theme="light"] .dl25, #result[data-theme="light"] .dl25 .total, #result[data-theme="light"] .dl25 .why { color: #3a2d20; }
+#result[data-theme="light"] .dl25 .route, #result[data-theme="light"] .dl25 .note, #result[data-theme="light"] .dl25 .tip,
+#result[data-theme="light"] .dl25 th, #result[data-theme="light"] .dl25 td, #result[data-theme="light"] .dl25 td small, #result[data-theme="light"] .dl25 .map-legend { color: #6c5b4b; }
+#result[data-theme="light"] .dl25 tr.hit td, #result[data-theme="light"] .dl25 .total b, #result[data-theme="light"] .dl25 .verdict { color: #241a10; }
+#result[data-theme="light"] .dl25 td { border-bottom-color: rgba(107, 68, 38, 0.12); }
+#result[data-theme="light"] .dl25 th { border-bottom-color: rgba(107, 68, 38, 0.2); }
+#result[data-theme="light"] .dl25 .verdict, #result[data-theme="light"] .dl25 .total, #result[data-theme="light"] .dl25 .imp { background: rgba(107, 68, 38, 0.07); }
+#result[data-theme="light"] .dl25 .verdict { border-left-color: #6b4426; }
+#result[data-theme="light"] .dl25 h4 { color: #6b4426; }
+#result[data-theme="light"] .dl25 .where { color: #1b5fa8; }
+#result[data-theme="light"] .dl25 .tally { color: #9c5b00; }
+#result[data-theme="light"] .dl25 td.s, #result[data-theme="light"] .dl25 td.x, #result[data-theme="light"] #res-sub .faults .serious, #result[data-theme="light"] #res-sub .faults .dangerous { color: #b82920; }
+#result[data-theme="light"] .dl25 .signs span, #result[data-theme="light"] #res-sub .tasks span { background: rgba(107, 68, 38, 0.1); color: #3a2d20; }
+#result[data-theme="light"] #res-sub .tasks span.done { background: rgba(31, 138, 66, 0.14); color: #176a32; }
+#result[data-theme="light"] .modal.result.sheet .res-actions { background: #f3ebdd; border-top-color: rgba(107, 68, 38, 0.18); }
+#result[data-theme="light"] .btn-ghost { color: #241a10; border-color: rgba(107, 68, 38, 0.28); }
+#result[data-theme="light"] .btn-ghost:hover { background: rgba(107, 68, 38, 0.08); }
 
 /* destination picker: one segmented control, not loose pills */
 .dest-tabs { display: inline-flex; gap: var(--sp-1); justify-content: center; margin: 0 auto var(--sp-5); padding: var(--sp-1);

@@ -444,7 +444,7 @@ export class Hud {
     const r = rating && rating.score != null ? ` <span class="rating">· ${rating.score}/100 ${rating.grade}</span>` : '';
     // the counts are buttons: click one to see what you did and what to do next time. Only rebuilt when the
     // text changes, or a click that lands across a frame would be on an element that no longer exists
-    const html = `<b>L</b>On test · <button type="button" data-faults="minor" title="What were these, and what to do next time">${counts.minor} fault${counts.minor === 1 ? '' : 's'}</button>${bad ? ` · <button type="button" data-faults="serious" title="What was this, and what to do next time">${bad} serious</button>` : ''}${r}`;
+    const html = `<b>L</b>Free drive · <button type="button" data-faults="minor" title="What were these, and what to do next time">${counts.minor} fault${counts.minor === 1 ? '' : 's'}</button>${bad ? ` · <button type="button" data-faults="serious" title="What was this, and what to do next time">${bad} serious</button>` : ''}${r}`;
     if (html !== this.examHtml) { this.examHtml = html; this.examEl.innerHTML = html; }
   }
 
@@ -500,9 +500,12 @@ export class Hud {
     const order = car?.drive ? [box, 'drive', 'lesson', 'game', 'foot']
       : car ? ['drive', 'game', 'foot']
       : ['foot', 'game', 'drive', box, 'lesson'];
+    const seenKeys = new Set();
     this.controlsBody.innerHTML = order.map((id) => {
       const [title, rows] = GROUPS[id];
-      return `<section class="ctl-group"><h3>${title}</h3>${rows.map(([keys, label]) => `<div class="ctl-row"><span class="keys">${keys}</span><span>${label}</span></div>`).join('')}</section>`;
+      const items = rows.filter(([keys]) => (seenKeys.has(keys) ? false : (seenKeys.add(keys), true)));
+      if (!items.length) return '';
+      return `<section class="ctl-group"><h3>${title}</h3>${items.map(([keys, label]) => `<div class="ctl-row"><span class="keys">${keys}</span><span>${label}</span></div>`).join('')}</section>`;
     }).join('');
     this.controlsEl.classList.remove('hidden');
     $('controls-close').focus({ preventScroll: true });

@@ -81,7 +81,7 @@ const stripSourceMaps = {
   closeBundle() {
     const dir = path.join(OUT, 'assets');
     let n = 0, bytes = 0;
-    for (const id of ['kent', ...CITY.areas.map((a) => a.src || a.id)]) {
+    for (const id of new Set(['kent', ...Object.keys(REGIONS), ...CITY.areas.map((a) => a.src || a.id)])) {
       if (RUNTIME_REGIONS.has(id)) continue;
       const f = path.join(dir, id, 'region.json');
       if (!fs.existsSync(f)) continue;

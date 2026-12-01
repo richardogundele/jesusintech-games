@@ -824,7 +824,7 @@ function flyover(cfg, areas, nodes, ctx, E) {
       const na = a.rb.nodes[road.id], nb = b.rb.nodes[road.id], qa = a.rb.pts[road.id], qb = b.rb.pts[road.id];
       const f = sample(road, pa, pb, SEP, qa.fwdOut, qb.fwdIn);
       const fwd = mk({ ...cw, name: road.name, ref: road.ref }, f.pts, [na.fwdOut, ...new Array(f.n - 1).fill(0), nb.fwdIn]);
-      const g = sample(road, pa, pb, -SEP, qa.bwdOut, qb.bwdIn);
+      const g = sample(road, pa, pb, -SEP, qa.bwdIn, qb.bwdOut);
       const bwd = mk({ ...cw, name: road.name, ref: road.ref }, g.pts.reverse(), [nb.bwdOut, ...new Array(g.n - 1).fill(0), na.bwdIn]);
       a.rb.out = a.rb.out || {}; b.rb.inn = b.rb.inn || {};
       (a.rb.arms = a.rb.arms || []).push({ road, dir: 'on', inWay: null, outWay: fwd.id, next: b.rb });
@@ -915,8 +915,22 @@ function clearUnder(areas, polylines, r = 14) {
   const CELL = 20, grid = new Map(), key = (x, z) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
   for (const pl of polylines) for (let i = 0; i < pl.length - 1; i++) { const a = pl[i], b = pl[i + 1], L = hypot(b[0] - a[0], b[1] - a[1]) || 1; for (let t = 0; t <= L; t += 6) { const x = a[0] + ((b[0] - a[0]) * t) / L, z = a[1] + ((b[1] - a[1]) * t) / L; const k = key(x, z); if (!grid.has(k)) grid.set(k, []); grid.get(k).push([x, z]); } }
   const near = (x, z) => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const p of grid.get(`${Math.floor(x / CELL) + i},${Math.floor(z / CELL) + j}`) || []) if (hypot(p[0] - x, p[1] - z) < r) return true; return false; };
+  const hitsBldg = (pts) => {
+    let cx = 0, cz = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      cx += a[0]; cz += a[1];
+      if (near(a[0], a[1])) return true;
+      const L = hypot(b[0] - a[0], b[1] - a[1]);
+      if (L > 8) {
+        const steps = Math.ceil(L / 8);
+        for (let k = 1; k < steps; k++) if (near(a[0] + ((b[0] - a[0]) * k) / steps, a[1] + ((b[1] - a[1]) * k) / steps)) return true;
+      }
+    }
+    return pts.length > 0 && near(cx / pts.length, cz / pts.length);
+  };
   let n = 0;
-  for (const A of areas.values()) { const keep = A.buildings.filter((b) => !b.pts.some((p) => near(p[0], p[1]))); n += A.buildings.length - keep.length; A.buildings = keep; }
+  for (const A of areas.values()) { const keep = A.buildings.filter((b) => !hitsBldg(b.pts)); n += A.buildings.length - keep.length; A.buildings = keep; }
   return n;
 }
 

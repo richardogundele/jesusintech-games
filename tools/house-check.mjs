@@ -178,7 +178,7 @@ const HOME = { x: 4150, z: -5920 }; // see the report: the DESIGN.md point is in
   ok(labels.length === 7, `${labels.length} prompts: ${labels.join(' | ')}`);
   ok(interactions[0].label() === 'Close the garage', 'garage prompt toggles its label');
   console.log('hook calls:', calls.map((c) => c.slice(0, 2).join(':')).join(', '));
-  ok(calls.some((c) => c[0] === 'openPhone' && c[1] === 'wins'), 'laptop opens the wins tab');
+  ok(calls.some((c) => c[0] === 'openPhone' && c[1] === 'profile'), 'laptop opens the profile tab');
   ok(calls.some((c) => c[0] === 'logWin' && c[1] === 'train'), 'gym logs the train win');
   ok(calls.some((c) => c[0] === 'quiz'), 'study runs a quiz item');
   ok(calls.filter((c) => c[0] === 'toast').length >= 5, 'TV, coffee, gym, fire and the quiz result all toast');

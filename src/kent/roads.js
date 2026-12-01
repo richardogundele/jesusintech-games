@@ -1089,7 +1089,7 @@ function onOtherRoad(view, way, x, z, inset) {
 function ringCross(p, arm, R, off) {
   const rb = arm.rb, sN = p.nodeS.get(arm.nid) ?? 0;
   const at = (t) => { const f = frameAt(p.frames, sN + arm.dir * t), q = offsetPt(f, off(f)); return [q, Math.hypot(q[0] - rb.x, q[1] - rb.z)]; };
-  const maxT = Math.max(0, Math.min(30, arm.dir > 0 ? p.len - sN : sN));
+  const maxT = Math.max(0, Math.min(Math.max(30, (arm.trim || 0) + 10), arm.dir > 0 ? p.len - sN : sN));
   let last = -1;
   for (let t = 0; t <= maxT; t += 0.5) if (at(t)[1] < R) last = t;
   if (last < 0) return { t: 0, pt: at(0)[0] };
@@ -1127,14 +1127,15 @@ function ringArm(view, rb, way, nid) {
   const r = num(rb.r, 15), lanes = Math.max(1, num(rb.lanes, 1));
   // walk the arm's polyline out of the ring: the ribbon starts where the centreline crosses r + 0.3
   const R = r + 0.3;
-  let trim = 0, acc = 0, buried = false;
+  let trim = 0, acc = 0;
   const island = Math.max(1.5, Math.min(r - 3, num(rb.island, r - lanes * num(rb.laneW, r < 12 ? LW_RING_SMALL : LW))));
+  let buried = Math.hypot(way.pts[i][0] - rb.x, way.pts[i][1] - rb.z) < island - 0.5;
   for (let k = i; k + dir >= 0 && k + dir < way.pts.length; k += dir) {
     const [x0, z0] = way.pts[k], [x1, z1] = way.pts[k + dir];
     const d0 = Math.hypot(x0 - rb.x, z0 - rb.z), d1 = Math.hypot(x1 - rb.x, z1 - rb.z), L = Math.hypot(x1 - x0, z1 - z0);
     if (d0 >= R) { trim = acc; break; }
     if (d1 >= R) { trim = acc + L * ((R - d0) / Math.max(1e-6, d1 - d0)); break; }
-    if (acc <= 25 && acc + L > 25) { const u = (25 - acc) / Math.max(1e-6, L); buried = Math.hypot(x0 + (x1 - x0) * u - rb.x, z0 + (z1 - z0) * u - rb.z) < island - 0.5; }
+    if (acc <= 25 && acc + L > 25) { const u = (25 - acc) / Math.max(1e-6, L); buried = buried || Math.hypot(x0 + (x1 - x0) * u - rb.x, z0 + (z1 - z0) * u - rb.z) < island - 0.5; }
     acc += L;
     trim = acc;
     if (acc > 30 && !buried) break;
@@ -1214,7 +1215,7 @@ function wayCuts(view, p) {
     }
     const info = nodeInfo(view, nid);
     if (info.kind === 'end' || info.kind === 'via') {
-      if (info.node.mini) { /* a mini on a via node: treated below */ }
+      if (info.node.mini && info.arms.length >= 3) { /* a real 3+-arm mini on a via node: treated below */ }
       else continue;
     }
     for (const a of info.arms) {
@@ -1776,7 +1777,8 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
     if (info.ring) continue;
     const J = batch(info.matKey);
     if (info.kind === 'junction' || info.kind === 'step') {
-      const discR = info.node.mini ? Math.max(info.R, Math.max(...info.arms.map((a) => a.hw)) + 2.0) : info.R;
+      const realMini = info.node.mini && info.arms.length >= 3;
+      const discR = realMini ? Math.max(info.R, Math.max(...info.arms.map((a) => a.hw)) + 2.0) : info.R;
       J.disc(info.x, info.z, discR, Y_ROAD, discR > 6 ? 48 : 32, uvWorld);
       for (const a of info.arms) if (a.cap) { const p = info.raised ? null : prepWay(view, a.way); capFill(J, info, a, uvWorld, p, p ? p.nodeS.get(nid) : null); }
       for (const f of info.fillets) {
@@ -2664,16 +2666,19 @@ function nearestOn(track, x, z) {
 
 /** mini-roundabout: patch, white dome, three clockwise arrows, 1003.3 marks on every arm, SLOW on the approaches */
 function drawMini(view, info, batch, laneArrow, wordDecal, uvWorld) {
+  if (info.arms.length < 3) return;
   const Rm = Math.max(...info.arms.map((a) => a.hw)) + 2.0;
   const J = batch(info.matKey), W = batch('white');
   if (info.kind !== 'junction' && info.kind !== 'step') J.disc(info.x, info.z, Rm, Y_ROAD, 36, uvWorld);
-  const rDisc = 1.6;
+  // scale dome and arrow ring to fit narrower residential junctions neatly inside the tarmac
+  const rDisc = Math.min(1.6, Rm * 0.34);
   W.disc(info.x, info.z, rDisc, 0.1, 28);
   const ring = [];
   for (let i = 0; i <= 28; i++) { const a = (i / 28) * Math.PI * 2; ring.push([info.x + Math.cos(a) * rDisc, info.z + Math.sin(a) * rDisc]); }
   W.wall(ring, Y_ROAD, 0.1, -1);
-  // three arrows on a 6 m circle, clockwise on the map (atan2(z, x) increasing)
-  for (let k = 0; k < 3; k++) curvedArrow(W, info.x, info.z, 3.0, k * (2 * Math.PI / 3) + 0.3, 3.0 / 3.0, 0.3, Y_MARK, 0.8);
+  // three arrows around the dome, clockwise on the map (atan2(z, x) increasing)
+  const rArrow = Math.min(3.0, Math.max(rDisc + 0.85, Rm * 0.62));
+  for (let k = 0; k < 3; k++) curvedArrow(W, info.x, info.z, rArrow, k * (2 * Math.PI / 3) + 0.3, 1.0, 0.28, Y_MARK, 0.78);
   const g = PATTERNS.mini_roundabout_give_way_1003_3;
   for (const a of info.arms) {
     const p = prepWay(view, a.way);
@@ -2721,7 +2726,11 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
   for (let k = 0; k < 24; k++) { const q = P(mid, (k / 24) * TAU); circle.push(new THREE.Vector3(q[0], 0, q[1])); }
   roads.push({ points: circle, width: r - island, closed: true });
   batch('grass').disc(cx, cz, island, 0.14, segs, uvWorld);
-  if (island >= 2) obb(cx, cz, island * 1.4, island * 1.4, 0, true);
+  if (island >= 2) {
+    obb(cx, cz, island * 1.4, island * 1.4, 0, true);
+    // rotated pair forms an octagonal collider on larger islands while staying 100% inside the kerb
+    if (island >= 4) obb(cx, cz, island * 1.4, island * 1.4, Math.PI / 4, true);
+  }
   if (near) {
     const K = batch('kerb');
     K.ring(cx, cz, island - KERB_W, island, 0, TAU, KERB_H + 0.02, segs);
@@ -2798,8 +2807,20 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
   }
   const kerbRuns = subtract([[0, TAU]], union(kerbCuts)), paveRuns = subtract([[0, TAU]], union(paveCuts));
   const K = batch('kerb');
-  for (const [a0, a1] of kerbRuns) { K.ring(cx, cz, r, r + KERB_W, a0, a1, KERB_H); K.wall(arcPts(r, a0, a1), Y_ROAD, KERB_H, -1); }
-  if (paveRing) for (const [a0, a1] of paveRuns) batch('paving').ring(cx, cz, r + KERB_W, r + KERB_W + PAVE_W, a0, a1, Y_PAVE, null, uvWorld);
+  const ringHighStreet = ringWays.some((w) => w.dress === 'high-street') || arms.some((a) => a.p.way.dress === 'high-street');
+  const ringPaveMat = ringHighStreet ? 'pavingBlock' : 'paving';
+  for (const [a0, a1] of kerbRuns) {
+    K.ring(cx, cz, r, r + KERB_W, a0, a1, KERB_H);
+    K.wall(arcPts(r, a0, a1), Y_ROAD, KERB_H, -1);
+    if (!paveRing) K.wall(arcPts(r + KERB_W, a0, a1), -0.13, KERB_H, 1);
+  }
+  if (paveRing) {
+    const P = batch(ringPaveMat);
+    for (const [a0, a1] of paveRuns) {
+      P.ring(cx, cz, r + KERB_W, r + KERB_W + PAVE_W, a0, a1, Y_PAVE, null, uvWorld);
+      P.wall(arcPts(r + KERB_W + PAVE_W, a0, a1), 0, Y_PAVE, 1);
+    }
+  }
   for (const a of arms) {
     const { p, d, dir, sN, trim } = a;
     const { fe, leftCorner, rightCorner, mouthLeft, mouthRight } = armGeom.get(a);
@@ -2826,20 +2847,23 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
       if (F.rf > KERB_W + PAVE_W + 0.2) {
         const b0 = Math.atan2(F.TA[1] - F.O[1], F.TA[0] - F.O[0]);
         let db = Math.atan2(F.TB[1] - F.O[1], F.TB[0] - F.O[0]) - b0; while (db > Math.PI) db -= TAU; while (db < -Math.PI) db += TAU;
-        batch('paving').ring(F.O[0], F.O[1], F.rf - KERB_W - PAVE_W, F.rf - KERB_W, Math.min(b0, b0 + db), Math.max(b0, b0 + db), Y_PAVE, null, uvWorld);
+        const filPaveMat = (p.way.dress === 'high-street' || ringHighStreet) ? 'pavingBlock' : 'paving';
+        batch(filPaveMat).ring(F.O[0], F.O[1], F.rf - KERB_W - PAVE_W, F.rf - KERB_W, Math.min(b0, b0 + db), Math.max(b0, b0 + db), Y_PAVE, null, uvWorld);
       }
       mark?.({ rb });
     }
     if (!a.isEntry) continue;
-    // entry give-way line 1003.1 along the ring's outer edge across the entry half
+    // entry give-way line 1003.1 along the ring's outer edge: full carriageway width on one-way
+    // entries (duals / slips), or entry half on two-way roads
     const entryHw = dir === -1 ? fe.hwL : fe.hwR;
-    const E = offsetPt(fe, -dir * entryHw);
-    const aN = angleOf([a.node.x, a.node.z]);
-    let dE = angleOf(E) - aN; while (dE > Math.PI) dE -= TAU; while (dE < -Math.PI) dE += TAU;
+    const E0 = d.oneway ? offsetPt(fe, fe.hwL) : [fe.x, fe.z];
+    const E1 = d.oneway ? offsetPt(fe, -fe.hwR) : offsetPt(fe, -dir * entryHw);
+    const a0 = angleOf(E0);
+    let dE = angleOf(E1) - a0; while (dE > Math.PI) dE -= TAU; while (dE < -Math.PI) dE += TAU;
     const g = PATTERNS.roundabout_give_way_1003_1;
     const w = limit >= 50 ? 0.3 : g.w, rl = r - w / 2 - 0.05;
-    const e0 = Math.min(aN, aN + dE), e1 = Math.max(aN, aN + dE);
-    for (const [m0, m1] of marks(e0 * rl, e1 * rl, { mark: g.mark, gap: g.gap, w }, aN * rl)) W.ring(cx, cz, rl - w / 2, rl + w / 2, m0 / rl, m1 / rl, Y_MARK, 2);
+    const e0 = Math.min(a0, a0 + dE), e1 = Math.max(a0, a0 + dE);
+    for (const [m0, m1] of marks(e0 * rl, e1 * rl, { mark: g.mark, gap: g.gap, w }, a0 * rl)) W.ring(cx, cz, rl - w / 2, rl + w / 2, m0 / rl, m1 / rl, Y_MARK, 2);
     // splitter island / ghost island on two-way arms
     const entrySign = -dir;
     if (a.wMax > 0) {
@@ -2883,7 +2907,7 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
       const laneCentre = (back, k) => {
         const f = frameAt(p.frames, sLine + dir * back);
         const hw = dir === -1 ? f.hwL : f.hwR;
-        const inner = a.wMax ? a.wMax * Math.max(0, 1 - (back - trim - 0.6) / a.Ls) + 0.3 : 0;
+        const inner = a.wMax ? a.wMax * Math.max(0, 1 - (back - 0.6) / a.Ls) + 0.3 : 0;
         // lane 0 = nearside (kerb side): one-way counts from the way's left edge, two-way from the kerb inward
         const o = d.oneway ? f.hwL - ((f.hwL + f.hwR) * (k + 0.5)) / a.markLanes : entrySign * (inner + ((hw - inner) * (a.markLanes - k - 0.5)) / a.markLanes);
         // (ok: the way reaches that far back, and is as wide there as its lanes. An arm shorter than
