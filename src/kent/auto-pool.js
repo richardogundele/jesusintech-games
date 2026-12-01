@@ -96,6 +96,9 @@ export function autoPool(net, tc, { key = 'auto', world = null, radius = null, b
   }
   // every multi-lane roundabout: in by one arm, out by another (the router drives the ring between)
   for (const rb of net.roundabouts.values()) {
+    // (not a roundabout up on the viaduct, Driving City's ring road and cross roads: its ways are `outer`, which
+    // no test route may use, so every route planned through one failed and the seed fell back to a worse route)
+    if ((rb.ringWays || []).some((id) => net.ways.get(id)?.outer)) continue;
     if ((rb.lanes || 1) < 2 || !nearRing(rb.x, rb.z)) continue;
     const ins = rb.arms.filter((a) => a.entry && nodeOf(a.node)), outs = rb.arms.filter((a) => a.exit && nodeOf(a.exitNode ?? a.node));
     if (ins.length < 2 || outs.length < 2) continue;

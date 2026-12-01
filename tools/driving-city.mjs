@@ -7,13 +7,14 @@
 // Kent's is its own map origin) lands in the city; `crop` (the area's own metres) keeps only part of an
 // area, and `drop` leaves out ways. Each link joins one road leaving area `a` on `side` to the nearest
 // matching road leaving `b` on `bSide` (default the opposite side), keeping clear of other areas, the
-// home estate and the other links. Areas sit 1.5 km apart, edge to edge. Every other street the crop
-// cuts runs on out to a ring road round its area (city-merge.mjs outerRoads): no road in the city ends.
+// home estate and the other links. Every other street the crop cuts runs on out to a ring road round its
+// area (city-merge.mjs outerRoads): no road in the city ends.
 //
-// Guildford, home, is in the middle: Herne Bay above it, Leeds and Manchester either side, Birmingham and
-// Coventry below. The house is out between Birmingham and Coventry, on its own drive off the Birmingham
-// Road that joins the two. The jet park is still out on open land past Guildford's north-east corner, beyond Send Barns Lane, clear of the A3, which carries on
-// east to Manchester as a dual carriageway.
+// The city is Richard's grid (1 Dec 2026): four columns and three rows of 5 km squares, 200 m apart,
+// every town cropped to the same size, laid out in his order (see `areas`). The house is in the 200 m
+// between Coventry and Birmingham, beside the Coventry Road that joins them; the jet park is at Maypole,
+// south of Herne Bay. A ring road and three cross roads run over the towns on a viaduct (`flyover`), and
+// the city is an island in the sea (`sea`).
 
 const SQUARE = (h) => ({ minX: -h, maxX: h, minZ: -h, maxZ: h }); // a fetched square, without the jet-centre land region-data.mjs adds south of it
 
@@ -21,83 +22,75 @@ export const CITY = {
   id: 'city', name: 'Driving City',
   // home: the house, and the jet park (city-merge.mjs levels the ground under each and runs a private road
   // from its gate to the nearest quiet street, or to the road named in `onto`).
-  // The house (Nov 30 2026) stands in the open between Birmingham and Coventry, in city metres (`houseAt`):
-  // midway across the 1.5 km between the two towns, north of the Birmingham Road that joins them, its
-  // drive running south from the gate onto that road. Not nearer: a link road keeps 140 m clear of the
-  // house's levelled ground, so it would have been routed round it. Before that it was on School Close in
-  // Bellfields, Guildford, and before Nov 2026 in a field past Guildford's north-east corner. The jet park
-  // stays out past Guildford, in its own metres (`area`, `jets`) -- a runway wants 1.3 km of clear land.
-  // (`junction`: where the Jet Centre Road, out along the site's south fence, turns for that street)
-  home: { area: 'guildford', houseAt: [-1250, 8850], onto: 'Birmingham Road', jets: [3600, -2250], junction: [3150, -2130] },
+  // The house (1 Dec 2026) stands in the 200 m gap between Coventry and Birmingham, in city metres
+  // (`houseAt`): between the two towns' ring roads, 80 m apart there, north of the Coventry Road that
+  // joins them (the road leaves Coventry eastward along z -1544 before it curves, and a link keeps 30 m
+  // from the plot, so the house is 80 m north of that), its drive running 89 m from the gate onto that
+  // road. Before that it was on School Close in Bellfields, Guildford, and before Nov 2026 in a field past
+  // Guildford's north-east corner. The jet park is at Maypole, south of Herne Bay, in Herne Bay's own metres
+  // (`area`, `jets`): the open land the Kent map always kept for it (kent-data.mjs), and `junction` keeps
+  // its road inside the town's box, so it joins the ring road south of the town without crossing it.
+  home: { area: 'kent', houseAt: [0, -1640], onto: 'Coventry Road', jets: [3870, -2500], junction: [3750, -2300] },
+  // The flyover roads (Richard's drawing, 1 Dec 2026; city-merge.mjs flyover): a dual carriageway ring road
+  // through the ten outer towns, 2 km in from the city's edge, and three cross roads through the middle of
+  // the grid, all up on a viaduct over the streets. Where they cross, a roundabout up on the viaduct; and at
+  // each town a junction (`access`, the point on the nearest of these roads) with a road down to the streets
+  // near the test centre. The ring road's corners are 700 m round, so a corner town's junction is on the
+  // straight just before the corner.
+  flyover: {
+    name: 'Orbital Road', ref: 'A99', ringR: 35, ramp: 200,
+    loop: { x0: -8220, x1: 8220, z0: -5640, z1: 5640, corner: 700 },
+    cross: [{ axis: 'x', at: -3060, name: 'West Cross Road', ref: 'A97' }, { axis: 'x', at: 3060, name: 'East Cross Road', ref: 'A98' }, { axis: 'z', at: -480, name: 'Middle Cross Road', ref: 'A96' }],
+    access: [
+      { town: 'liverpool', at: [-7500, -5640] }, { town: 'warrington', at: [-2580, -5640] }, { town: 'manchester', at: [2580, -5640] }, { town: 'stoke', at: [7500, -5640] },
+      { town: 'leeds', at: [-8220, 0] }, { town: 'coventry', at: [-3060, 0] }, { town: 'birmingham', at: [3060, 0] }, { town: 'canterbury', at: [8220, 0] },
+      { town: 'london', at: [-7500, 5640] }, { town: 'guildford', at: [-2580, 5640] }, { town: 'miltonkeynes', at: [2580, 5640] }, { town: 'kent', at: [7500, 5640] },
+    ],
+  },
+  // The sea (the same drawing): the city is an island, its shore `margin` m out from the towns, with one flat
+  // sea at `level` all round it that runs in to Herne Bay's own sea along a channel south of Canterbury
+  // (city-merge.mjs islandSea). `bank`: the channel's north bank, clear of Canterbury's ring road.
+  sea: { margin: 600, level: -0.3, bank: 2580 },
   areas: [
-    // The old Woking Road meets the A320 in a V just north of the Slyfield roundabout, drawn 3-6 m from it for
-    // 40 m: the two carriageways overlapped and cars met head on there, locking the roundabout below. It now
-    // joins the A320 with a T where they are still 11 m apart.
-    // `signals`: a junction's own light plan (signals.js signalPlans), its approach headings in degrees in
-    // stages that run together. Each of these is the lights on the test centre's own doorstep, which every
-    // test drives through, and each came out as one 14 s phase per approach. Woking Road (the A320) at
-    // Moorfield Road: both sides of the A320, and the cars turning off it into Moorfield Road (77), then
-    // Moorfield Road, where every Guildford test queued two minutes for 14 s of green in 93.
-    // (signals.js now runs the two directions of a road together by itself, at every junction, so a
-    // plan is only for one that needs more than that: here, the turn into Moorfield Road in the A320's stage.)
-    { id: 'guildford', name: 'Guildford', at: [0, 0], crop: SQUARE(2980), rejoin: [{ way: 243351216, at: [-541, -153], onto: 905183472 }], signals: { 'j-1257': [[9, -172, 77], [-109]] } },
-    // Herne Bay and its coast, Swalecliffe to Reculver; Canterbury, Maypole and the cliff-top house left out.
-    // Its 40 generated test routes keep inside x 594..3469, z -5901..-3363, so this has 760 m to spare.
-    { id: 'kent', name: 'Herne Bay', at: [-2400, -1880], crop: { minX: -3200, maxX: 8000, minZ: -7300, maxZ: -2600 } },
-    { id: 'leeds', name: 'Leeds', at: [-8460, 0], crop: SQUARE(3980) },
-    { id: 'manchester', name: 'Manchester', at: [8460, 0], crop: SQUARE(3980) },
-    { id: 'birmingham', name: 'Birmingham', at: [-4500, 6960], crop: SQUARE(2480) },
-    // Longford Road and Blackhorse Road: the crossroads by Bayton Road, north-south then east-west
-    { id: 'coventry', name: 'Coventry', at: [3500, 8460], crop: SQUARE(3980), signals: { 'j-1395': [[-4, 175], [-101, 106]] } },
-    // The outer six (Nov 2026): every town with a baked map is in the city, so the mock and test
-    // pickers offer all twelve. They take Birmingham's 5 km square rather than the 8 km one the
-    // middle six mostly use: a test route needs the streets round its centre, and the whole city
-    // is one download, so four of these at 8 km would cost more than the rest of the game.
-    // Liverpool and Warrington go above Leeds and Manchester, Stoke and Milton Keynes out to either
-    // side, London and Burgess Hill below, each 1.5 km clear of its neighbours like the rest.
-    // Liverpool and Warrington are pushed out as well as up: Herne Bay's box is 11.2 km wide, so
-    // sitting them squarely above Leeds and Manchester and clear of it meant a 7 km link road, seven
-    // minutes of straight synthetic dual with nothing on it. Out to the side, they clear Herne Bay by
-    // the same 1.5 km and still overlap the town below them, and the link is 1.5 km like every other.
-    { id: 'liverpool', name: 'Liverpool', at: [-9580, -7960], crop: SQUARE(2480) },
-    { id: 'warrington', name: 'Warrington', at: [9580, -7960], crop: SQUARE(2480) },
-    { id: 'stoke', name: 'Stoke', at: [-16420, 0], crop: SQUARE(2480) },
-    { id: 'miltonkeynes', name: 'Milton Keynes', at: [16420, 0], crop: SQUARE(2480) },
-    { id: 'london', name: 'London', at: [-11000, 8000], crop: SQUARE(2480) },
-    { id: 'burgesshill', name: 'Burgess Hill', at: [11500, 9000], crop: SQUARE(2480) },
-    // Canterbury (Nov 2026), the thirteenth and the only area cut from another area's map: it is on the
-    // Kent sheet with Herne Bay, which keeps Canterbury's test centre and the hand-made mock that drives
-    // from it (lesson-routes.js mock-canterbury) in one city instead of a map of their own. `src` reads
-    // that sheet, so its node ids pass through and the mock's vias still name real nodes; `coast: false`
-    // leaves Herne Bay's sea behind, and `nodeShift` moves its cut-edge node run clear of Herne Bay's.
-    // The crop is what the Kent sheet actually holds round the centre: 2.4 km west and 1.6 km south of
-    // it is where the fetch stops, so the box is set by the data, not centred on the centre. The mock
-    // runs x -2572..191, z 3403..6417, inside it. It sits below Birmingham, whose south side was the
-    // one free side left, 1.5 km clear of Birmingham, Coventry and London like every other area.
-    { id: 'canterbury', name: 'Canterbury', src: 'kent', coast: false, nodeShift: 100_000, at: [-3800, 8940], crop: { minX: -3200, maxX: 1800, minZ: 2000, maxZ: 6600 } },
+    // Richard's grid (1 Dec 2026): four columns and three rows of 5 km squares, 200 m apart, in his order:
+    //   Liverpool  Warrington  Manchester     Stoke
+    //   Leeds      Coventry    Birmingham     Canterbury
+    //   London     Guildford   Milton Keynes  Herne Bay
+    // Every town is cropped to the same 2480 m half square round its test centre (Birmingham's and London's
+    // sheets are that size; the 8 km sheets lose their outer streets, and a test needs only the streets
+    // round its centre). Burgess Hill is not on the grid. `at` puts each crop's centre at its cell's centre.
+    { id: 'liverpool', name: 'Liverpool', at: [-7740, -5160], crop: SQUARE(2480), },
+    { id: 'warrington', name: 'Warrington', at: [-2580, -5160], crop: SQUARE(2480), },
+    { id: 'manchester', name: 'Manchester', at: [2580, -5160], crop: SQUARE(2480), },
+    { id: 'stoke', name: 'Stoke', at: [7740, -5160], crop: SQUARE(2480), },
+    { id: 'leeds', name: 'Leeds', at: [-7740, 0], crop: SQUARE(2480), },
+    { id: 'coventry', name: 'Coventry', at: [-2580, 0], crop: SQUARE(2480), signals: { 'j-1395': [[-4, 175], [-101, 106]] }, },
+    { id: 'birmingham', name: 'Birmingham', at: [2580, 0], crop: SQUARE(2480), },
+    { id: 'canterbury', name: 'Canterbury', at: [8460, -4120], crop: { minX: -3200, maxX: 1760, minZ: 1640, maxZ: 6600 }, src: 'kent', coast: false, nodeShift: 100_000, },
+    { id: 'london', name: 'London', at: [-7740, 5160], crop: SQUARE(2480), },
+    { id: 'guildford', name: 'Guildford', at: [-2580, 5160], crop: SQUARE(2480), rejoin: [{ way: 243351216, at: [-541, -153], onto: 905183472 }], signals: { 'j-1257': [[9, -172, 77], [-109]] }, },
+    { id: 'miltonkeynes', name: 'Milton Keynes', at: [2580, 5160], crop: SQUARE(2480), },
+    { id: 'kent', name: 'Herne Bay', at: [5240, 9939], crop: { minX: 20, maxX: 4980, minZ: -7259, maxZ: -2299 }, },
   ],
   links: [
-    // from home to every area
-    { a: 'guildford', side: 'N', b: 'kent' },
-    { a: 'guildford', side: 'W', b: 'leeds' },
-    { a: 'guildford', side: 'E', b: 'manchester' },
-    { a: 'guildford', side: 'S', b: 'birmingham', bSide: 'N' },
-    { a: 'guildford', side: 'S', b: 'coventry', bSide: 'N' },
-    // and round the outside
-    { a: 'kent', side: 'W', b: 'leeds', bSide: 'N' },
-    { a: 'kent', side: 'E', b: 'manchester', bSide: 'N' },
-    { a: 'leeds', side: 'S', b: 'birmingham', bSide: 'W' },
-    { a: 'manchester', side: 'S', b: 'coventry', bSide: 'E' },
-    { a: 'birmingham', side: 'E', b: 'coventry' },
-    // the outer six, each joined to the area it sits beside
-    { a: 'liverpool', side: 'S', b: 'leeds', bSide: 'N' },
-    { a: 'warrington', side: 'S', b: 'manchester', bSide: 'N' },
-    { a: 'stoke', side: 'E', b: 'leeds', bSide: 'W' },
-    { a: 'miltonkeynes', side: 'W', b: 'manchester', bSide: 'E' },
-    { a: 'london', side: 'E', b: 'birmingham', bSide: 'W' },
-    { a: 'burgesshill', side: 'W', b: 'coventry', bSide: 'E' },
-    // Canterbury under Birmingham. Not to Herne Bay, its real neighbour: Herne Bay's north edge is the
-    // sea, with no road to join, and its other three sides are taken.
-    { a: 'birmingham', side: 'S', b: 'canterbury', bSide: 'N' },
+    // every pair of neighbours on the grid, side to side
+    { a: 'liverpool', side: 'E', b: 'warrington' },
+    { a: 'liverpool', side: 'S', b: 'leeds' },
+    { a: 'warrington', side: 'E', b: 'manchester' },
+    { a: 'warrington', side: 'S', b: 'coventry' },
+    { a: 'manchester', side: 'E', b: 'stoke' },
+    { a: 'manchester', side: 'S', b: 'birmingham' },
+    { a: 'stoke', side: 'S', b: 'canterbury' },
+    { a: 'leeds', side: 'E', b: 'coventry' },
+    { a: 'leeds', side: 'S', b: 'london' },
+    { a: 'coventry', side: 'E', b: 'birmingham' },
+    { a: 'coventry', side: 'S', b: 'guildford' },
+    { a: 'birmingham', side: 'E', b: 'canterbury' },
+    { a: 'birmingham', side: 'S', b: 'miltonkeynes' },
+    // (not Canterbury to Herne Bay: Herne Bay's north side is its seafront, Central Parade, and the sea
+    // beyond it, so no road leaves it that way; Herne Bay is reached from Milton Keynes)
+    { a: 'london', side: 'E', b: 'guildford' },
+    { a: 'guildford', side: 'E', b: 'miltonkeynes' },
+    { a: 'miltonkeynes', side: 'E', b: 'kent' },
   ],
 };

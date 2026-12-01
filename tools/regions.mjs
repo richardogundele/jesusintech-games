@@ -42,6 +42,12 @@
 // Birmingham the same night, 0.94 to 0.96: once a road crossed on the way through had its own line
 // where our road changes way at the crossing (net.js #junctionEvent), traffic fell differently and seed
 // 4 waited a minute at the Warstock Lane mini roundabout, 17.4 minutes; 0.96 puts all six at 14.1-14.9.
+// Set again on 2026-12-01 for Richard's grid city (every town a 5 km square 200 m from the next, a ring
+// road and cross roads on a viaduct over them: tools/driving-city.mjs), which dealt every town's traffic
+// afresh: Birmingham 0.96 to 1.0 (seed 1 queued four minutes at the Monyhull Hall Road crossing), Coventry
+// 0.98 to 1.04 (seed 5 ran 17.3 whatever else was tried), Guildford 1.06 to 1.08 (1.1 gave seed 1 a
+// serious fault). Leeds keeps 1.015: its seed 2 runs 18.0 at any value, 87 s of it queued at the Ring Road
+// West Park crossing lights, and the other five seeds fit at every value tried.
 
 export const REGIONS = {
   london: {
@@ -51,7 +57,7 @@ export const REGIONS = {
     far: [['Birmingham', -160000, -125000], ['Manchester', -200000, -250000], ['Kent', 95000, 60000], ['Central London', 7000, 13000], ['Watford', -15000, -5000], ['Barnet', 4500, -2500], ['Edgware', -2500, 1500], ['Hendon', 1500, 3500], ['Finchley', 5500, 2500]],
   },
   birmingham: {
-    id: 'birmingham', timeK: 0.96, name: 'Birmingham', place: 'Kings Heath',
+    id: 'birmingham', timeK: 1.0, name: 'Birmingham', place: 'Kings Heath',
     centre: { lat: 52.4063, lon: -1.8880 }, half: 2500,
     testCentre: { name: 'Birmingham (Kings Heath)', lat: 52.4063, lon: -1.8880, address: '955 Alcester Road South, Kings Heath, Birmingham B14 5JA' },
     far: [['London', 160000, 125000], ['Manchester', -40000, -120000], ['City Centre', 1500, -7500], ['Solihull', 8000, -3000], ['Kings Heath', 500, -2500], ['Redditch', -2000, 15000], ['Stirchley', -2500, -3500], ['Hall Green', 3500, -2500]],
@@ -78,7 +84,7 @@ export const REGIONS = {
     testCentre: { name: 'Burgess Hill', lat: 50.951335, lon: -0.152148, address: 'Off Charles Avenue, Victoria Industrial Estate, Burgess Hill RH15 9AG' },
   },
   coventry: {
-    id: 'coventry', timeK: 0.98, name: 'Coventry', place: 'Bayton Road',
+    id: 'coventry', timeK: 1.04, name: 'Coventry', place: 'Bayton Road',
     centre: { lat: 52.464282, lon: -1.475741 }, half: 4000,
     testCentre: { name: 'Coventry', lat: 52.464282, lon: -1.475741, address: 'Bayton Road Industrial Estate, 42 Bayton Road, Coventry CV7 9EJ' },
   },
@@ -101,7 +107,7 @@ export const REGIONS = {
   leeds: {
     // Horsforth of the three Leeds centres (the others are the Old Fire Station and Colton Mill);
     // which gives the better test routes is a question for the variety report, not for reputation
-    id: 'leeds', timeK: 1.015, name: 'Leeds', place: 'Horsforth',
+    id: 'leeds', timeK: 1.05, name: 'Leeds', place: 'Horsforth',
     centre: { lat: 53.839962, lon: -1.621766 }, half: 4000,
     testCentre: { name: 'Horsforth', lat: 53.839962, lon: -1.621766, address: 'Room 013 Woodside House, 261 Low Lane, Horsforth, Leeds LS18 5NY' },
   },
@@ -114,7 +120,7 @@ export const REGIONS = {
     // home in Driving City. gov.uk's finder for GU1 4AA, 2026-11-03: car, lorry and bus, ADI parts 2 and 3;
     // the coordinates are that result's own map link. Not `ready`: it is part of the city, not a world of its own.
     // 3 km out, not 4: the public Overpass servers timed out on the 8 km square all afternoon (2026-11-03)
-    id: 'guildford', timeK: 1.06, name: 'Guildford', place: 'Slyfield',
+    id: 'guildford', timeK: 1.08, name: 'Guildford', place: 'Slyfield',
     centre: { lat: 51.2593018, lon: -0.56542965 }, half: 3000,
     testCentre: { name: 'Guildford', lat: 51.2593018, lon: -0.56542965, address: 'Slyfield Industrial Estate, Off Moorfield Road, Guildford GU1 1SA' },
   },

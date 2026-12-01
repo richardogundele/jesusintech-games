@@ -1583,8 +1583,16 @@ function carefulKent(run, car, st, bad) {
       case 'turn': {
         // turning right across the oncoming lane: wait for a gap before the turn
         if (e.dir === 'right' && ahead < 40 && ahead > -2 && !e.botGo) {
-          const busy = oncoming(run, car, e, 6);
-          if (busy) want = Math.min(want, stopIn(ahead - 6 - half));
+          // (patience, as the traffic has it: a driver who has waited 20 s takes a 4 s gap, after 40 s a 2.5 s one.
+          // Held to 6 s, the learner sat at Coventry's test-centre lights for the two-minute watchdog while a
+          // stream of cars came the other way 3 s apart)
+          const waited = e.botWaitT != null && Math.abs(v) < 0.5 ? st.t - e.botWaitT : 0;
+          const busy = oncoming(run, car, e, waited > 40 ? 2.5 : waited > 20 ? 4 : 6);
+          // (at lights, the wait is in the junction, past the stop line: the cars coming the other way have the same
+          // green, and the gap comes when their light changes. Waiting at the line, the learner sat through cycle
+          // after cycle at Coventry's test-centre lights while a stream came through on every green)
+          const atLights = run.events.some((q) => q.kind === 'lights' && (q.lineS ?? q.s) > e.s - 25 && (q.lineS ?? q.s) < e.s);
+          if (busy) { want = Math.min(want, stopIn(ahead - (atLights ? 1.5 : 6) - half)); if (e.botWaitT == null && Math.abs(v) < 0.5) e.botWaitT = st.t; }
           else if (ahead < 8) e.botGo = true;
         }
         // Gone, and then stopped again before it is across: the gap it went for was a standing queue,
@@ -1593,7 +1601,13 @@ function carefulKent(run, car, st, bad) {
         // there: stopped with its nose in the oncoming lane, it let two cars round it and drove into
         // the third (Mill Hill seed 2). The oncoming cars are judged against the way the road ran
         // up to the turn, not the way the car points now, which is part of the way round.
-        else if (e.dir === 'right' && e.botGo && ahead > -8 && Math.abs(v) < 0.5 && oncoming(run, car, e, 4, 60, headingAtS(run, e.s - 15))) want = 0;
+        else if (e.dir === 'right' && e.botGo && ahead > -8 && Math.abs(v) < 0.5 && oncoming(run, car, e, 4, 60, headingAtS(run, e.s - 15))) {
+          // (at lights, still short of the line when the gap closed: on into the junction to wait there, where the
+          // next change of the lights gives the gap. Held at the line, the learner waited through every green at
+          // Coventry's test-centre lights, and every red held it at the line again)
+          const lightsAhead = run.events.some((q) => q.kind === 'lights' && (q.lineS ?? q.s) > s - 1 && (q.lineS ?? q.s) < e.s && w.signals?.stateFor(q.group, car.heading) === 'green');
+          want = lightsAhead && ahead > 2 + half ? Math.min(want, stopIn(ahead - 1.5 - half)) : 0;
+        }
         break;
       }
       case 'rb': {
@@ -1889,6 +1903,10 @@ function oncoming(run, car, e, secs, r = 60, yaw = car.heading) {
   const fx = Math.sin(yaw), fz = Math.cos(yaw);
   return (run.world.traffic?.cars || []).some((c) => {
     if (c.fx * fx + c.fz * fz > -0.5 || c.v < 0.5) return false;
+    // (a car crawling in a queue, behind another or held, is not coming: it stops and goes with the queue, and the
+    // traffic lets a learner waiting to turn across it in. Counted as coming, an oncoming queue creeping through
+    // Coventry's test-centre lights at 3-10 m/s kept the learner at the line for the two-minute watchdog)
+    if (c.v < 3 && (c.blockId > 0 || c.held)) return false;
     const d = Math.hypot(c.x - P.x, c.z - P.z), toward = (P.x - c.x) * c.fx + (P.z - c.z) * c.fz;
     return toward > -3 && (d < 25 || (d < r + 40 && d / Math.max(c.v, 1) < secs));
   });
@@ -1949,7 +1967,10 @@ function mergeGap(run, car, e, want) {
     const toNode = (node.x - c.x) * c.fx + (node.z - c.z) * c.fz; if (toNode < -40 || toNode > 180) continue;
     if (Math.hypot(c.x - node.x, c.z - node.z) > 200) continue;
     const t = toNode / Math.max(c.v, 1);
-    if (Math.abs(t - myT) < 2.2) w = Math.min(w, Math.max(5, c.v * 0.85)); // let it go by, slot in behind
+    // let it go by and slot in behind it: the speed that gets me to the join 2.2 s after it does. (Held to 85% of its
+    // speed instead, a car 11 m back and closing at 4 m/s was still alongside at the join, and the learner merged
+    // into its side at Eddington Junction, Herne Bay)
+    if (Math.abs(t - myT) < 2.2) w = Math.min(w, Math.max(5, (e.s - run.s) / (t + 2.2)));
   }
   return w;
 }

@@ -585,7 +585,7 @@ function terrain(areas, bounds, flat = []) {
  * area are laid; inside, the area's own OpenStreetMap landuse stands, which stops dead at the edge of its
  * fetch and left a straight seam of bare grass against the open land.
  */
-function countryside(areas, bounds) {
+function countryside(areas, bounds, inSea = () => false) {
   let seed = 20261103;
   const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
   const S = 250, x0 = bounds.minX, z0 = bounds.minZ, nx = Math.ceil((bounds.maxX - x0) / S), nz = Math.ceil((bounds.maxZ - z0) / S);
@@ -610,6 +610,7 @@ function countryside(areas, bounds) {
   const out = [];
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
     let pts = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+    if (inSea((pts[0][0] + pts[2][0]) / 2, (pts[0][1] + pts[2][1]) / 2)) continue; // (no field on the sea)
     const hits = boxes.filter((b) => pts.some((p) => inBox(p[0], p[1], b)));
     if (hits.length > 1) continue;
     if (hits.length) {
@@ -720,6 +721,275 @@ function estateRoads(E, ways, nodes, avoid) {
     note: `Home Drive ${home.m} m from the gate on to ${home.to}, Jet Centre Road ${Math.round(lengthOf(jetRoad.pts))} m from the jet park's gate, then ${jets.m} m on to ${jets.to}` };
 }
 
+
+
+/**
+ * The flyover roads (CITY.flyover; Richard's drawing of 1 Dec 2026). A dual carriageway ring road runs
+ * through the ten outer towns, 2 km in from the city's edge, and three cross roads run through the
+ * middle of the grid; all of it is a viaduct 6 m over the streets (`flyover`: net.js #buildDecks), so no
+ * street is cut and the roads below carry on underneath. Where two of them cross there is a roundabout
+ * up on the viaduct. Each town has an access junction: a roundabout on the nearest of these roads, from
+ * which a road runs toward the test centre, up on the viaduct until it reaches a corridor with no street
+ * in it, comes down a ramp there, and joins the nearest street. Driving on the left, the carriageway in
+ * the direction a road is traced (the ring road clockwise) is the left-hand one.
+ */
+function flyover(cfg, areas, nodes, ctx, E) {
+  const SEP = 7, R = cfg.ringR ?? 35, LANES = 2, LW = 3.65, RAMP = cfg.ramp ?? 200;
+  const L = cfg.loop, RC = L.corner ?? 700;
+  const W = L.x1 - L.x0 - 2 * RC, H = L.z1 - L.z0 - 2 * RC, q = (Math.PI * RC) / 2, P = 2 * W + 2 * H + 4 * q;
+  const wrapP = (p) => ((p % P) + P) % P;
+  // the ring road as a perimeter, clockwise from the end of the top-left corner: straights between rounded corners
+  const loopAt = (p0) => {
+    let p = wrapP(p0);
+    const arc = (cx, cz, a0) => { const a = a0 + p / RC; return { x: cx + RC * Math.cos(a), z: cz + RC * Math.sin(a), t: [-Math.sin(a), Math.cos(a)] }; };
+    if (p < W) return { x: L.x0 + RC + p, z: L.z0, t: [1, 0] };
+    if ((p -= W) < q) return arc(L.x1 - RC, L.z0 + RC, -Math.PI / 2);
+    if ((p -= q) < H) return { x: L.x1, z: L.z0 + RC + p, t: [0, 1] };
+    if ((p -= H) < q) return arc(L.x1 - RC, L.z1 - RC, 0);
+    if ((p -= q) < W) return { x: L.x1 - RC - p, z: L.z1, t: [-1, 0] };
+    if ((p -= W) < q) return arc(L.x0 + RC, L.z1 - RC, Math.PI / 2);
+    if ((p -= q) < H) return { x: L.x0, z: L.z1 - RC - p, t: [0, -1] };
+    p -= H; return arc(L.x0 + RC, L.z0 + RC, Math.PI);
+  };
+  const clampP = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  // where a point is along the ring road, by the nearest straight (a corner is never a junction)
+  const loopProject = (x, z) => {
+    const c = [
+      { p: clampP(x, L.x0 + RC, L.x1 - RC) - (L.x0 + RC), d: Math.abs(z - L.z0) },
+      { p: W + q + (clampP(z, L.z0 + RC, L.z1 - RC) - (L.z0 + RC)), d: Math.abs(x - L.x1) },
+      { p: W + q + H + q + (L.x1 - RC - clampP(x, L.x0 + RC, L.x1 - RC)), d: Math.abs(z - L.z1) },
+      { p: 2 * W + H + 3 * q + (L.z1 - RC - clampP(z, L.z0 + RC, L.z1 - RC)), d: Math.abs(x - L.x0) },
+    ].sort((a, b) => a.d - b.d)[0];
+    return c;
+  };
+  const roads = [{ id: 'loop', name: cfg.name, ref: cfg.ref || null, closed: true, at: loopAt, wrap: wrapP, project: loopProject, rbs: [] }];
+  for (const c of cfg.cross) {
+    const vertical = c.axis === 'x', p0 = vertical ? L.z0 : L.x0, p1 = vertical ? L.z1 : L.x1;
+    roads.push({ id: `${c.axis}${c.at}`, name: c.name, ref: c.ref || null, closed: false, p0, p1, wrap: (p) => p, rbs: [],
+      at: (p) => (vertical ? { x: c.at, z: p, t: [0, 1] } : { x: p, z: c.at, t: [1, 0] }),
+      project: (x, z) => (vertical ? { p: clampP(z, p0, p1), d: Math.abs(x - c.at) } : { p: clampP(x, p0, p1), d: Math.abs(z - c.at) }) });
+  }
+  // --- the roundabouts: where the roads cross, and each town's access ---
+  const rbs = [];
+  const rbAt = (x, z) => rbs.find((r) => hypot(r.x - x, r.z - z) < 2 * R + 50);
+  const addRb = (x, z, through, label = null) => {
+    let rb = rbAt(x, z);
+    if (!rb) { rb = { x, z, roads: [], label: null }; rbs.push(rb); }
+    for (const road of through) { const pr = road.project(x, z); if (pr.d > 1 && !rb.roads.some((r) => r.road === road)) throw new Error(`flyover: (${x}, ${z}) is ${pr.d.toFixed(0)} m off ${road.name}`); if (!rb.roads.some((r) => r.road === road)) { rb.roads.push({ road, p: pr.p }); road.rbs.push({ rb, p: pr.p }); } }
+    if (label) rb.label = label;
+    return rb;
+  };
+  const loop = roads[0];
+  for (const road of roads.slice(1)) {
+    const a = road.at(road.p0), b = road.at(road.p1);
+    addRb(a.x, a.z, [loop, road]); addRb(b.x, b.z, [loop, road]);
+    for (const other of roads.slice(1)) if (other !== road && other.id[0] !== road.id[0]) { const vertical = road.id[0] === 'x'; const x = vertical ? +road.id.slice(1) : +other.id.slice(1), z = vertical ? +other.id.slice(1) : +road.id.slice(1); addRb(x, z, [road, other]); }
+  }
+  const towns = [];
+  for (const acc of cfg.access) {
+    const A = areas.get(acc.town); if (!A) throw new Error(`flyover: no area ${acc.town}`);
+    const [x, z] = acc.at, road = roads.map((r) => ({ r, pr: r.project(x, z) })).sort((a, b) => a.pr.d - b.pr.d)[0].r;
+    const c = road.at(road.project(x, z).p), rb = addRb(c.x, c.z, [road], A.name);
+    rb.access = { A, tc: A.testCentres[0] };
+    towns.push(rb);
+  }
+  for (const road of roads) road.rbs.sort((a, b) => a.p - b.p);
+  // --- ways ---
+  // (`outer`, like the ring roads round the towns: the traffic drives these but never starts out on one or heads for
+  // one, and a test never leaves its town along one. Without it the cars that spawned on 500 m of viaduct beside a
+  // test centre all came down the one ramp into the streets round it, and Guildford's tests ran 21 and 25 minutes)
+  const base = { nsl: true, lanesSrc: 'derived', rb: null, link: false, bridge: true, tunnel: false, layer: 1, flyover: true, pave: false, rural: true, turnLanes: null, surface: 'asphalt', synthetic: true, outer: 'viaduct' };
+  const ways = [], roundabouts = [], lines = [], under = [];
+  const mk = (props, pts, ids) => { const way = { id: wayId(-1), ...base, ...props, pts: pts.map((p) => [+p[0].toFixed(2), +p[1].toFixed(2)]), nodes: ids }; for (const id of ids) if (id) { const nd = nodes.get(id); if (!nd.ways.includes(way.id)) nd.ways.push(way.id); } ways.push(way); under.push(way.pts); return way; };
+  const cw = { cls: 'trunk', limit: 70, oneway: true, dual: true, lanesF: LANES, lanesB: 0, width: +(LANES * LW).toFixed(2) };
+  const s = Math.sqrt(R * R - SEP * SEP), left = (t) => [t[1], -t[0]];
+  // each roundabout's nodes on its ring, per road through it: the arriving and departing node of each carriageway
+  for (const rb of rbs) {
+    rb.nodes = {}; rb.pts = {};
+    for (const { road, p } of rb.roads) {
+      const c = road.at(p), t = c.t, n = left(t);
+      const pt = (a, b) => [rb.x + t[0] * a + n[0] * b, rb.z + t[1] * a + n[1] * b];
+      const P4 = { fwdIn: pt(-s, SEP), fwdOut: pt(s, SEP), bwdIn: pt(s, -SEP), bwdOut: pt(-s, -SEP) };
+      const N4 = {}; for (const k of Object.keys(P4)) N4[k] = newNode(nodes, ...P4[k]);
+      rb.nodes[road.id] = N4; rb.pts[road.id] = P4;
+    }
+  }
+  // the carriageways between neighbouring roundabouts along each road
+  const sample = (road, pa, pb, off, from, to) => { const Lp = road.closed ? (road.wrap(pb - pa) || P) : pb - pa, n = Math.max(1, Math.ceil(Lp / 12)), pts = [from]; for (let k = 1; k < n; k++) { const c = road.at(pa + (Lp * k) / n), nn = left(c.t); pts.push([c.x + nn[0] * off, c.z + nn[1] * off]); } pts.push(to); return { pts, n }; };
+  for (const road of roads) {
+    const list = road.rbs, m = list.length;
+    for (let i = 0; i < (road.closed ? m : m - 1); i++) {
+      const a = list[i], b = list[(i + 1) % m];
+      const pa = a.p + s, pb = b.p - s;
+      const na = a.rb.nodes[road.id], nb = b.rb.nodes[road.id], qa = a.rb.pts[road.id], qb = b.rb.pts[road.id];
+      const f = sample(road, pa, pb, SEP, qa.fwdOut, qb.fwdIn);
+      const fwd = mk({ ...cw, name: road.name, ref: road.ref }, f.pts, [na.fwdOut, ...new Array(f.n - 1).fill(0), nb.fwdIn]);
+      const g = sample(road, pa, pb, -SEP, qa.bwdOut, qb.bwdIn);
+      const bwd = mk({ ...cw, name: road.name, ref: road.ref }, g.pts.reverse(), [nb.bwdOut, ...new Array(g.n - 1).fill(0), na.bwdIn]);
+      a.rb.out = a.rb.out || {}; b.rb.inn = b.rb.inn || {};
+      (a.rb.arms = a.rb.arms || []).push({ road, dir: 'on', inWay: null, outWay: fwd.id, next: b.rb });
+      (b.rb.arms = b.rb.arms || []).push({ road, dir: 'back', inWay: fwd.id, outWay: bwd.id, next: a.rb });
+      // the 'on' arm at a takes bwd in; the 'back' arm at b takes fwd in (filled below)
+      a.rb.arms[a.rb.arms.length - 1].inWay = bwd.id;
+      lines.push(fwd.pts, bwd.pts);
+    }
+  }
+  // --- access roads: from the ring, up on the viaduct toward the test centre, a ramp down where no street is, then on to the nearest street ---
+  const zones = E ? E.cull : [];
+  const segsNear = (A, x, z, r) => { const out = []; for (const w of A.ways) { if (w.synthetic || !w.pts) continue; for (let i = 0; i < w.pts.length - 1; i++) { const a = w.pts[i], b = w.pts[i + 1]; if (Math.max(a[0], b[0]) < x - r || Math.min(a[0], b[0]) > x + r || Math.max(a[1], b[1]) < z - r || Math.min(a[1], b[1]) > z + r) continue; out.push([a, b]); } } return out; };
+  const rectOf = (x0, z0, ux, uz, len, hw) => { const nx = uz, nz = -ux; return [[x0 + nx * hw, z0 + nz * hw], [x0 + ux * len + nx * hw, z0 + uz * len + nz * hw], [x0 + ux * len - nx * hw, z0 + uz * len - nz * hw], [x0 - nx * hw, z0 - nz * hw]]; };
+  const inRect = (r, x, z) => { let c = false; for (let i = 0, j = 3; i < 4; j = i++) { const a = r[i], b = r[j]; if ((a[1] > z) !== (b[1] > z) && x < ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+  const hits = (segs, r) => segs.filter(([a, b]) => inRect(r, a[0], a[1]) || inRect(r, b[0], b[1]) || cross([a, b], [...r, r[0]])).length;
+  const accessNote = [];
+  for (const rb of towns) {
+    const { A, tc } = rb.access, segs = segsNear(A, rb.x, rb.z, 900);
+    const u0 = Math.atan2(tc.z - rb.z, tc.x - rb.x);
+    const taken = Object.values(rb.pts).flatMap((P4) => Object.values(P4)).map((pt) => Math.atan2(pt[1] - rb.z, pt[0] - rb.x));
+    let best = null;
+    for (const da of [0, 15, -15, 30, -30, 45, -45, 60, -60]) {
+      const ang = u0 + (da * Math.PI) / 180, ux = Math.cos(ang), uz = Math.sin(ang);
+      if (taken.some((a) => Math.abs(norm180Rad(a - ang)) < (25 * Math.PI) / 180)) continue; // not on top of a carriageway's node
+      for (let d = R + 40; d <= 700; d += 20) {
+        const x0 = rb.x + ux * d, z0 = rb.z + uz * d, rect = rectOf(x0, z0, ux, uz, RAMP, 9);
+        if (zones.some((zn) => rect.some(([x, z]) => zn.dist(x, z) <= 20))) continue;
+        const n = hits(segs, rect);
+        const sc = n * 1000 + d + Math.abs(da) * 3;
+        if (!best || sc < best.sc) best = { sc, n, d, ux, uz, ang };
+        if (n === 0) break;
+      }
+      if (best && best.n === 0 && best.sc < 1000) { /* a clear corridor at this angle: a smaller angle was tried first, so keep the first found */ }
+    }
+    if (!best) throw new Error(`flyover: no way down from the ring road for ${A.name}`);
+    if (best.n > 0) throw new Error(`flyover: no corridor without a street for ${A.name}'s ramp (best has ${best.n})`);
+    const { d, ux, uz } = best;
+    const linkPt = [rb.x + ux * R, rb.z + uz * R], top = [rb.x + ux * d, rb.z + uz * d], foot = [rb.x + ux * (d + RAMP), rb.z + uz * (d + RAMP)];
+    const nLink = newNode(nodes, ...linkPt), nTop = newNode(nodes, ...top), nFoot = newNode(nodes, ...foot);
+    const name = `${A.name} Access Road`;
+    const up = mk({ cls: 'primary', limit: 40, nsl: false, oneway: false, dual: false, lanesF: 1, lanesB: 1, width: 7.3, name, ref: null }, [linkPt, top], [nLink, nTop]);
+    const ramp = mk({ cls: 'primary', limit: 40, nsl: false, oneway: false, dual: false, lanesF: 1, lanesB: 1, width: 7.3, name, ref: null, bridge: false, layer: 0, flyover: false }, [top, foot], [nTop, nFoot]);
+    // and from the foot of the ramp to the nearest street
+    const drive = addDrive(name, foot, nFoot, A.ways, nodes, { lines: ctx.built, inside: () => false });
+    drive.drive.cls = 'primary'; drive.drive.limit = 30; drive.drive.width = 7.3; drive.drive.rural = false; drive.drive.outer = 'viaduct';
+    ways.push(drive.drive); under.push(drive.drive.pts);
+    rb.link = { node: nLink, pt: linkPt, way: up };
+    accessNote.push(`${A.name}: ${Math.round(d - R)} m up, a ${RAMP} m ramp, ${drive.m} m on to ${drive.to}`);
+    lines.push(up.pts, ramp.pts, drive.drive.pts);
+  }
+  // --- the rings, and the roundabout records ---
+  const bearing = (dx, dz) => (Math.atan2(dx, -dz) * 180 / Math.PI + 360) % 360;
+  for (const rb of rbs) {
+    const pts = {}, ids = {};
+    for (const [rid, P4] of Object.entries(rb.pts)) for (const k of Object.keys(P4)) { pts[`${rid}:${k}`] = P4[k]; ids[`${rid}:${k}`] = rb.nodes[rid][k]; }
+    if (rb.link) { pts.link = rb.link.pt; ids.link = rb.link.node; }
+    const ang = (k) => Math.atan2(pts[k][1] - rb.z, pts[k][0] - rb.x);
+    const order = Object.keys(pts).sort((a, b) => ang(a) - ang(b));
+    const id = `rbf${rbs.indexOf(rb)}`, name = rb.label ? `${rb.label} Junction` : rb.roads.map((r) => r.road.name).join(' and ') + ' Junction';
+    const ringWays = [];
+    for (let i = 0; i < order.length; i++) {
+      const a = order[i], b = order[(i + 1) % order.length];
+      let a0 = ang(a), a1 = ang(b); if (a1 <= a0) a1 += 2 * Math.PI;
+      const n = Math.max(2, Math.round(((a1 - a0) * R) / 4)), rp = [pts[a]], ri = [ids[a]];
+      for (let k = 1; k < n; k++) { const g = a0 + ((a1 - a0) * k) / n; rp.push([rb.x + R * Math.cos(g), rb.z + R * Math.sin(g)]); ri.push(0); }
+      rp.push(pts[b]); ri.push(ids[b]);
+      ringWays.push(mk({ cls: 'trunk', limit: 40, nsl: false, oneway: true, lanesF: LANES, lanesB: 0, lanesSrc: 'tag', rb: id, dual: false, width: LANES * 4, name, ref: null }, rp, ri).id);
+    }
+    const arms = [];
+    for (const arm of rb.arms || []) {
+      const N4 = rb.nodes[arm.road.id], c = arm.road.at(rb.roads.find((r) => r.road === arm.road).p), t = c.t;
+      const sgn = arm.dir === 'on' ? 1 : -1;
+      const inNode = arm.dir === 'on' ? N4.bwdIn : N4.fwdIn, outNode = arm.dir === 'on' ? N4.fwdOut : N4.bwdOut;
+      const dest = arm.next.label || arm.road.name;
+      arms.push({ bearing: +bearing(t[0] * sgn, t[1] * sgn).toFixed(1), node: inNode, exitNode: outNode, entry: true, exit: true, entryWays: [arm.inWay], exitWays: [arm.outWay], entryLanes: LANES, exitLanes: LANES, names: [arm.road.name], refs: arm.road.ref ? [arm.road.ref] : [], cls: 'trunk', signed: false, dest });
+    }
+    if (rb.link) arms.push({ bearing: +bearing(rb.link.pt[0] - rb.x, rb.link.pt[1] - rb.z).toFixed(1), node: rb.link.node, exitNode: rb.link.node, entry: true, exit: true, entryWays: [rb.link.way.id], exitWays: [rb.link.way.id], entryLanes: 1, exitLanes: 1, names: [rb.link.way.name], refs: [], cls: 'primary', signed: false, dest: rb.label });
+    arms.sort((a, b) => a.bearing - b.bearing);
+    roundabouts.push({ id, name, x: +rb.x.toFixed(1), z: +rb.z.toFixed(1), r: R, lanes: LANES, lanesSrc: 'tag', laneW: 4, island: +(R - LANES * 4).toFixed(1), sense: 1, limit: 40, signals: false, mini: false, cls: 'trunk', ringWays, ringNodes: order.map((k) => ids[k]), arms });
+  }
+  for (const l of lines) ctx.built.push(l);
+  const km = ways.filter((w) => w.dual).reduce((t, w) => t + lengthOf(w.pts), 0) / 2000;
+  return { ways, roundabouts, lines, under, note: `${cfg.name} and ${cfg.cross.length} cross roads: ${km.toFixed(1)} km of dual carriageway on the viaduct, ${rbs.length} roundabouts (${towns.length} with a way down to a town). ` + accessNote.join('; ') };
+}
+const norm180Rad = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+/** the houses in a strip under the viaduct and its ramps come down (a roof at 8 m through a deck at 6) */
+function clearUnder(areas, polylines, r = 14) {
+  const CELL = 20, grid = new Map(), key = (x, z) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+  for (const pl of polylines) for (let i = 0; i < pl.length - 1; i++) { const a = pl[i], b = pl[i + 1], L = hypot(b[0] - a[0], b[1] - a[1]) || 1; for (let t = 0; t <= L; t += 6) { const x = a[0] + ((b[0] - a[0]) * t) / L, z = a[1] + ((b[1] - a[1]) * t) / L; const k = key(x, z); if (!grid.has(k)) grid.set(k, []); grid.get(k).push([x, z]); } }
+  const near = (x, z) => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const p of grid.get(`${Math.floor(x / CELL) + i},${Math.floor(z / CELL) + j}`) || []) if (hypot(p[0] - x, p[1] - z) < r) return true; return false; };
+  let n = 0;
+  for (const A of areas.values()) { const keep = A.buildings.filter((b) => !b.pts.some((p) => near(p[0], p[1]))); n += A.buildings.length - keep.length; A.buildings = keep; }
+  return n;
+}
+
+
+/**
+ * The sea (CITY.sea): the city is an island. Its shore runs `margin` m outside the towns' boxes, and the
+ * sea runs in along a channel south of Canterbury to Herne Bay's own sea, which keeps its real coastline.
+ * The sea is one polygon with the island cut out of it (the ring round the outside joined to the ring
+ * round the island by a zero-width cut, which an even-odd point test reads right), the coastline the
+ * island's shore as one closed chain, and `seaLevel` one flat level all round (scenery.js: a sea wall
+ * and a beach the whole way, no cliff).
+ */
+const inPolyEO = (P, x, z) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > z) !== (b[1] > z) && x < ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+function islandSea(cfg, areas, box) {
+  const M = cfg.margin, K = areas.get('kent');
+  const x0 = box.minX - M, x1 = box.maxX + M, z0 = box.minZ - M, z1 = box.maxZ + M;
+  const coast = (K?.coastline || []).filter((p) => Array.isArray(p) && p[0] >= K.box.minX && p[0] <= K.box.maxX).sort((a, b) => a[0] - b[0]);
+  if (coast.length < 2) throw new Error('islandSea: no Herne Bay coastline');
+  const zAt = (x) => { for (let i = 0; i < coast.length - 1; i++) { const a = coast[i], b = coast[i + 1]; if ((a[0] - x) * (b[0] - x) <= 0 && a[0] !== b[0]) return a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]); } return x < coast[0][0] ? coast[0][1] : coast[coast.length - 1][1]; };
+  const wx = K.box.minX, ex = K.box.maxX, bank = cfg.bank;
+  // the island's shore, clockwise on the map from its top-left corner: round the outside, in along the
+  // channel's north bank, down the west end of Herne Bay's sea, along Herne Bay's real coast, and out again
+  const shore = [[x0, z0], [x1, z0], [x1, bank], [wx, bank], [wx, zAt(wx)], ...coast.filter((p) => p[0] > wx && p[0] < ex).map((p) => [p[0], p[1]]), [ex, zAt(ex)], [x1, zAt(ex)], [x1, z1], [x0, z1]];
+  const far = 3000, outer = [[x0 - far, z0 - far], [x1 + far, z0 - far], [x1 + far, z1 + far], [x0 - far, z1 + far]];
+  const inner = shore.slice().reverse();
+  const sea = [...outer, outer[0], ...inner, inner[0], outer[0]].map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)]);
+  // the water itself as simple pieces (scenery.js caps each at seaLevel): the four strips of the frame round the
+  // island, and the bay at Herne Bay with its channel. One plane over the whole sea's extent lay under the island
+  // too, and where the land stands below -0.3 m (the Mersey valley in Warrington) the streets were under water.
+  const zc = zAt(ex), bay = [[wx, bank], [x1, bank], [x1, zc], [ex, zc], ...coast.filter((p) => p[0] > wx && p[0] < ex).map((p) => [p[0], p[1]]).reverse(), [wx, zAt(wx)]];
+  const seaParts = [[[x0 - far, z0 - far], [x1 + far, z0 - far], [x1 + far, z0], [x0 - far, z0]], [[x0 - far, z1], [x1 + far, z1], [x1 + far, z1 + far], [x0 - far, z1 + far]], [[x1, z0], [x1 + far, z0], [x1 + far, z1], [x1, z1]], [[x0 - far, z0], [x0, z0], [x0, z1], [x0 - far, z1]], bay].map((P) => P.map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)]));
+  // the ground: every town's grid is its own DEM, relative to its centre, so half the land sits 'below' a sea at
+  // -0.3 m; the sea's ground is held at 0 and the land eases down to it over the 300 m behind the shore, like
+  // the ground round the house (terrain's `flat` zones): in the water, -1; on land, the distance to the shore
+  const segD = (x, z, a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1, u = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2)); return hypot(a[0] + dx * u - x, a[1] + dz * u - z); };
+  const ring = [...shore, shore[0]];
+  const zone = { dist: (x, z) => { if (inPolyEO(sea, x, z)) return -1; let d = Infinity; for (let i = 0; i < ring.length - 1; i++) { const v = segD(x, z, ring[i], ring[i + 1]); if (v < d) d = v; } return d; } };
+  return { sea, seaParts, zone, coastline: [...shore, shore[0]].map((p) => [+p[0].toFixed(1), +p[1].toFixed(1)]), seaLevel: cfg.level, km: shore.slice(1).reduce((t, p, i) => t + hypot(p[0] - shore[i][0], p[1] - shore[i][1]), 0) / 1000 };
+}
+
+
+/**
+ * A ring road stops at the sea. Herne Bay's north side is its seafront, so its ring road ran round that
+ * side in the water: each ring piece is cut where it enters the sea, and what is left is trimmed back
+ * to the last street it serves, so no stub runs out to the shore for nothing.
+ */
+function ringsOutOfTheSea(outerWays, nodes, inSea) {
+  const out = [];
+  let cut = 0;
+  for (const w of outerWays) {
+    if (w.outer !== 'ring' || !w.pts.some((p) => inSea(p[0], p[1]))) { out.push(w); continue; }
+    cut++;
+    for (const id of w.nodes) if (id) { const n = nodes.get(id); n.ways = n.ways.filter((x) => x !== w.id); }
+    const runs = []; let run = null;
+    for (let i = 0; i < w.pts.length; i++) {
+      if (inSea(w.pts[i][0], w.pts[i][1])) { run = null; continue; }
+      if (!run) runs.push((run = { pts: [], ids: [] }));
+      run.pts.push(w.pts[i]); run.ids.push(w.nodes[i]);
+    }
+    for (const r of runs) {
+      // trimmed to the streets it serves: a node with another way on it is one
+      const isJ = (id) => id && (nodes.get(id)?.ways.length || 0) > 0;
+      let a = r.ids.findIndex(isJ), b = r.ids.length - 1; while (b >= 0 && !isJ(r.ids[b])) b--;
+      if (a < 0 || b <= a) continue;
+      const pts = r.pts.slice(a, b + 1), ids = r.ids.slice(a, b + 1);
+      const way = { ...w, id: wayId(-1), pts, nodes: ids };
+      for (const id of ids) if (id) nodes.get(id).ways.push(way.id);
+      out.push(way);
+    }
+  }
+  return { ways: out, cut };
+}
+
 // ---------- bake ----------
 const areas = new Map();
 CITY.areas.forEach((area, k) => {
@@ -732,15 +1002,21 @@ CITY.areas.forEach((area, k) => {
 const nodes = new Map();
 for (const A of areas.values()) for (const [id, n] of A.nodes) { if (nodes.has(id)) throw new Error(`node id ${id} in two areas`); nodes.set(id, n); }
 const E = CITY.home.house || CITY.home.houseAt ? estate(CITY.home, areas) : null;
-const linkCtx = { zones: E ? E.zones : [], built: [] };
+// (a link road keeps clear of the house's own plot and the jet park, not of all the ground levelled round
+// them: with the towns 200 m apart, the house stands in the gap between two of them, beside the road)
+const linkCtx = { zones: E ? E.cull : [], built: [] };
 const links = CITY.links.map((L) => link(L, areas, linkCtx));
+const fly = CITY.flyover ? flyover(CITY.flyover, areas, nodes, linkCtx, E) : { ways: [], roundabouts: [], lines: [], under: [], note: null };
+const cleared = fly.under.length ? clearUnder(areas, fly.under) : 0;
 const all = (k) => [...areas.values()].flatMap((A) => A[k]);
 const box = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
 for (const A of areas.values()) { box.minX = Math.min(box.minX, A.box.minX); box.maxX = Math.max(box.maxX, A.box.maxX); box.minZ = Math.min(box.minZ, A.box.minZ); box.maxZ = Math.max(box.maxZ, A.box.maxZ); }
+const island = CITY.sea ? islandSea(CITY.sea, areas, box) : null;
 const bounds = { minX: box.minX - 1500, maxX: box.maxX + 1500, minZ: box.minZ - 1500, maxZ: box.maxZ + 1500 };
 const home = areas.get(CITY.home.area);
-const ways = [...all('ways'), ...links.flatMap((l) => l.ways)];
+const ways = [...all('ways'), ...links.flatMap((l) => l.ways), ...fly.ways];
 const outer = [...areas.values()].map((A) => ({ A, ...outerRoads(A, A.ways, nodes, links.flatMap((l) => l.ways)) }));
+if (island) for (const o of outer) { const r = ringsOutOfTheSea(o.ways, nodes, (x, z) => inPolyEO(island.sea, x, z)); o.ways = r.ways; o.seaCut = r.cut; }
 ways.push(...outer.flatMap((o) => o.ways));
 // what the house and the jet park stand on -- their own ground, not the wider patch that gets levelled
 const inEstate = (x, z) => !!E && E.cull.some((f) => f.dist(x, z) <= 0);
@@ -857,17 +1133,17 @@ const out = {
   areas: [...areas.values()].map((A) => ({ id: A.id, name: A.name, x: A.ox, z: A.oz, box: A.box })),
   ways,
   nodes: Object.fromEntries([...nodes].map(([id, n]) => [id, n])),
-  roundabouts: all('roundabouts'), minis: all('minis'), signals: all('signals'), crossings: all('crossings'), calming: all('calming'),
+  roundabouts: [...all('roundabouts'), ...fly.roundabouts], minis: all('minis'), signals: all('signals'), crossings: all('crossings'), calming: all('calming'),
   levelCrossings: all('levelCrossings'), railways: all('railways'), rivers: all('rivers'),
-  coastline: all('coastline'), sea: all('sea'),
-  buildings: all('buildings'), landuse: [...all('landuse'), ...countryside(areas, bounds)].filter((l) => !inEstate(...centroid(l.pts))), landmarks: all('landmarks'),
+  coastline: island ? island.coastline : all('coastline'), sea: island ? island.sea : all('sea'), ...(island ? { seaLevel: island.seaLevel, seaParts: island.seaParts } : {}),
+  buildings: all('buildings'), landuse: [...all('landuse'), ...countryside(areas, bounds, island ? (x, z) => inPolyEO(island.sea, x, z) : undefined)].filter((l) => !inEstate(...centroid(l.pts))), landmarks: all('landmarks'),
   // each area is a place in its own right, so the signs at a link road name the next area
   places: [...[...areas.values()].map((A) => ({ name: A.name, x: (A.box.minX + A.box.maxX) / 2, z: (A.box.minZ + A.box.maxZ) / 2, r: Math.round(hypot(A.box.maxX - A.box.minX, A.box.maxZ - A.box.minZ) / 2 + 200), rank: 1 })), ...all('places').filter((p) => !CITY.areas.some((a) => a.name === p.name))],
   testCentres: all('testCentres'),
   // a junction's own light plan (driving-city.mjs `signals`), by its group name in the city
   signalPlans: Object.fromEntries(CITY.areas.flatMap((a) => Object.entries(a.signals || {}).map(([k, v]) => [`${a.id}:${k}`, v]))),
   home: E ? E.home : home.home || null, airfield: E ? E.airfield : home.airfield,
-  terrain: terrain(areas, bounds, E ? E.zones : []),
+  terrain: terrain(areas, bounds, [...(E ? E.zones : []), ...(island ? [island.zone] : [])]),
 };
 // a light, crossing or hump pinned to a node or way the drop above removed would point at nothing
 {
@@ -902,4 +1178,6 @@ console.log(`${CITY.name}: ${areas.size} areas, ${ways.length} ways, ${nodes.siz
 for (const A of areas.values()) console.log(`  ${A.name.padEnd(12)} at ${A.ox},${A.oz}  ${A.ways.length} ways, ${A.testCentres.map((t) => t.name).join(', ')}`);
 for (const l of links) console.log(`  link (${l.kind}) ${l.from} -> ${l.to}: ${l.km.toFixed(2)} km`);
 for (const o of outer) console.log(`  ${o.A.name} Ring Road: ${o.note}`);
+if (fly.note) console.log(`  ${fly.note}; ${cleared} buildings under it taken down`);
+if (island) console.log(`  an island: ${island.km.toFixed(1)} km of shore, the sea at ${island.seaLevel} m; ring roads cut at the sea: ${outer.filter((o) => o.seaCut).map((o) => o.A.name).join(', ') || 'none'}`);
 if (E) console.log(`  home at ${E.home.x},${E.home.z}, jets at ${E.airfield.x},${E.airfield.z}; ${estateNet.note}`);

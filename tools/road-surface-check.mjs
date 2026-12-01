@@ -213,7 +213,8 @@ for (const a of region.areas) {
     const onRoad = (x, z) => (hr.get(key(x, z)) || []).some((q) => yAt(q, x, z) != null);
     // (what the road shows at a point is tarmac: the highest thing the road builder laid there, not a footway laid over a turning head's edge)
     const hcAll = hash(flats(part.group, (o) => COVER.has(o.name)));
-    const tarmacOnTop = (x, z) => { let top = -Infinity, name = null; for (const q of hcAll.get(key(x, z)) || []) { const y = yAt(q, x, z); if (y != null && y > top) { top = y; name = q[9].name; } } return TARMAC.has(name); };
+    // (the tarmac within OVERHANG above the foot: a tree under the viaduct has a road 6 m over it, not under it)
+    const tarmacOnTop = (x, z, fy = null) => { let top = -Infinity, name = null; for (const q of hcAll.get(key(x, z)) || []) { const y = yAt(q, x, z); if (y != null && y > top && (fy == null || y - fy < 4.6)) { top = y; name = q[9].name; } } return TARMAC.has(name); };
     sc.group.traverse((o) => {
       if (!o.isInstancedMesh) return;
       const g = o.geometry; if (!g.boundingBox) g.computeBoundingBox();
@@ -227,15 +228,19 @@ for (const a of region.areas) {
     // metre inside a road that is not a service road (one carriageway's kerb and footway laid across
     // the other's lanes where a road splits in two, a corner's kerb round a third road's mouth)
     {
-      const tarAt = (x, z) => (hr.get(key(x, z)) || []).some((q) => yAt(q, x, z) != null), cells = new Set();
+      // (tarmac within OVERHANG of the kerb's own height: a kerb up on the viaduct is not on the street 6 m below it)
+      const tarAt = (x, z, yk) => (hr.get(key(x, z)) || []).some((q) => { const y = yAt(q, x, z); return y != null && Math.abs(y - H(x, z) - yk) < 4.6; }), cells = new Set();
+      const deckOf = (w, x, z) => { if (!w.hasDeck) return 0; let bs = 0, bd = Infinity; for (let i = 0; i < w.pts.length - 1; i++) { const p = w.pts[i], q = w.pts[i + 1], dx = q[0] - p[0], dz = q[1] - p[1], L2 = dx * dx + dz * dz, u = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - p[0]) * dx + (z - p[1]) * dz) / L2)) : 0, d = Math.hypot(p[0] + dx * u - x, p[1] + dz * u - z); if (d < bd) { bd = d; bs = w.cum[i] + Math.sqrt(L2) * u; } } return net.deckAt(w, bs); };
       for (const t of surf) {
         const nm = t[9].name;
         if (nm !== 'kerb' && nm !== 'paving' && nm !== 'pavingBlock') continue;
         st.kerbs++;
         const x = (t[0] + t[3] + t[6]) / 3, z = (t[2] + t[5] + t[8]) / 3;
-        if (depthIn(x, z, true) <= DEEP || !tarAt(x, z)) continue;
-        const k = key(x, z); if (cells.has(k)) continue; cells.add(k); st.kerbOn++;
+        const yk = (t[1] + t[4] + t[7]) / 3 - H(x, z);
+        if (depthIn(x, z, true) <= DEEP || !tarAt(x, z, yk)) continue;
         const w = depthIn.way;
+        if (Math.abs(yk - deckOf(w, x, z)) >= 4.6) continue; // (up on the viaduct over that road, or under it)
+        const k = key(x, z); if (cells.has(k)) continue; cells.add(k); st.kerbOn++;
         if (notes.length < 400 && !process.env.NO_KERB_NOTES) notes.push(`${a.id}: a ${nm === 'kerb' ? 'kerb' : 'footway'} lies ${depthIn(x, z, true).toFixed(1)} m into ${w.name || w.ref || w.id} (${w.cls}) at (${x.toFixed(0)}, ${z.toFixed(0)})`);
       }
     }
@@ -284,7 +289,7 @@ for (const a of region.areas) {
             if (depthIn(wx, wz) > DEEP) { flag(o, wx, wz, `something instanced (${o.material.name || o.name || 'mesh'}, ${dims} m)`); break; }
           }
           // (a post or a trunk whose foot is on tarmac the centre lines do not tell of: the mouth of a junction)
-          if (oy + bb.min.y * e[m + 5] - gy < 0.5 && tarmacOnTop(ox, oz)) { const k = `${o.id}|${Math.floor(ox / 4)}|${Math.floor(oz / 4)}`; if (!places.has(k)) { places.add(k); st.upright++; if (notes.length < 400) notes.push(`${a.id}: something instanced (${dims} m) has its foot on the tarmac at (${ox.toFixed(0)}, ${oz.toFixed(0)}) ${wayAt(ox, oz)}`); } }
+          if (oy + bb.min.y * e[m + 5] - gy < 0.5 && tarmacOnTop(ox, oz, oy + bb.min.y * e[m + 5])) { const k = `${o.id}|${Math.floor(ox / 4)}|${Math.floor(oz / 4)}`; if (!places.has(k)) { places.add(k); st.upright++; if (notes.length < 400) notes.push(`${a.id}: something instanced (${dims} m) has its foot on the tarmac at (${ox.toFixed(0)}, ${oz.toFixed(0)}) ${wayAt(ox, oz)}`); } }
         }
         return;
       }
@@ -342,7 +347,8 @@ for (const a of region.areas) {
         const mx = (t[0] + t[3] + t[6]) / 3, mz = (t[2] + t[5] + t[8]) / 3, h = (t[10] + t[11] + t[12]) / 3;
         if (h > 0.6) st.raised++;
         // left behind: on the ground, where every road it could belong to is more than 1.5 m up
-        if (h < 0.6) { const ws = waysAt(mx, mz); if (ws.length && ws.every((d) => d > 1.5)) { const k = key(mx, mz); if (!leftCells.has(k)) { leftCells.add(k); st.left++; if (notes.length < 400) notes.push(`${a.id}: tarmac left on the ground under a road ${Math.min(...ws).toFixed(1)} m up at (${mx.toFixed(0)}, ${mz.toFixed(0)}) ${wayAt(mx, mz)}`); } } continue; }
+        // (a road OVERHANG or more above the tarmac passes over it: the streets under Driving City's viaduct are not left behind by it)
+        if (h < 0.6) { const ws = waysAt(mx, mz).filter((d) => d - h < 4.6); if (ws.length && ws.every((d) => d > 1.5)) { const k = key(mx, mz); if (!leftCells.has(k)) { leftCells.add(k); st.left++; if (notes.length < 400) notes.push(`${a.id}: tarmac left on the ground under a road ${Math.min(...ws).toFixed(1)} m up at (${mx.toFixed(0)}, ${mz.toFixed(0)}) ${wayAt(mx, mz)}`); } } continue; }
         // a lip: just past an edge of a raised piece, another piece of tarmac between 4 cm and 1.5 m higher or lower
         for (const [i, j, o] of [[0, 3, 6], [3, 6, 0], [6, 0, 3]]) {
           const dx = t[j] - t[i], dz = t[j + 2] - t[i + 2], L = Math.hypot(dx, dz); if (L < 0.05) continue;

@@ -54,7 +54,9 @@ const DRESS = {
 const FRONT_W = 5.4, FRONT_H = 6; // the canvas fronts are drawn for a 5.4 x 6 m face
 const MAX_TREES = { near: 1400, far: 700 };
 
-export const seaLevelAt = (x) => (x <= CLIFF_X0 ? SEA_SHELF : x >= CLIFF_X1 ? SEA_DEEP : SEA_SHELF + ((SEA_DEEP - SEA_SHELF) * (x - CLIFF_X0)) / (CLIFF_X1 - CLIFF_X0));
+// (a region with `seaLevel` in its data, Driving City, has one flat sea at that level all round its shore, with a sea wall and no cliff)
+let flatSea = null;
+export const seaLevelAt = (x) => (flatSea != null ? flatSea : x <= CLIFF_X0 ? SEA_SHELF : x >= CLIFF_X1 ? SEA_DEEP : SEA_SHELF + ((SEA_DEEP - SEA_SHELF) * (x - CLIFF_X0)) / (CLIFF_X1 - CLIFF_X0));
 
 // ---------- small maths ----------
 const hasDOM = typeof document !== 'undefined';
@@ -892,6 +894,8 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
 
   // ---- the coast: which side is the sea, and the pieces per tile ----
   const seaPoly = data.sea && data.sea.length >= 3 ? data.sea : null;
+  if (typeof data.seaLevel === 'number') flatSea = data.seaLevel;
+  const cliffX0 = flatSea != null ? Infinity : CLIFF_X0, cliffX1 = flatSea != null ? Infinity : CLIFF_X1; // (a flat sea: all shelf, all sea wall)
   const coast = (data.coastline || []).filter((p) => Array.isArray(p) && p.length === 2);
   let seaward = 1; // +1: the sea is on the right of the coastline's direction of travel
   if (seaPoly && coast.length > 2) {
@@ -904,12 +908,15 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
     seaward = votes >= 0 ? 1 : -1;
   }
   for (let i = 0; i < coast.length - 1; i++) putBox(idx.coast, bboxOf([coast[i], coast[i + 1]]), [coast[i], coast[i + 1]], 1);
-  const coastZAt = (x) => {
+  // (the coast's z at x; with `nearZ`, of the crossing nearest it: an island's shore crosses an x more than once, and the
+  // pier at Herne Bay was drawn from the island's far side, 12 km long)
+  const coastZAt = (x, nearZ = null) => {
+    let best = null;
     for (let i = 0; i < coast.length - 1; i++) {
       const a = coast[i], b = coast[i + 1];
-      if ((a[0] - x) * (b[0] - x) <= 0 && a[0] !== b[0]) return a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]);
+      if ((a[0] - x) * (b[0] - x) <= 0 && a[0] !== b[0]) { const z = a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]); if (nearZ == null) return z; if (best == null || Math.abs(z - nearZ) < Math.abs(best - nearZ)) best = z; }
     }
-    return null;
+    return best;
   };
   const inSea = (x, z) => !!seaPoly && pointInPoly(seaPoly, x, z);
   // the sea lies to -z (north) of the coast on this stretch; used for things that must face it
@@ -931,26 +938,34 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
     water = waterMaterial(0x1e5c73);
     tickers.push((t) => water.userData.tick(t));
     const sb = bboxOf(seaClip);
-    // deep water under everything seaward of the cliffs
-    const deep = new THREE.Mesh(new THREE.PlaneGeometry(sb.x1 - sb.x0, sb.z1 - sb.z0), water);
-    deep.rotation.x = -Math.PI / 2;
-    deep.position.set((sb.x0 + sb.x1) / 2, SEA_DEEP, (sb.z0 + sb.z1) / 2);
-    statics.add(deep);
+    if (flatSea != null && data.seaParts) {
+      // a flat sea in pieces (the bake's simple polygons), each capped at its level: not one plane over the sea's
+      // whole extent, which lay under the island too and showed through wherever the land is below sea level
+      const g = new GB({ uv: false, color: false });
+      for (const part of data.seaParts) { const c = clipRect(part, R); if (c) g.cap(c, flatSea, new THREE.Color(1, 1, 1)); }
+      statics.add(new THREE.Mesh(g.build(), water));
+    } else {
+      // deep water under everything seaward of the cliffs
+      const deep = new THREE.Mesh(new THREE.PlaneGeometry(sb.x1 - sb.x0, sb.z1 - sb.z0), water);
+      deep.rotation.x = -Math.PI / 2;
+      deep.position.set((sb.x0 + sb.x1) / 2, flatSea != null ? flatSea : SEA_DEEP, (sb.z0 + sb.z1) / 2);
+      statics.add(deep);
+    }
     // the sea-level shelf off the promenade, west of the cliffs
-    const shelfPoly = clipRect(seaClip, { ...R, x1: CLIFF_X0 });
+    const shelfPoly = flatSea != null ? null : clipRect(seaClip, { ...R, x1: cliffX0 });
     if (shelfPoly) {
       const g = new GB({ uv: false, color: false });
       g.cap(shelfPoly, SEA_SHELF, new THREE.Color(1, 1, 1));
       statics.add(new THREE.Mesh(g.build(), water));
     }
     // and a ramp down to the deep water where the cliffs begin
-    if (sb.x1 > CLIFF_X0) {
-      const zs = coast.filter((p) => p[0] >= CLIFF_X0 - 80 && p[0] <= CLIFF_X1 + 80).map((p) => p[1]);
+    if (sb.x1 > cliffX0) {
+      const zs = coast.filter((p) => p[0] >= cliffX0 - 80 && p[0] <= cliffX1 + 80).map((p) => p[1]);
       const zLand = zs.length ? (seaDir[1] < 0 ? Math.max(...zs) + 30 : Math.min(...zs) - 30) : (seaDir[1] < 0 ? sb.z1 : sb.z0);
       const zFar = seaDir[1] < 0 ? sb.z0 : sb.z1;
       const cols = 12, g = new GB({ uv: false, color: false }), w = new THREE.Color(1, 1, 1);
       for (let i = 0; i < cols; i++) {
-        const xa = CLIFF_X0 + ((CLIFF_X1 - CLIFF_X0) * i) / cols, xb = CLIFF_X0 + ((CLIFF_X1 - CLIFF_X0) * (i + 1)) / cols;
+        const xa = cliffX0 + ((cliffX1 - cliffX0) * i) / cols, xb = cliffX0 + ((cliffX1 - cliffX0) * (i + 1)) / cols;
         const a = [xa, seaLevelAt(xa), zLand], b = [xb, seaLevelAt(xb), zLand], c = [xb, seaLevelAt(xb), zFar], d = [xa, seaLevelAt(xa), zFar];
         const ny = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
         if (ny >= 0) g.quad(a, b, c, d, w); else g.quad(a, d, c, b, w);
@@ -969,7 +984,7 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
       const beachMesh = new THREE.Mesh(bg, M.beach);
       beachMesh.receiveShadow = true;
       statics.add(beachMesh);
-      const west = strip.filter((q) => q[0] <= CLIFF_X0 + 5), east = strip.filter((q) => q[0] >= CLIFF_X0 - 5);
+      const west = strip.filter((q) => q[0] <= cliffX0 + 5), east = strip.filter((q) => q[0] >= cliffX0 - 5);
       if (west.length > 1) {
         const wall = new GB({ uv: false, color: false });
         wall.wall(west, 0.6, () => SEA_WALL_H, () => SEA_SHELF - 0.2, white, seaward);          // seaward face
@@ -2261,7 +2276,7 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
         for (const [ox, oz, w, d] of [[-12, 12, 1.2, 22], [12, 12, 1.2, 22], [0, 22, 24, 1.2]]) { g.box(lm.x + ox, by - 2, lm.z + oz, w, 1.1 + 2, d, 0, flint); cs.add(lm.x + ox, lm.z + oz, w, d, 0); }
       } else if (lm.type === 'pier') {
         // deck on piles from the promenade 300 m out to sea, a pavilion at each end
-        const zc = coastZAt(lm.x) ?? lm.z;
+        const zc = coastZAt(lm.x, lm.z) ?? lm.z;
         const dirZ = seaDir[1] < 0 ? -1 : 1;
         const z0 = zc + 2 * -dirZ, z1 = zc + 300 * dirZ, zm = (z0 + z1) / 2;
         deck.box(lm.x, 0.9, zm, 9, 0.35, 302, 0, white, { top: true });
@@ -2276,7 +2291,7 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
         for (let i = 0; i < 12; i++) g.box(lm.x - 16 + (i % 4) * 10.6, -0.6, lm.z - 10 + Math.floor(i / 4) * 10, 0.7, 1.5, 0.7, 0, dark);
       } else if (lm.type === 'harbourArm') {
         // a concrete arm from the shore out to the landmark, with a short return
-        const zc = coastZAt(lm.x) ?? lm.z;
+        const zc = coastZAt(lm.x, lm.z) ?? lm.z;
         const len = Math.abs(zc - lm.z) + 20, zm = (zc + lm.z) / 2;
         g.box(lm.x, -0.6, zm, 8, 2.6, len, 0, new THREE.Color(0xc9c3b8));
         g.box(lm.x + 18, -0.6, lm.z, 44, 2.6, 8, 0, new THREE.Color(0xc9c3b8));

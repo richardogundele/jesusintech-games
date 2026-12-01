@@ -492,7 +492,9 @@ export class RoadNet {
       // ...unless what it crosses is itself a motorway or an A-road: then it is an overbridge, not a span
       // over a river, and left flat it met the road beneath it at grade, a lane across a motorway (24 of
       // them in the city: Fairy Lane over the M60, V7 Saxon Street 1.4 m under the A5 climbing beside it)
-      w.deckH = w.bridge && !w.tunnel && (w.layer || 0) > 0 && (DECKS.test(w.cls) ? crossesLower(w) : crossesLower(w, DECKS)) ? DECK * Math.min(3, w.layer) : 0;
+      // (a `flyover` is up for its whole length whatever it crosses: Driving City's ring road and cross roads
+      // run over the towns on a viaduct, and a piece over open ground must not come down between two that are up)
+      w.deckH = w.bridge && !w.tunnel && (w.layer || 0) > 0 && (w.flyover || (DECKS.test(w.cls) ? crossesLower(w) : crossesLower(w, DECKS))) ? DECK * Math.min(3, w.layer) : 0;
       w.span = null;
       if (w.deckH) decks.push(w);
     }
