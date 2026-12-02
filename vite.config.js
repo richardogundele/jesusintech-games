@@ -5,17 +5,22 @@ import { CITY } from './tools/driving-city.mjs';
 import { REGIONS } from './tools/regions.mjs';
 
 // dev only: POST a JPEG data URL to /__shot?name=foo and it is saved to shots/foo.jpg
-// (lets automated checks capture frames even when no window is visible)
+// (lets automated checks capture frames even when no window is visible; local origins only)
+const LOCAL_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const shotSaver = {
   name: 'shot-saver',
   apply: 'serve',
   configureServer(server) {
     server.middlewares.use('/__shot', (req, res) => {
+      const origin = req.headers.origin || '';
+      if (origin && !LOCAL_ORIGIN.test(origin)) { res.statusCode = 403; return res.end('forbidden'); }
       if (req.method !== 'POST') { res.statusCode = 405; return res.end(); }
-      const name = (new URL(req.url, 'http://x').searchParams.get('name') || 'live').replace(/[^a-z0-9_-]/gi, '');
+      const name = path.basename((new URL(req.url, 'http://localhost').searchParams.get('name') || 'live').replace(/[^a-z0-9_-]/gi, ''));
+      if (!name) { res.statusCode = 400; return res.end('bad name'); }
       let body = '';
       req.on('data', (c) => { body += c; if (body.length > 20e6) req.destroy(); });
       req.on('end', () => {
+        if (!/^data:image\/(jpeg|png|webp);base64,/.test(body)) { res.statusCode = 400; return res.end('bad image'); }
         const b64 = body.replace(/^data:image\/\w+;base64,/, '');
         const dir = path.join(server.config.root, 'shots');
         fs.mkdirSync(dir, { recursive: true });
@@ -28,7 +33,6 @@ const shotSaver = {
 
 // dev only, OPT-IN (run with ASSET_INBOX=1): POST raw bytes to /__save?name=foo.glb to write into
 // assets-src/inbox/foo.glb. Off by default so running `npm run dev` never exposes a cross-origin upload sink.
-const LOCAL_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const fileInbox = {
   name: 'file-inbox',
   apply: 'serve',

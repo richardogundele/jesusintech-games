@@ -8,7 +8,7 @@ import { GUIDES } from './guides.js';
 import { PARKED_ON } from './kent/parked.js';
 
 const $ = (id) => document.getElementById(id);
-const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Drive first: what a learner opens the phone for is to start something, so starting things is the
 // first tab and the first thing on it. The settings it used to share a page with get their own tab.
 const TABS = [['drive', 'Drive'], ['settings', 'Settings'], ['me', 'Profile']];
@@ -169,18 +169,23 @@ export class Phone {
     for (const t of h.slice(-10)) for (const [k, v] of Object.entries(t.rows || {})) count[k] = (count[k] || 0) + v[0] + 3 * (v[1] + v[2]);
     const top = Object.entries(count).sort((a, b) => b[1] - a[1])[0];
     const recent = h.slice(-10), max = Math.max(6, ...recent.map((t) => t.minor));
-    const bars = recent.map((t) => `<i class="${t.passed ? '' : 'fail'}" style="height:${Math.max(4, (t.minor / max) * 100)}%" title="${t.minor} driving fault${t.minor === 1 ? '' : 's'}"></i>`).join('');
+    const bars = recent.map((t) => {
+      const m = Math.max(0, Number(t.minor) || 0);
+      return `<i class="${t.passed ? '' : 'fail'}" style="height:${Math.max(4, Math.min(100, (m / max) * 100))}%" title="${m} driving fault${m === 1 ? '' : 's'}"></i>`;
+    }).join('');
     const a = recent.slice(0, Math.ceil(recent.length / 2)), b = recent.slice(Math.ceil(recent.length / 2));
-    const avg = (x) => x.reduce((s, t) => s + t.minor, 0) / Math.max(1, x.length);
+    const avg = (x) => x.reduce((s, t) => s + (Number(t.minor) || 0), 0) / Math.max(1, x.length);
     const trend = recent.length >= 4 ? (avg(b) < avg(a) - 0.5 ? 'Fewer driving faults lately: keep it up.' : avg(b) > avg(a) + 0.5 ? 'More driving faults lately: run a mock on the roads that catch you out.' : 'Steady.') : '';
     const rows = last.map((t) => {
-      const d = new Date(t.at), when = `${d.getDate()}/${d.getMonth() + 1} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      const d = new Date(t.at), when = Number.isNaN(d.getTime()) ? '' : `${d.getDate()}/${d.getMonth() + 1} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      const centreLabel = esc(t.centreName || (t.centre === 'canterbury' ? 'Canterbury' : 'Herne Bay'));
+      const m = Math.max(0, Number(t.minor) || 0), sr = Math.max(0, Number(t.serious) || 0), dg = Math.max(0, Number(t.dangerous) || 0);
       return `<div class="row"><div class="tick${t.passed ? '' : ' fail'}">${t.passed ? '✓' : '✕'}</div>
-        <div class="grow"><div class="t">${t.centreName || (t.centre === 'canterbury' ? 'Canterbury' : 'Herne Bay')} · ${t.kind === 'real' ? 'driving test' : 'mock'} · ${t.trans === 'auto' ? 'automatic' : 'manual'}</div>
-        <div class="s">${when} · ${t.minor} driving · ${t.serious} serious · ${t.dangerous} dangerous${t.main ? ` · ${esc(t.main)}` : ''}</div></div>
-        ${t.seed != null ? `<button class="buy ghost" data-act="retest" data-id="${t.centre}:${t.seed}">Retry route</button>` : ''}</div>`;
+        <div class="grow"><div class="t">${centreLabel} · ${t.kind === 'real' ? 'driving test' : 'mock'} · ${t.trans === 'auto' ? 'automatic' : 'manual'}</div>
+        <div class="s">${when}${when ? ' · ' : ''}${m} driving · ${sr} serious · ${dg} dangerous${t.main ? ` · ${esc(t.main)}` : ''}</div></div>
+        ${t.seed != null ? `<button class="buy ghost" data-act="retest" data-id="${esc(t.centre)}:${esc(t.seed)}">Retry route</button>` : ''}</div>`;
     }).join('');
-    return `<h3>Your tests</h3><div class="trend">${bars}</div><p class="note">${trend}${top ? ` Most common: <b>${label[top[0]] || top[0]}</b>.` : ''}</p>${rows}`;
+    return `<h3>Your tests</h3><div class="trend">${bars}</div><p class="note">${trend}${top ? ` Most common: <b>${esc(label[top[0]] || top[0])}</b>.` : ''}</p>${rows}`;
   }
 
   me() {

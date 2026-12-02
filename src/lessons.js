@@ -217,6 +217,7 @@ export class LessonRun {
     this.world = world;
     this.def = def;
     this.hooks = hooks;
+    this.checks = []; // the examiner's instructions as a checklist: { text, s, endS, st: 'now'|'ok'|'bad', why }
     this.kent = !!world.net; // the real Kent roads; else Whitmore
     if (this.kent) {
       // a generated test (def.spec) rebuilds exactly from its seed; the lessons use their fixed routes.
@@ -316,12 +317,14 @@ export class LessonRun {
     if (cooldown) this.cool[coolKey] = this.t + cooldown;
     this.faults.push({ sev, cat, s: this.s, at: this.carPos && { x: +this.carPos.x.toFixed(1), z: +this.carPos.z.toFixed(1) }, extra: this.lastExtra });
     this.lastExtra = null;
+    const open = this.checks.find((c) => c.st !== 'ok' && c.st !== 'cut' && this.s <= c.endS + 10); // the earliest still under way: a turn being finished, not the next one just announced
+    if (open) { open.st = 'bad'; open.why ||= cat; if (sev !== 'minor') open.sev = sev; }
     if (!this.def.real) this.hooks.flash?.(`${SEV[sev]}: ${cat}`, sev); // the real test keeps it for the debrief
     this.coach?.onFault(this.faults[this.faults.length - 1]); // a lesson: say what went wrong and why
-    // On a real test a serious or dangerous fault ends the test immediately; on a mock test only a
-    // dangerous fault ends the drive early so the learner can finish practising the rest of the route.
+    // A serious or dangerous fault ends a test, the mock as well as the real one (Richard asked for the
+    // mock to stop too, 2 Dec 2026: a serious fault is a fail, so the drive ends there).
     // (NO_SERIOUS_STOP=1, headless only: drive on after a serious fault for like-for-like gate comparisons)
-    const stopOnSerious = !!this.def.real && !(typeof process !== 'undefined' && process.env?.NO_SERIOUS_STOP);
+    const stopOnSerious = !(typeof process !== 'undefined' && process.env?.NO_SERIOUS_STOP);
     if ((sev === 'dangerous' || (sev === 'serious' && stopOnSerious)) && this.isTest() && !this.endNow) this.endNow = sev === 'dangerous' ? 'danger' : 'serious'; // ends the test (handled next frame in update)
   }
 
@@ -391,6 +394,7 @@ export class LessonRun {
       const lead = e.kind === 'pullup' ? 70 : e.kind === 'rb' ? 75 : 65;
       if (e.text && !e.said && s > (e.sayS ?? e.s - lead) && this.moved) { // (a counted turn is given before the roads it counts: net.js #countRoads)
         e.said = true;
+        this.check(e.text, endOf(e));
         // independent driving: the sat nav gives the directions, not the examiner (in Kent the sat nav card speaks for itself)
         if (this.kent && this.independent) { if (TALK_ANYWAY.includes(e.kind)) this.say(e.text); }
         else if (this.coach && !this.independent) {
@@ -528,6 +532,7 @@ export class LessonRun {
       Object.assign(es, { state: 'braking', t0: this.t, v0: mph });
       this.say('Stop!');
       this.hooks.estop?.(true);
+      this.check('Emergency stop', this.s + 60);
     }
     if (es && es.state === 'braking') {
       if (!es.checked && this.t - es.t0 > 1.6) {
@@ -612,7 +617,8 @@ export class LessonRun {
     if (this.kent) this.satnavUpdate(car);
     if (this.kent && this.def.generated) this.watchClock(car);
     this.coach?.tick(car, mph);
-    this.hooks.hud({ text: this.text, coach: this.coachText, faults: this.counts(), mock: !!this.def.mock, title: this.independent ? 'Independent driving · follow the sat nav' : this.def.title });
+    for (const c of this.checks) if (c.st === 'now' && this.s > c.endS + 10) c.st = 'ok'; // carried out with nothing marked
+    this.hooks.hud({ text: this.text, coach: this.coachText, faults: this.counts(), mock: !!this.def.mock, real: !!this.def.real, checks: this.checks.slice(-5), title: this.independent ? 'Independent driving · follow the sat nav' : this.def.title });
   }
   /**
    * The examiner keeps an eye on the clock. A route is planned to about a quarter of an hour, but what
@@ -1106,6 +1112,7 @@ export class LessonRun {
    * events already passed are gone with the old path and never marked again.
    */
   reroute(car, home = false) { // home: straight to the end, the stretches still to come dropped (watchClock)
+    if (!home) for (const c of this.checks) if (c.st === 'now') { c.st = 'bad'; c.why ||= 'went a different way'; }
     const sNow = this.goodS ?? this.s, net = this.world.net, oldLen = this.route.length;
     const vias = home ? [] : (this.spec.vias || []).filter((v, i) => this.viaS[i] > sNow + 10);
     let r = null;
@@ -1205,6 +1212,11 @@ export class LessonRun {
   /** A test ends the moment you commit a dangerous fault — the examiner stops you for safety and
    * hands over the full report there and then (real tests run on, but Richard asked for this). */
   isTest() { return !!(this.def.mock || this.def.generated); }
+  /** an instruction on the checklist: ticked once it has been carried out with no fault, crossed with the first fault marked while doing it */
+  check(text, endS) {
+    if (!text) return;
+    this.checks.push({ text: text.replace(/,? please\.?$/i, '.').replace(/ Use the [a-z-]+ lane\./, ''), s: this.s, endS, st: 'now', why: null });
+  }
   endOnFault(car, kind) {
     // a serious fault ends it too: a real examiner drives on to the end, but Richard wants the
     // ride cancelled the moment the test is failed, so the report comes there and then
@@ -1227,6 +1239,7 @@ export class LessonRun {
   report(car, terminated) {
     this.done = true;
     this.dispose();
+    for (const c of this.checks) if (c.st === 'now') c.st = terminated ? 'cut' : 'ok'; // the one under way when the test was stopped wasn't finished
     // the DL25: one marking for the pass/fail, the sheet and the debrief (dl25.js); repetition only counts on tests
     const man = this.spec?.manoeuvre || (this.spec?.pullRight ? 'pullright' : this.spec?.end === 'baypark' ? 'baypark' : null);
     const sheet = scoreSheet(this.faults, { test: !!this.def.mock, man });
@@ -1244,7 +1257,8 @@ export class LessonRun {
     const map = this.kent || this.route.pts.length ? { pts: this.route.pts.filter((q, i) => i % 6 === 0).map((q) => [+q.x.toFixed(1), +q.z.toFixed(1)]), faults: this.faults.filter((f) => f.at).map((f) => ({ x: f.at.x, z: f.at.z, sev: f.sev })) } : null;
     const signs = terminated && this.kent && this.world.net ? signsOnRoute(this.world.net, this.route, this.s) : (this.def.signs || null);
     this.hooks.result({ id: this.def.id, title: this.def.title, mock: !!this.def.mock, real: !!this.def.real, practice: !!this.def.practice, passed, counts: c, lines, time: this.t, tasks: this.tasks, trans: this.trans || car.trans,
-      sheet, brief, map, generated: this.def.generated || null, skill: this.coach?.summary() || null, signs, terminated: terminated || false });
+      sheet, brief, map, generated: this.def.generated || null, skill: this.coach?.summary() || null, signs, terminated: terminated || false,
+      checks: this.checks.map((c) => ({ text: c.text, st: c.st, why: c.why, sev: c.sev || null })) });
   }
 
   /** where a fault happened, for the debrief: the roundabout or junction near it, else the road */

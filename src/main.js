@@ -199,17 +199,18 @@ let camShake = 0, crashCooldown = 0; // a jolt + a short mute so one bump doesn'
 let damageCooldown = 0; // one crash bills the repairs once, not every overlapping frame
 let cutscene = null;
 let controlsOpen = false; // the H card: the world waits while it's open
+let gamePaused = false;
 
 function toggleControls() {
   controlsOpen = hud.controls(!controlsOpen, { car: mode === 'car' ? car : null, trans: state.uk.trans });
 }
-// Esc pauses: the frame loop stops stepping the world while window.__game.paused is set (it still
+// Esc pauses: the frame loop stops stepping the world while gamePaused is set (it still
 // renders, so you see the frozen scene behind the overlay)
 function togglePause() {
-  const paused = !!window.__game?.paused;
-  if (!paused && (controlsOpen || !(mode === 'car' || mode === 'foot'))) return; // you can only pause while driving or on foot
-  if (window.__game) window.__game.paused = !paused;
-  document.getElementById('pausescreen')?.classList.toggle('hidden', paused);
+  if (!gamePaused && (controlsOpen || !(mode === 'car' || mode === 'foot'))) return; // you can only pause while driving or on foot
+  gamePaused = !gamePaused;
+  if (gamePaused) keys.clear();
+  document.getElementById('pausescreen')?.classList.toggle('hidden', !gamePaused);
 }
 document.getElementById('pause-resume')?.addEventListener('click', () => togglePause());
 hud.onControlsClose = () => { if (controlsOpen) toggleControls(); };
@@ -262,10 +263,11 @@ function renderFaults() {
   }).join('');
 }
 function openFaults(kind) {
-  if (faultsOpen || lesson || !(mode === 'car' || mode === 'foot') || window.__game?.paused) return;
+  if (faultsOpen || lesson || !(mode === 'car' || mode === 'foot') || gamePaused) return;
   faultsKind = kind === 'serious' ? 'serious' : 'minor';
   faultsOpen = true;
-  if (window.__game) window.__game.paused = true;
+  gamePaused = true;
+  keys.clear();
   renderFaults();
   faultsEl.classList.remove('hidden');
 }
@@ -273,7 +275,7 @@ function closeFaults() {
   if (!faultsOpen) return;
   faultsOpen = false;
   faultsEl.classList.add('hidden');
-  if (window.__game) window.__game.paused = false;
+  gamePaused = false;
 }
 hud.onFaults = openFaults;
 document.getElementById('faults-close').addEventListener('click', (e) => { e.currentTarget.blur(); closeFaults(); });
@@ -333,7 +335,7 @@ const learnerCar = () => mode === 'car' && car?.drive;
 window.addEventListener('keydown', (e) => {
   if (e.target?.tagName === 'INPUT') return; // typing on the phone (your number plate): the game keys stay out of it
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
-  const tabTogglesPhone = e.code === 'Tab' && !faultsOpen && !controlsOpen && !window.__game?.paused && (mode === 'foot' || mode === 'car' || mode === 'phone');
+  const tabTogglesPhone = e.code === 'Tab' && !faultsOpen && !controlsOpen && !gamePaused && (mode === 'foot' || mode === 'car' || mode === 'phone');
   if (tabTogglesPhone) e.preventDefault();
   keys.add(e.code);
   if (e.repeat) return;
@@ -344,8 +346,8 @@ window.addEventListener('keydown', (e) => {
   if (controlsOpen) { if (e.code === 'Escape') toggleControls(); return; }
   // Esc pauses the world while driving or on foot (and resumes it); while paused, only Esc works
   if (e.code === 'Escape' && (mode === 'car' || mode === 'foot')) { e.preventDefault(); togglePause(); return; }
-  if (window.__game?.paused) { if (e.code === 'Escape') togglePause(); return; }
-  if (learnerCar() && !window.__game?.autoDrive) {
+  if (gamePaused) { if (e.code === 'Escape') togglePause(); return; }
+  if (learnerCar() && !(import.meta.env.DEV && window.__game?.autoDrive)) {
     // Shift (held) is the clutch (readInput); P park, N neutral, D drive, R reverse, 1-5 a manual's gears (D is
     // first in a manual, P its neutral), I engine, Space handbrake. 0 and 9, the old neutral and park, still work.
     const g = { KeyP: 'P', KeyN: 'N', KeyD: 'D', KeyR: 'R', Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4, Digit5: 5, Digit0: 'N', Digit9: 'P', Numpad1: 1, Numpad2: 2, Numpad3: 3, Numpad4: 4, Numpad5: 5, Numpad0: 'N', Numpad9: 'P' }[e.code];
@@ -929,13 +931,13 @@ function rebuildLearner(w) {
 }
 /** the phone's "Learning in" choice: every learner car already built changes gearbox (and badge) */
 function setLearnerTrans(t) {
-  if (lesson && !window.__game?.autoQuiz) { hud.toast('Finish (or stop) this lesson before you change car', 2600); return; }
+  if (lesson && !(import.meta.env.DEV && window.__game?.autoQuiz)) { hud.toast('Finish (or stop) this lesson before you change car', 2600); return; }
   state.uk.trans = t; save();
   for (const w of Object.values(worlds)) for (const c of w.cars) if (c.drive) { c.setTrans(t); if (c.autoBadge) c.autoBadge.visible = t === 'auto'; }
 }
 /** the phone's "Lesson car" choice: take lessons in any car you own (it wears L plates) */
 function setLessonCar(id) {
-  if (lesson && !window.__game?.autoQuiz) { hud.toast('Finish (or stop) this test before you change car', 2600); return; }
+  if (lesson && !(import.meta.env.DEV && window.__game?.autoQuiz)) { hud.toast('Finish (or stop) this test before you change car', 2600); return; }
   state.uk.lessonCar = !id || id === 'learner' ? null : id; save();
   for (const w of Object.values(worlds)) rebuildLearner(w);
   const base = CARS[state.uk.lessonCar];
@@ -943,7 +945,7 @@ function setLessonCar(id) {
 }
 /** the phone's "Your car": a paint colour (null = the car's own) and your registration */
 function setPaint(hex) {
-  if (lesson && !window.__game?.autoQuiz) { hud.toast('Finish (or stop) this test before you repaint', 2600); return; }
+  if (lesson && !(import.meta.env.DEV && window.__game?.autoQuiz)) { hud.toast('Finish (or stop) this test before you repaint', 2600); return; }
   if (car?.id === 'learner' && car.speedKmh > 5) { hud.toast('Pull over and stop before you repaint', 2400); return; }
   state.uk.paint = Number.isInteger(hex) ? hex : null; save();
   for (const w of Object.values(worlds)) rebuildLearner(w);
@@ -951,7 +953,7 @@ function setPaint(hex) {
 function setPlate(text) {
   const t = String(text || '').toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 8);
   if (t.replace(/ /g, '').length < 2) { hud.toast('A plate needs at least two letters or numbers', 2400); return; }
-  if (lesson && !window.__game?.autoQuiz) { hud.toast('Finish (or stop) this test before you change the plate', 2600); return; }
+  if (lesson && !(import.meta.env.DEV && window.__game?.autoQuiz)) { hud.toast('Finish (or stop) this test before you change the plate', 2600); return; }
   if (car?.id === 'learner' && car.speedKmh > 5) { hud.toast('Pull over and stop before you change the plate', 2400); return; }
   state.uk.plate = t; save();
   for (const w of Object.values(worlds)) rebuildLearner(w);
@@ -1186,8 +1188,17 @@ function quiz({ title, q, a, plate = false, img = null, cancelable = false, reve
     const order = a.map((_, i) => i).sort(() => Math.random() - 0.5);
     $('quiz-title').textContent = title;
     $('quiz-q').textContent = q;
-    $('quiz-plate').innerHTML = img ? `<img src="${img}" alt="road sign">` : ''; // a road sign to name
-    $('quiz-plate').classList.toggle('hidden', !img);
+    const plateEl = $('quiz-plate');
+    plateEl.textContent = '';
+    if (typeof img === 'string' && /^data:image\/(png|jpeg|webp|svg\+xml);base64,/.test(img)) {
+      const im = document.createElement('img');
+      im.src = img;
+      im.alt = 'road sign';
+      plateEl.appendChild(im);
+      plateEl.classList.remove('hidden');
+    } else {
+      plateEl.classList.add('hidden');
+    }
     $('quiz').dataset.theme = state.theme === 'dark' ? 'dark' : 'light';
     $('quiz').classList.toggle('eyes', plate); // the eyesight check: nothing blurred over the view, and the card clear of the car
     const closeBtn = $('quiz-close');
@@ -1252,7 +1263,7 @@ function quiz({ title, q, a, plate = false, img = null, cancelable = false, reve
       keys.clear();
       resolve(ok);
     }
-    if (window.__game?.autoQuiz) setTimeout(() => done(true), 0);
+    if (import.meta.env.DEV && window.__game?.autoQuiz) setTimeout(() => done(true), 0);
   });
 }
 
@@ -1388,7 +1399,7 @@ const lessonHooks = {
   },
 };
 // ---------- the examiner's marking sheet (DL25) on the result screen ----------
-const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 /** tally strokes, the way an examiner marks driving faults: |||| then a fifth across them */
 const tally = (n) => (n ? '<span class="tally">' + '<s>||||</s> '.repeat(Math.floor(n / 5)) + '|'.repeat(n % 5) + '</span>' : '');
 function sheetHtml(r) {
@@ -1416,8 +1427,16 @@ function sheetHtml(r) {
       <div class="total">Total driving faults <b>${S.total}</b> · serious <b>${S.serious}</b> · dangerous <b>${S.dangerous}</b> · ${r.terminated === 'player' ? 'NO RESULT: stopped before the end' : `${S.passed ? 'PASS' : 'FAIL'} (15 or fewer driving faults, no serious or dangerous)`}</div>
       ${S.habitual.length ? `<div class="note">S* ${esc(S.habitual.join(', '))}: four or more driving faults of the same kind. Examiners can mark a fault repeated like that as serious (DT1: a fault can "by constant repetition, be regarded as serious").</div>` : ''}
       ${improve ? `<h4>What to improve</h4>${improve}` : '<h4>Nothing to improve today</h4>'}
+      ${checklistHtml(r.checks)}
       ${r.signs?.length ? `<h4>Signs on your route</h4><div class="signs">${r.signs.map((x) => `<span>${esc(x.sign)}${x.n > 1 ? ` ×${x.n}` : ''}</span>`).join('')}</div>` : ''}
     </div>`;
+}
+/** every instruction the examiner gave, in order: ✓ carried out cleanly, ✗ with the first fault marked on it */
+function checklistHtml(checks) {
+  if (!checks?.length) return '';
+  const ok = checks.filter((c) => c.st === 'ok').length;
+  const mark = { ok: '✓', bad: '✗', cut: '·', now: '·' };
+  return `<h4>The examiner's instructions · ${ok} of ${checks.length} done cleanly</h4><ol class="checks">${checks.map((c) => `<li class="${c.st}${c.sev ? ' ' + c.sev : ''}"><i>${mark[c.st] || '·'}</i><span>${esc(c.text)}${c.st === 'bad' && c.why ? `<em>${esc(c.why)}</em>` : c.st === 'cut' ? '<em>the test ended here</em>' : ''}</span></li>`).join('')}</ol>`;
 }
 /** the route with a dot where each fault happened (amber driving, red serious, purple dangerous) */
 function drawResultMap(map) {
@@ -1616,7 +1635,8 @@ async function setUpLesson(id) {
   // the gearbox you're learning in (the clutch and gears lessons are always in the manual)
   learner.setTrans(def.trans || state.uk.trans);
   if (learner.autoBadge) learner.autoBadge.visible = learner.trans === 'auto';
-  if (tiled && !window.__game?.autoQuiz) { hud.show(false); await fade(1); }
+  const autoQuiz = Boolean(import.meta.env.DEV && window.__game?.autoQuiz);
+  if (tiled && !autoQuiz) { hud.show(false); await fade(1); }
   const pre = [];
   if (def.checks && inCity && world.eyesight?.some((e) => e.centre === centre)) { // an eyesight car is parked at every Driving City centre
     // the real test opens with an eyesight check (read a number plate about 20 m away) and a tell me question
@@ -1632,7 +1652,7 @@ async function setUpLesson(id) {
     player.heading = spot.heading;
     // Everything within 80 m has to be standing before we can tell what it hides: at Stoke a verge
     // arrived a second after the check had picked its spot, and hid the plate behind it.
-    if (tiled) await warmTiles(player.pos.x, player.pos.z, window.__game?.autoQuiz ? 0 : 8000, 80);
+    if (tiled) await warmTiles(player.pos.x, player.pos.z, autoQuiz ? 0 : 8000, 80);
     // Stand where the plate can be seen and look. The question says how far away that turned out
     // to be, which is 20 m unless something still had to be stepped round.
     const undo = [];
@@ -1649,7 +1669,7 @@ async function setUpLesson(id) {
     let view = frame();
     if (tiled) { hud.show(true); await fade(0); }
     draw();
-    if (!window.__game?.autoQuiz) {
+    if (!autoQuiz) {
       // no distance here: the second look below can move you, and the question states the real one
       hud.toast('Look at the dark blue car ahead — read its number plate', 3200);
       await wait(3400);
@@ -1695,7 +1715,7 @@ async function setUpLesson(id) {
     if (!tmRes) pre.push('Show me/tell me: tell me question');
     eyeShot = null;
     replant();
-    if (tiled && !window.__game?.autoQuiz) { hud.show(false); await fade(1); }
+    if (tiled && !autoQuiz) { hud.show(false); await fade(1); }
     car = learner;
     mode = 'car';
     player.mesh.visible = false;
@@ -1705,7 +1725,7 @@ async function setUpLesson(id) {
     // traffic flows (a via 70 m back along the street in that lane), ending alongside the car in front
     const net = world.net, from = car.pos, sp = net.parked.nearestSpace(from.x, from.z, 3000);
     // (the screen is faded out by now: bring it back before saying so, or the player is left in the dark)
-    if (!sp) { lesson = null; mode = 'car'; if (tiled && !window.__game?.autoQuiz) { hud.show(true); await fade(0); } hud.toast('No marked parking space within 3 km of here. Drive into town and try again.', 4500); return; }
+    if (!sp) { lesson = null; mode = 'car'; if (tiled && !autoQuiz) { hud.show(true); await fade(0); } hud.toast('No marked parking space within 3 km of here. Drive into town and try again.', 4500); return; }
     const w = net.ways.get(sp.way), k = sp.side > 0 ? 1 : -1, at = (s) => net.laneCentre(w, k, Math.max(0, Math.min(w.len, s)));
     const via = at(sp.s - sp.side * 70), to = at(sp.s + sp.side * (sp.len / 2 + 2.4 + 1.2));
     def = { ...def, spec: { centre: 'herne', start: { x: from.x, z: from.z }, vias: [{ x: via.x, z: via.z }], to: { x: to.x, z: to.z }, end: 'parallel', space: sp, noUturn: true } };
@@ -1720,15 +1740,15 @@ async function setUpLesson(id) {
   snapCamera();
   if (tiled) {
     lesson.waiting = true; // the lesson clock doesn't run while the tiles fill in behind the fade
-    await warmTiles(st.x, st.z, window.__game?.autoQuiz ? 0 : 1500);
+    await warmTiles(st.x, st.z, autoQuiz ? 0 : 1500);
     lesson.waiting = false;
-    if (!window.__game?.autoQuiz) { hud.show(true); await fade(0); }
+    if (!autoQuiz) { hud.show(true); await fade(0); }
     const centreName = def.generated?.centreName || (centre === 'canterbury' ? 'Canterbury' : 'Herne Bay');
     hud.toast(`${centreName} driving test centre · ${car.trans === 'manual' ? 'manual' : 'automatic'}. Z and X are the indicators, Q checks your mirrors.`, 4000);
   }
   // a first lesson starts with the cockpit drill, and some with the picture that goes with them
   // (the gear stick for the gears lesson, the clutch and gas see-saw for the clutch one)
-  if (!window.__game?.autoQuiz && (def.cockpit || def.guide)) {
+  if (!autoQuiz && (def.cockpit || def.guide)) {
     lesson.waiting = true;
     if (def.cockpit) await cockpitCheck(guideHooks);
     if (def.guide) await showGuide(def.guide.id, guideHooks, { pages: def.guide.pages, quiz: false, title: 'Before we start' });
@@ -1758,7 +1778,7 @@ function driveFeedback(c) {
 const habit = { stalls: null, waitT: 0, last: { stall: -1e9, rest: -1e9 } };
 function habits(c, d) {
   const now = performance.now() / 1000;
-  if (d.kind !== 'manual' || lesson?.def?.real || window.__game?.autoDrive) { habit.stalls = d.stalls; habit.waitT = 0; return; }
+  if (d.kind !== 'manual' || lesson?.def?.real || (import.meta.env.DEV && window.__game?.autoDrive)) { habit.stalls = d.stalls; habit.waitT = 0; return; }
   if (habit.stalls != null && d.stalls > habit.stalls && now - habit.last.stall > 90) {
     habit.last.stall = now;
     setTimeout(() => hud.toast('Clutch and gas are a see-saw: as your left foot lifts the clutch to the bite, your right foot adds a little gas. Lift too far with too little gas and it stalls.', 6500), 2800);
@@ -1965,7 +1985,7 @@ let elapsed = 0;
 function frame() {
   requestAnimationFrame(frame);
   const dt = Math.min(clock.getDelta(), 0.05);
-  if (!window.__game?.paused) step(dt);
+  if (!gamePaused) step(dt);
   draw();
 }
 
@@ -2007,7 +2027,7 @@ function step(dt) {
     }
   } else {
     if (mode === 'car') {
-      if (lesson && window.__game?.autoDrive) {
+      if (import.meta.env.DEV && lesson && window.__game?.autoDrive) {
         const o = carefulDriver(lesson, car, autoState, window.__game.badDriver);
         Object.assign(input, o.input);
         drive.indicator = o.indicator;
@@ -2133,31 +2153,55 @@ startBtn.disabled = false;
 startBtn.textContent = 'Enter';
 frame();
 
-// debug handle for testing in the console
-window.__game = {
-  get world() { return world; }, get car() { return car; }, get mode() { return mode; }, player, keys, camera, pipeline, renderer,
-  state, P, phone, audio, worlds, freeExam, togglePhone, interact, enterWorld, ensureWorldData, hud, startLesson, startTest, setLearnerTrans, setLessonCar, goHome,
-  get lesson() { return lesson; }, drive, autoDrive: false,
-  // dev: render the current frame and save it to shots/<name>.jpg via the Vite dev server
-  async shot(name = 'live', w = 1280, h = 800) {
-    const prev = renderer.getSize(new THREE.Vector2());
-    renderer.setSize(w, h, false);
-    pipeline.setSize(w, h);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-    draw();
-    const url = renderer.domElement.toDataURL('image/jpeg', 0.88);
-    renderer.setSize(prev.x, prev.y, false);
-    pipeline.setSize(prev.x, prev.y);
-    camera.aspect = prev.x / prev.y;
-    camera.updateProjectionMatrix();
-    await fetch(`/__shot?name=${encodeURIComponent(name)}`, { method: 'POST', body: url });
-    return name;
-  },
-  // advance the simulation by `seconds` at 60 Hz, then render once (works even when the tab is hidden)
-  advance(seconds) {
-    for (let i = 0; i < Math.round(seconds * 60); i++) step(1 / 60);
-    draw();
-  },
-};
-if (import.meta.env.DEV) import('./devtest.js');
+// Counts a page view on the admin dashboard (production host only, no cookies, skipped for DNT/GPC).
+// Kept in the module bundle rather than an inline script so CSP requires no 'unsafe-inline' for scripts.
+(function trackVisit() {
+  const endpoint = 'https://admin.jesusintech.com/api/visit';
+  let lastPath = '';
+  const ping = () => {
+    try {
+      if (navigator.doNotTrack === '1' || navigator.globalPrivacyControl) return;
+      if (!/^driveuk\.jesusintech\.com$/.test(location.hostname)) return;
+      const p = location.pathname;
+      if (p === lastPath) return;
+      const body = JSON.stringify({ p, r: lastPath ? '' : document.referrer });
+      lastPath = p;
+      fetch(endpoint, { method: 'POST', body, keepalive: true, mode: 'no-cors', credentials: 'omit' }).catch(() => {});
+    } catch { /* ignore */ }
+  };
+  ping();
+  const origPush = history.pushState;
+  history.pushState = function (...args) { origPush.apply(this, args); ping(); };
+  window.addEventListener('popstate', ping);
+}());
+
+// debug handle for local development and automated checks only (stripped from production builds)
+if (import.meta.env.DEV) {
+  window.__game = {
+    get world() { return world; }, get car() { return car; }, get mode() { return mode; },
+    get paused() { return gamePaused; }, set paused(v) { gamePaused = !!v; },
+    player, keys, camera, pipeline, renderer,
+    state, P, phone, audio, worlds, freeExam, togglePhone, interact, enterWorld, ensureWorldData, hud, startLesson, startTest, setLearnerTrans, setLessonCar, goHome,
+    get lesson() { return lesson; }, drive, autoDrive: false,
+    async shot(name = 'live', w = 1280, h = 800) {
+      const prev = renderer.getSize(new THREE.Vector2());
+      renderer.setSize(w, h, false);
+      pipeline.setSize(w, h);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      draw();
+      const url = renderer.domElement.toDataURL('image/jpeg', 0.88);
+      renderer.setSize(prev.x, prev.y, false);
+      pipeline.setSize(prev.x, prev.y);
+      camera.aspect = prev.x / prev.y;
+      camera.updateProjectionMatrix();
+      await fetch(`/__shot?name=${encodeURIComponent(name)}`, { method: 'POST', body: url });
+      return name;
+    },
+    advance(seconds) {
+      for (let i = 0; i < Math.round(seconds * 60); i++) step(1 / 60);
+      draw();
+    },
+  };
+  import('./devtest.js');
+}

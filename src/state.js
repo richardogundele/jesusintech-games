@@ -32,25 +32,50 @@ const DEFAULTS = () => ({
   songs: { on: false, shuffle: false, volume: 0.8, last: null, yt: false }, // your own music (the files live in IndexedDB) and the YouTube radio
 });
 
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+function safeMerge(base, src) {
+  const out = { ...base };
+  if (!src || typeof src !== 'object' || Array.isArray(src)) return out;
+  for (const k of Object.keys(src)) {
+    if (!UNSAFE_KEYS.has(k) && Object.prototype.hasOwnProperty.call(base, k)) out[k] = src[k];
+  }
+  return out;
+}
+function safeDict(src) {
+  const out = {};
+  if (!src || typeof src !== 'object' || Array.isArray(src)) return out;
+  for (const k of Object.keys(src)) if (!UNSAFE_KEYS.has(k)) out[k] = src[k];
+  return out;
+}
+const finiteNum = (v, fallback = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+
 function load() {
   const d = DEFAULTS();
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { /* corrupt: start fresh */ }
-  const out = { ...d, ...saved };
-  for (const k of ['owned', 'stats', 'best', 'daily', 'streak', 'wins', 'uk', 'look', 'songs', 'career', 'cars']) {
-    out[k] = { ...d[k], ...(saved[k] && typeof saved[k] === 'object' ? saved[k] : {}) };
+  const out = safeMerge(d, saved);
+  for (const k of ['owned', 'stats', 'daily', 'streak', 'wins', 'uk', 'look', 'songs', 'career', 'cars']) {
+    out[k] = safeMerge(d[k], saved[k]);
   }
-  out.cars.condition = out.cars.condition && typeof out.cars.condition === 'object' ? out.cars.condition : {};
+  out.best = safeDict(saved.best);
+  out.wins.counts = safeDict(out.wins.counts);
+  out.balance = finiteNum(out.balance, d.balance);
+  out.name = typeof out.name === 'string' ? out.name.slice(0, 24) : '';
+  out.theme = out.theme === 'dark' ? 'dark' : 'light';
+  out.stats.km = Math.max(0, finiteNum(out.stats.km, 0));
+  out.stats.topKmh = Math.max(0, finiteNum(out.stats.topKmh, 0));
+  out.cars.condition = safeDict(out.cars.condition);
   out.cars.writtenOff = Array.isArray(out.cars.writtenOff) ? out.cars.writtenOff.filter((id) => typeof id === 'string') : [];
-  out.career.last10 = Array.isArray(out.career.last10) ? out.career.last10.filter((x) => x && typeof x === 'object').slice(-10) : [];
-  out.owned.cars = Array.isArray(out.owned.cars) ? out.owned.cars.filter((c) => c && typeof c === 'object' && typeof c.id === 'string') : [];
+  out.career.last10 = Array.isArray(out.career.last10) ? out.career.last10.filter((x) => x && typeof x === 'object' && !Array.isArray(x)).slice(-10) : [];
+  out.owned.cars = Array.isArray(out.owned.cars) ? out.owned.cars.filter((c) => c && typeof c === 'object' && !Array.isArray(c) && typeof c.id === 'string') : [];
   out.owned.jets = Array.isArray(out.owned.jets) ? out.owned.jets.filter((id) => typeof id === 'string') : [];
-  out.log = Array.isArray(out.log) ? out.log.filter((e) => e && typeof e === 'object') : [];
+  out.log = Array.isArray(out.log) ? out.log.filter((e) => e && typeof e === 'object' && !Array.isArray(e)) : [];
   if ((saved.lookV || 0) < 2) { out.look.outfit = 'Realistic soldier'; out.lookV = 2; } // Richard chose the realistic soldier (2026-10-14)
   if ((saved.homeV || 0) < 1) { out.world = 'kent'; out.homeV = 1; } // home moved to Kent (2026-10-15)
   // the driving school (2026-10-16): the old boolean licence was won in the old automatic-only car, and a
   // pass in an automatic gives an automatic-only licence (real UK rule), so true becomes 'auto'
   const uk = out.uk;
+  uk.lessons = safeDict(uk.lessons);
   if (uk.licence === true) uk.licence = 'auto';
   if (uk.licence !== 'auto' && uk.licence !== 'full') uk.licence = false;
   uk.trans = uk.trans === 'manual' ? 'manual' : 'auto'; // you learn in an automatic unless you chose a manual
@@ -58,13 +83,28 @@ function load() {
   // 'manual' written into it, whether or not anyone chose it, so move those across; a full licence
   // is the one proof the manual was meant, and the phone's Settings put it back in a tap.
   if ((saved.transV || 0) < 1) { if (uk.licence !== 'full') uk.trans = 'auto'; out.transV = 1; }
-  uk.history = Array.isArray(uk.history) ? uk.history.filter((t) => t && typeof t === 'object' && !Array.isArray(t)).slice(-60) : [];
-  // the lessons went (2026-10-26): there are mock tests and the real test now. Every test driven
-  // before that was a practice of the same format, so it reads as a mock
-  for (const t of uk.history) if (t.kind !== 'real') t.kind = 'mock';
-  uk.hints = uk.hints && typeof uk.hints === 'object' ? uk.hints : {};
+  uk.history = Array.isArray(uk.history)
+    ? uk.history.filter((t) => t && typeof t === 'object' && !Array.isArray(t)).slice(-60).map((t) => ({
+        at: typeof t.at === 'string' ? t.at : new Date(0).toISOString(),
+        id: typeof t.id === 'string' ? t.id.slice(0, 48) : '',
+        title: typeof t.title === 'string' ? t.title.slice(0, 80) : '',
+        kind: t.kind === 'real' ? 'real' : 'mock',
+        centre: typeof t.centre === 'string' ? t.centre.replace(/[^a-z0-9:_-]/gi, '').slice(0, 40) : 'kent',
+        centreName: typeof t.centreName === 'string' ? t.centreName.slice(0, 48) : null,
+        trans: t.trans === 'manual' ? 'manual' : 'auto',
+        seed: Number.isInteger(t.seed) ? t.seed : null,
+        passed: !!t.passed,
+        minor: Math.max(0, Math.round(finiteNum(t.minor, 0))),
+        serious: Math.max(0, Math.round(finiteNum(t.serious, 0))),
+        dangerous: Math.max(0, Math.round(finiteNum(t.dangerous, 0))),
+        rows: safeDict(t.rows),
+        main: typeof t.main === 'string' ? t.main.slice(0, 120) : '',
+        minutes: Math.max(0, finiteNum(t.minutes, 0)),
+      }))
+    : [];
+  uk.hints = safeDict(uk.hints);
   uk.paint = Number.isInteger(uk.paint) ? uk.paint : null;
-  uk.plate = typeof uk.plate === 'string' ? uk.plate : '';
+  uk.plate = typeof uk.plate === 'string' ? uk.plate.replace(/[^A-Z0-9 ]/gi, '').slice(0, 8) : '';
   return out;
 }
 
