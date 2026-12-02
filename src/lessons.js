@@ -81,14 +81,15 @@ const DT1_START = 'Throughout the drive continue ahead, unless traffic signs dir
 // test centre; `route` names its entry in KENT_ROUTES.
 const KENT = [
   {
-    id: 'moveoff', world: 'kent', route: 'moveoff', cockpit: true, guide: { id: 'moveoff', pages: [1] }, title: 'Moving off and stopping', blurb: 'The Boulevard by the Herne Bay test centre: mirrors, signal, move off, pull up on the left, an angled start.',
-    intro: "Hi {name}, I'm Sarah, your instructor. We're outside the Herne Bay test centre on The Boulevard. Today: moving off and stopping. Check your mirrors with Q, signal right with X, then move off and keep to the left.",
+    id: 'moveoff', world: 'kent', route: 'moveoff', cockpit: true, guide: { id: 'moveoff', pages: [1] }, title: 'Moving off and stopping', blurb: 'Quiet straight stretch on Reculver Road: mirrors, signal, move off, three kerbside pull-ups and an angled start behind a parked car.',
+    intro: "Hi {name}, I'm Sarah, your instructor. We're on a quiet stretch of Reculver Road for moving off and stopping. Check your mirrors with Q, signal right with X, then move off and keep to the left.",
   },
   // the gearbox lessons: only the ones for the car you're learning in are offered (def.trans)
   {
-    id: 'clutch', world: 'kent', route: 'clutch', trans: 'manual', engineOff: true, cockpit: true, guide: { id: 'moveoff', pages: [0, 2] }, title: 'Clutch control', blurb: 'The Boulevard: start the engine, find the biting point, move off and stop again and again, and a stall on purpose so you know how to recover.',
-    intro: "Hi {name}, I'm Sarah. Today it's all about the clutch, here on The Boulevard. The engine's off and the handbrake's on.",
+    id: 'clutch', world: 'kent', route: 'clutch', trans: 'manual', engineOff: true, cockpit: true, guide: { id: 'moveoff', pages: [0, 2] }, title: 'Clutch control', blurb: 'Quiet straight stretch: start the engine, find the biting point, move off and stop, plus a deliberate stall and calm recovery.',
+    intro: "Hi {name}, I'm Sarah. Today it's all about the clutch on this quiet stretch of Reculver Road. The engine's off and the handbrake's on.",
     drills: { start: ['start', 'bite', 'biteDown'], stop2: ['stall', 'recover'] },
+    tasks: ['start', 'bite', 'biteDown', 'stall', 'recover'],
   },
   {
     id: 'gears', world: 'kent', route: 'gears', trans: 'manual', guide: { id: 'controls', pages: [1, 2] }, title: 'Gears', blurb: 'Up through the gears on Reculver Road and the A299 link at the right speeds, down for the Eddington roundabouts, fifth on the Thanet Way.',
@@ -96,29 +97,30 @@ const KENT = [
     tasks: ['up4', 'down', 'block'],
   },
   {
-    id: 'autocontrols', world: 'kent', route: 'autocontrols', trans: 'auto', engineOff: true, cockpit: true, title: 'Automatic controls', blurb: 'P, R, N and D, creeping at walking pace with just the brake, reversing a car length, and the handbrake at every stop.',
-    intro: "Hi {name}, I'm Sarah. An automatic has no clutch: the lever does the work. P to park, R reverse, N neutral, D drive. In D it creeps forward on its own, so your right foot covers the brake.",
-    drills: { start: ['astart', 'select', 'creep'], stop1: ['reverse', 'select2'], stop2: ['secureP', 'select2'] },
+    id: 'autocontrols', world: 'kent', route: 'autocontrols', trans: 'auto', engineOff: true, cockpit: true, title: 'Automatic controls', blurb: 'Quiet straight stretch: P, R, N and D, creeping at walking pace with just the brake, reversing a car length, and the handbrake at every stop.',
+    intro: "Hi {name}, I'm Sarah. We're on a quiet straight road with no roundabouts. An automatic has no clutch: P to park, R reverse, N neutral, D drive. In D it creeps on its own, so cover the brake.",
+    drills: { start: ['astart', 'select', 'creep'], stop1: ['handbrake', 'reverse', 'select2'], stop2: ['secureP', 'select2'] },
+    tasks: ['astart', 'select', 'creep', 'handbrake', 'reverse', 'select2', 'secureP'],
   },
   {
-    id: 'junctions', world: 'kent', route: 'junctions', guide: { id: 'junctions', pages: [1] }, title: 'Junctions', blurb: "About twenty junctions in Herne Bay's town streets: turning left and right into side roads, emerging at T-junctions, crossroads and a mini roundabout.",
-    intro: "Junctions today: about twenty of them, in the town. For each one I'll tell you the routine as we come up to it, and tick the steps off as you do them. It's always mirrors, signal, then slow down, and at a give-way line, look both ways and only go when it's clear.",
+    id: 'junctions', world: 'kent', route: 'junctions', guide: { id: 'junctions', pages: [1] }, title: 'Junctions', blurb: "Starts right in Herne Bay's town streets: ~20 back-to-back left/right turns, T-junctions, crossroads and a mini roundabout.",
+    intro: "We're straight into Herne Bay's town streets for junctions: about twenty of them, starting just ahead. Mirrors, signal, slow down, and at every give-way line, look both ways before emerging.",
   },
   {
-    id: 'roundabouts', world: 'kent', route: 'roundabouts', title: 'Roundabouts', blurb: 'Altira, the Margate Road rings, the Eddington junction and the big Greenhill roundabout.',
-    intro: 'Roundabouts. Give way to traffic coming from your right. Signal left on the approach for the first exit; none for straight on; for an exit to the right, the right-hand lane and a right signal; and always signal left once you pass the exit before yours.',
+    id: 'roundabouts', world: 'kent', route: 'roundabouts', title: 'Roundabouts', blurb: 'Starts right at the first roundabout: Margate Road, Altira, the multi-lane Eddington rings, Greenhill and Sea Street.',
+    intro: 'Seven roundabouts ahead, starting in 50 metres. Give way to traffic from your right. Signal left for the first exit, none for straight on, right lane and right signal for exits to the right, and always signal left to leave.',
   },
   {
-    id: 'crossings', world: 'kent', route: 'crossings', title: 'Crossings and lights', blurb: 'Zebra crossings in the town and along Central Parade, and a set of traffic lights: reading them early and stopping for people.',
-    intro: 'Pedestrian crossings and traffic lights. If someone is on or waiting at a zebra, stop and let them cross. Stop at a red light behind the white line. The town is 20 mph.',
+    id: 'crossings', world: 'kent', route: 'crossings', title: 'Crossings and lights', blurb: 'Starts right on King\'s Road: 4 zebra crossings and 9 sets of traffic lights through Station Road, High Street and Central Parade.',
+    intro: "Pedestrian crossings and traffic lights right ahead in 20 mph town streets. Stop for anyone on or waiting at a zebra, and stop behind the white line at red lights.",
   },
   {
-    id: 'dual', world: 'kent', route: 'dual', title: 'Dual carriageways', blurb: 'The A299 at 70: the three Eddington roundabouts, joining from the slip road, lane discipline, leaving at Margate Road.',
-    intro: "Today: the Thanet Way. The white sign with a black bar means the national speed limit: 70 on a dual carriageway. Match the traffic's speed on the slip road, keep left unless you're overtaking, and mirrors and a signal before every lane change.",
+    id: 'dual', world: 'kent', route: 'dual', title: 'Dual carriageways', blurb: 'Starts approaching Eddington Junction: multi-lane roundabouts straight onto the A299 at 70 mph, slip-road merge, lane discipline, and exit at Margate Road.',
+    intro: "Dual carriageways today: Eddington Junction is right ahead, then straight onto the A299 at 70 mph. Match traffic speed on the slip road, keep left unless overtaking, and use mirrors and signals before every lane change.",
   },
   {
-    id: 'manoeuvres', world: 'kent', route: 'manoeuvres', title: 'Emergency stop and manoeuvres', blurb: 'Stop quickly when told, pull up on the right and reverse two car lengths, then park in a bay at the test centre.', estop: 1,
-    intro: "Test skills today. At some point I'll say 'Stop!': brake firmly and quickly, like a child just ran out. Later I'll ask you to pull up on the right and reverse about two car lengths, and we'll finish by parking in a bay at the test centre. Mirrors before you reverse.",
+    id: 'manoeuvres', world: 'kent', route: 'manoeuvres', title: 'Emergency stop and manoeuvres', blurb: 'Focused 1-mile test loop: pull up on the right and reverse two car lengths, an emergency stop on the straight, then forward bay park at the test centre.', estop: 1,
+    intro: "Three test skills in one short loop: first, pull up on the right and reverse two car lengths just ahead; then a quick emergency stop when I shout 'Stop!'; finally, forward bay park at the Herne Bay test centre.",
   },
   {
     id: 'park', world: 'kent', park: true, centre: 'herne', title: 'Parking practice: parallel park', blurb: 'The sat nav takes you to the nearest marked space between two parked cars. Pull up alongside the front car, reverse in, finish straight and close to the kerb.',
@@ -195,17 +197,18 @@ export const lessonsFor = (trans) => LESSONS.filter((l) => !l.trans || l.trans =
 // Drills: lesson steps the instructor waits for while the car is stopped (or creeping). `pilot` tells
 // the careful driver's feet what to do (pedals.js); `done` says when to move on.
 const DRILLS = {
-  start: { pilot: 'start', text: "First, start the engine. Clutch down (hold C), check it's in neutral (N), then press I.", done: (r, c) => c.engineOn },
-  bite: { pilot: 'bite', text: "Now the biting point. Handbrake stays on. Clutch down, select first (1), a little gas (tap A), then let the clutch up slowly (let go of C). When the engine note drops and the car wants to pull, that's the bite.", done: (r, c) => c.engineOn && c.gear === 1 && c.parkingBrake && c.drive.engaged > 0.25 },
-  biteDown: { pilot: 'hold', text: "That's the bite: feel it pulling against the handbrake? Clutch back down now (C) before it stalls.", done: (r, c) => c.clutch >= 0.8 || !c.engineOn },
-  stall: { pilot: 'stall', text: "Before we go on, stall it on purpose so you know what to do. Handbrake on, first gear, then let the clutch up with no gas.", done: (r, c) => c.stalled },
-  recover: { pilot: 'recover', text: "That's a stall. No panic: handbrake on, clutch down, select neutral (N), then press I to restart.", done: (r, c) => c.engineOn },
-  astart: { pilot: 'start', text: "Foot on the brake (B), check the lever is in P, then press I to start the engine.", done: (r, c) => c.engineOn },
-  select: { pilot: 'select', text: 'Keep your foot on the brake and select D (press D). The handbrake stays on for now.', done: (r, c) => c.gear === 'D' },
-  creep: { pilot: 'creep', text: 'Mirrors (Q), signal right (X), handbrake off (Space), then ease off the brake. No gas: let it creep at walking pace.', done: (r) => r.creepT > 3 },
-  reverse: { pilot: 'reverse', text: 'Now reverse a car length. Foot on the brake, select R, handbrake off, look behind (Q), and let it creep back under the brake.', done: (r) => r.s < r.drillS - 4 },
-  select2: { pilot: 'select', text: "Stop with the brake and select D again (press D). Then move off when you're ready.", done: (r, c) => c.gear === 'D' && Math.abs(c.vF) < 0.2 },
-  secureP: { pilot: 'secureP', text: 'This is how you park: foot on the brake, handbrake on (Space), then P (press P).', done: (r, c) => c.parkingBrake && c.gear === 'P' },
+  start: { label: 'Start the engine (C, N, I)', pilot: 'start', text: "First, start the engine. Clutch down (hold C), check it's in neutral (N), then press I.", done: (r, c) => c.engineOn },
+  bite: { label: 'Find the biting point in 1st', pilot: 'bite', text: "Now the biting point. Handbrake stays on. Clutch down, select first (1), a little gas (tap A), then let the clutch up slowly (let go of C). When the engine note drops and the car wants to pull, that's the bite.", done: (r, c) => c.engineOn && c.gear === 1 && c.parkingBrake && c.drive.engaged > 0.25 },
+  biteDown: { label: 'Clutch back down before stalling', pilot: 'hold', text: "That's the bite: feel it pulling against the handbrake? Clutch back down now (C) before it stalls.", done: (r, c) => c.clutch >= 0.8 || !c.engineOn },
+  stall: { label: 'Deliberate stall drill', pilot: 'stall', text: "Before we go on, stall it on purpose so you know what to do. Handbrake on, first gear, then let the clutch up with no gas.", done: (r, c) => c.stalled },
+  recover: { label: 'Recover from stall (C, N, I)', pilot: 'recover', text: "That's a stall. No panic: handbrake on, clutch down, select neutral (N), then press I to restart.", done: (r, c) => c.engineOn },
+  astart: { label: 'Start engine in P (B, I)', pilot: 'start', text: "Foot on the brake (B), check the lever is in P, then press I to start the engine.", done: (r, c) => c.engineOn },
+  select: { label: 'Select Drive (D)', pilot: 'select', text: 'Keep your foot on the brake and select D (press D). The handbrake stays on for now.', done: (r, c) => c.gear === 'D' },
+  creep: { label: 'Creep at walking pace under brake', pilot: 'creep', text: 'Mirrors (Q), signal right (X), handbrake off (Space), then ease off the brake. No gas: let it creep at walking pace.', done: (r) => r.creepT > 3 },
+  handbrake: { label: 'Apply handbrake at the stop (Space)', pilot: 'hold', text: 'Good stop. Apply the handbrake (Space) first whenever you pull up.', done: (r, c) => c.parkingBrake },
+  reverse: { label: 'Reverse a car length in R', pilot: 'reverse', text: 'Now reverse a car length. Foot on the brake, select R, handbrake off (Space), look behind (Q), and let it creep back under the brake.', done: (r) => r.s < r.drillS - 4 },
+  select2: { label: 'Stop and select Drive (D)', pilot: 'select', text: "Stop with the brake and select D again (press D). Then move off when you're ready.", done: (r, c) => c.gear === 'D' && Math.abs(c.vF) < 0.2 },
+  secureP: { label: 'Secure car: handbrake (Space) and P', pilot: 'secureP', text: 'This is how you park: foot on the brake, handbrake on (Space), then P (press P).', done: (r, c) => c.parkingBrake && c.gear === 'P' },
 };
 const ORD_GEAR = ['', 'first', 'second', 'third', 'fourth', 'fifth'];
 
@@ -285,7 +288,10 @@ export class LessonRun {
     const intro = (def.intro || '').replace(/Hi \{name\},/g, nm ? `Hi ${nm},` : 'Hi,'); // (def is shared: never rewrite it)
     this.text = intro;
     this.say(this.drillQ.length ? `${intro} ${this.drillQ[0].text}` : intro);
-    if (this.drillQ.length) this.drillQ[0].shown = true;
+    if (this.drillQ.length) {
+      this.drillQ[0].shown = true;
+      if (this.drillQ[0].label) this.drillQ[0].chk = this.check(this.drillQ[0].label, Infinity);
+    }
     // emerging give-way lines: where the route crosses the mouth of the side road
     if (!def.mock) this.guide = guideLine(this.route.pts, world.heightAt);
     if (this.guide) world.scene.add(this.guide);
@@ -404,6 +410,7 @@ export class LessonRun {
       // a lesson: zebras and lights come with no direction, so the instructor briefs them on her own
       if (this.coach && !e.text && !e.coachSaid && (e.kind === 'zebra' || e.kind === 'lights') && this.moved && s > (e.lineS ?? e.s) - 70 && s < (e.lineS ?? e.s) - 12) {
         e.coachSaid = true;
+        this.check(e.kind === 'zebra' ? 'Zebra crossing: watch for pedestrians' : 'Traffic lights: read colour & stop line', (e.lineS ?? e.s) + 8);
         const how = this.coach.brief(e, null);
         if (how) this.coach.speak(how);
       }
@@ -749,10 +756,22 @@ export class LessonRun {
   drills(dt, car, mph) {
     const step = this.drillQ[0];
     if (!step) return;
-    if (!step.shown) { step.shown = true; this.drillS = this.s; this.creepT = 0; this.say(step.text); }
+    if (!step.shown) {
+      step.shown = true;
+      this.drillS = this.s;
+      this.creepT = 0;
+      this.say(step.text);
+      if (step.label) step.chk = this.check(step.label, Infinity);
+    }
     if (step.k === 'creep' && mph > 1.5 && mph < 5.5 && car.drive.throttle < 0.05) this.creepT += dt;
-    if (!['creep', 'reverse', 'select2'].includes(step.k) && mph > 4) { this.drillQ.length = 0; this.say("OK, we'll leave that one for now."); return; }
+    if (!['creep', 'reverse', 'select2'].includes(step.k) && mph > 4) {
+      if (step.chk && step.chk.st === 'now') step.chk.st = 'cut';
+      this.drillQ.length = 0;
+      this.say("OK, we'll leave that one for now.");
+      return;
+    }
     if (step.done(this, car)) {
+      if (step.chk && step.chk.st === 'now') step.chk.st = 'ok';
       this.drillQ.shift();
       if (this.tasks) this.tasks[step.k] = true;
       if (!this.drillQ.length) this.say(this.moved ? 'Good. Carry on along the road.' : "Good. Move off when you're ready: mirrors, signal, and away.");
@@ -1212,8 +1231,10 @@ export class LessonRun {
   isTest() { return !!(this.def.mock || this.def.generated); }
   /** an instruction on the checklist: ticked once it has been carried out with no fault, crossed with the first fault marked while doing it */
   check(text, endS) {
-    if (!text) return;
-    this.checks.push({ text: text.replace(/,? please\.?$/i, '.').replace(/ Use the [a-z-]+ lane\./, ''), s: this.s, endS, st: 'now', why: null });
+    if (!text) return null;
+    const item = { text: text.replace(/,? please\.?$/i, '.').replace(/ Use the [a-z-]+ lane\./, ''), s: this.s, endS, st: 'now', why: null };
+    this.checks.push(item);
+    return item;
   }
   endOnFault(car, kind) {
     // a serious fault ends it too: a real examiner drives on to the end, but Richard wants the

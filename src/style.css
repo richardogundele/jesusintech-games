@@ -680,7 +680,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
   border-radius: 28px; padding: 18px 16px 0; display: flex; flex-direction: column; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45); font-family: var(--font); }
 .phone-head { display: flex; justify-content: space-between; align-items: center; padding: 2px 4px 14px; }
 .phone-head .eyebrow { color: var(--ph-accent); font-size: 11px; letter-spacing: 0.26em; }
-#phone-balance { font-size: 20px; font-weight: 700; color: var(--ph-ink); margin-top: 4px; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+#phone-sub { font-size: 18px; font-weight: 700; color: var(--ph-ink); margin-top: 4px; letter-spacing: -0.01em; }
 .phone .x { margin: 0; width: 36px; height: 36px; padding: 0; border-radius: 50%; display: grid; place-items: center; font-size: 15px; line-height: 1;
   background: var(--ph-card); color: var(--ph-ink); border: 1px solid var(--ph-line); cursor: pointer; }
 .phone .x:hover { background: var(--ph-card-2); }

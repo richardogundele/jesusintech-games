@@ -312,34 +312,34 @@ export function shiftSpec(spec, [dx, dz]) {
 }
 
 // ---------- the lessons' routes ----------
-// Starts are kerbside points on the road outside the test centre; vias are graph node ids (they
-// can't snap to the wrong carriageway) or points on two-way roads. Lengths are what net.route gives.
-const HB_EAST = { x: 3335, z: -4743.2 };  // The Boulevard, eastbound kerb, west of the centre
-const HB_WEST = { x: 3425, z: -4746.2 };  // The Boulevard, westbound kerb, east of the centre
-const CT_NW = { x: -815, z: 5060 };     // New Dover Road, north-west bound kerb, by the Canterbury centre
+// Each lesson starts RIGHT at the streets that teach its skill (zero dead commute from the test centre).
+// Vias are graph node ids or points on two-way roads; shiftSpec moves them to Herne Bay's city offset.
+const HB_EAST  = { x: 3335, z: -4743.2 };                     // The Boulevard, eastbound kerb, outside the test centre
+const REC_NE   = { x: 3130, z: -4870, fx: 0.65, fz: -0.76 };  // Reculver Road straight, heading NE (quiet residential)
+const KINGS_J  = { x: 2005, z: -5435, fx: -0.95, fz: -0.3 };  // King's Road inside Herne Bay town (55 m to first junction)
+const KINGS_X  = { x: 2110, z: -5400, fx: -0.95, fz: -0.3 };  // King's Road just east of first zebra (100 m to first crossing)
+const RB_START = { x: 3320, z: -4746, fx: -1, fz: 0 };        // Approaching Margate Rd / Altira rings (56 m to first roundabout)
+const EDD_APP  = { x: 2256, z: -4406 };                       // Approach to Eddington Junction & A299 slip road
+const SEAV_MAN = { x: 3320, z: -5570, fx: 0.7, fz: 0.7 };     // Sea View Road residential straight -> pull up on right, emergency stop, bay park
+const CT_NW    = { x: -815, z: 5060 };                        // New Dover Road, north-west bound kerb, by the Canterbury centre
 export const KENT_ROUTES = {
-  // The Boulevard to its turning circle and back, then Margate Road and Reculver Road
-  moveoff: { centre: 'herne', start: HB_EAST, vias: [5105, { x: 3300, z: -4746 }, 4495], to: { x: 3420, z: -5200 }, stops: 3, angled: true },
-  // the gearbox lessons: The Boulevard (pull-ups for clutch control, the stall drill, P R N D), then
-  // Margate Road and Reculver Road
-  clutch: { centre: 'herne', start: HB_EAST, vias: [5105, { x: 3300, z: -4746 }, 4495], to: { x: 3420, z: -5200 }, stops: 3 },
-  autocontrols: { centre: 'herne', start: HB_EAST, vias: [5105, { x: 3300, z: -4746 }, 4495], to: { x: 3420, z: -5200 }, stops: 2 },
-  // gears: Reculver Road, Mickleburgh Hill, the A299 link road up to 40, the Eddington rings (change down,
-  // block change), the A299 at 70 in fifth, off at Margate Road and back to the centre
+  // 1. Moving off and stopping: quiet Reculver Road straight — 3 pull-ups (1 angled start behind a parked car) + final pull-up, 0 roundabouts
+  moveoff: { centre: 'herne', start: REC_NE, vias: [1089], to: { x: 3920, z: -5560 }, stops: 3, angled: true },
+  // 2. Gearbox / controls: quiet straight Reculver Road (655 m, 0 roundabouts) — 2 guaranteed stops for drills + final pull-up
+  clutch: { centre: 'herne', start: REC_NE, vias: [], to: { x: 3568, z: -5343 }, stops: 2 },
+  autocontrols: { centre: 'herne', start: REC_NE, vias: [], to: { x: 3568, z: -5343 }, stops: 2 },
+  // Gears (manual): Reculver Road, Mickleburgh Hill, A299 link up to 40, Eddington rings (change down, block change), A299 at 70 in fifth, off at Margate Rd
   gears: { centre: 'herne', start: HB_EAST, vias: [{ x: 3300, z: -4746 }, 1000, 1179, 466, 469, 1723], to: { x: 3420, z: -4743.5 } },
-  // the Herne Bay town grid: King's Road, Beach Street, Hanover Street, Brunswick Square, Station Road,
-  // then Bank Street, the High Street, Prospect Hill and Mortimer Street. Junctions are the lesson, so
-  // it is mostly turns and emerging: 10 turns, 8 T-junctions, 2 crossroads and a mini roundabout,
-  // against the 3 roundabouts on the way out of the test centre (the town grid alone had 6 junctions)
-  junctions: { centre: 'herne', start: HB_EAST, vias: [{ x: 3300, z: -4746 }, 996, 997, 1000, 1274, 2612, 2613, 1179, 999, 2008, 1003, 1720, 4685, 1709], to: { x: 2048, z: -5650 } },
-  // Altira, the Margate Road rings, the A299 link road, Eddington C and B, Greenhill, Sea Street
-  roundabouts: { centre: 'herne', start: HB_EAST, vias: [{ x: 3300, z: -4746 }, 4403, 121, 4066, 4214, 4217, 3300, 4224], to: { x: 975.9, z: -5500.1 } }, // ends on Sea Street
-  // King's Road zebras, the Station Road crossings, Dolphin Street, the Central Parade zebras
-  crossings: { centre: 'herne', start: HB_EAST, vias: [{ x: 3300, z: -4746 }, 996, 1085, 1179, 1177, 4849, 4848, 4683, 1721], to: { x: 2330, z: -5891 } },
-  // the A299 link road, the three Eddington roundabouts, on to the A299 at 70, off at Margate Road
-  dual: { centre: 'herne', start: HB_EAST, vias: [{ x: 3300, z: -4746 }, 4403, 121, 466, 469, 1723], to: { x: 3420, z: -4743.5 } },
-  // Reculver Road: pull up on the right and reverse; then back to the centre and a bay
-  manoeuvres: { centre: 'herne', start: HB_EAST, vias: [{ x: 3300, z: -4746 }, 4495, 1089, 947, 5119, 4495], end: 'baypark', bayFrom: 38, pullRight: true },
+  // 3. Junctions: starts RIGHT inside Herne Bay town grid (55 m to first junction) — 21 real turns, T-junctions, crossroads & mini roundabout
+  junctions: { centre: 'herne', start: KINGS_J, vias: [996, 997, 1000, 1274, 2612, 2613, 1179, 999, 2008, 1003, 1720, 4685, 1709], to: { x: 2048, z: -5650 } },
+  // 4. Roundabouts: starts 56 m before the first Margate Road ring -> Altira -> Eddington multi-lane rings -> Greenhill -> Sea Street (7 roundabouts)
+  roundabouts: { centre: 'herne', start: RB_START, vias: [4403, 121, 4066, 4214, 4217, 3300, 4224], to: { x: 975.9, z: -5500.1 } },
+  // 5. Crossings and lights: starts RIGHT on King's Road (100 m to Zebra #1) -> 4 zebra crossings + 9 sets of traffic lights (Station Rd, High St, Central Parade)
+  crossings: { centre: 'herne', start: KINGS_X, vias: [996, 1085, 1179, 1177, 2613, 999, 1003, 4849, 4848, 4683, 1721], to: { x: 2330, z: -5891 } },
+  // 6. Dual carriageways: starts right approaching Eddington Junction -> Eddington rings -> A299 slip road merge at 70 mph -> diverge at Margate Road -> Boulevard
+  dual: { centre: 'herne', start: EDD_APP, vias: [121, 466, 469, 1723], to: { x: 3420, z: -4743.5 } },
+  // 7. Emergency stop and manoeuvres: Sea View Rd (pull up on right & reverse 2 car lengths @160 m) -> Reculver Rd straight (Emergency stop!) -> Herne Bay test centre forward bay park (1.64 km total)
+  manoeuvres: { centre: 'herne', start: SEAV_MAN, vias: [1089, 4495], end: 'baypark', bayFrom: 38, pullRight: true },
   // the Herne Bay test: A299 both ways, Eddington, Greenhill, Sea Street, the town, Beltinge, Mickleburgh Hill
   // the Canterbury test: St George's Place lights, the ring road clockwise (St George's, Rhodaus Town,
   // Wincheap, Rheims Way, the London Road roundabout), St Peter's Place, Kingsmead, the A28 Sturry Road

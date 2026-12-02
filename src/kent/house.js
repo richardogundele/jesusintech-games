@@ -354,33 +354,21 @@ export function buildKentHouse({ scene, colliders, tickers, origin, interactions
     else tv.material.color.set(0x0b1420);
   });
 
-  // ---------- E prompts ----------
+  // ---------- E prompts (driving-relevant home interactions only) ----------
   const I = (lx, lz, r, lab, action, extra = {}) => interactions.push({ x: O.x + lx, z: O.z + lz, r, label: lab, action, ...extra });
   I(-9, 8.2, 3, () => (garageOpen ? 'Close the garage' : 'Open the garage'), () => {
     garageOpen = !garageOpen;
     hooks.sfx?.('tick');
   }, { car: true });
-  let newsAt = Math.floor(Math.random() * NEWS.length);
-  I(-1.6, -1.3, 1.8, () => 'Watch the news', () => {
-    tvOn = 9;
-    toast(NEWS[newsAt % NEWS.length], 5200);
-    newsAt++;
-  });
-  I(8.5, -1.6, 1.6, () => 'Make a coffee', () => toast(pick(COFFEE), 2800));
   I(8.5, 4.4, 1.6, () => 'Open the laptop', () => {
     if (hooks.openPhone) hooks.openPhone('profile');
-    else toast('Log your real wins on the phone (Tab).', 2800);
-  });
-  I(-10.5, -2.6, 1.8, () => 'Train for 30 minutes', () => {
-    const logged = hooks.logWin ? hooks.logWin('train') : false;
-    toast(logged ? 'Good session. Logged as a real win.' : 'Good session.', 2800);
+    else toast('Open your driving profile on the phone (Tab).', 2800);
   });
   I(2, 4.4, 1.6, () => 'Read the Highway Code', () => {
     const item = pick(HIGHWAY_CODE);
     if (!hooks.quiz) return toast(`${item.q} ${item.a[0]}`, 6000);
     Promise.resolve(hooks.quiz(item)).then((ok) => toast(ok ? 'Right. The examiner nods.' : `Not that one. ${item.a[0]}`, ok ? 2400 : 6000));
   });
-  I(FP.x, FP.z + 2.8, 2.0, () => 'Sit by the fire', () => toast('Sea air, firelight, nothing urgent. A good place to think.', 4200));
 
   // ---------- api ----------
   const L = (x, z) => [x - O.x, z - O.z];

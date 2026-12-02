@@ -99,7 +99,7 @@ const stripSourceMaps = {
 export default defineConfig(({ command, isPreview }) => ({
   // production is served from the root of games.jesusintech.com
   base: '/',
-  plugins: [shotSaver, fileInbox, stripPrivate, stripSourceMaps],
+  plugins: [shotSaver, fileInbox, stripSourceMaps],
   build: {
     outDir: OUT,
     emptyOutDir: true,

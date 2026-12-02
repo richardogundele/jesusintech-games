@@ -2,17 +2,16 @@ import * as THREE from 'three';
 import { buildRegion } from './worlds/region.js';
 import { buildMotorway } from './worlds/motorway.js';
 import { Car } from './vehicle.js';
-import { buildPlayer, buildJet } from './models.js';
+import { buildPlayer } from './models.js';
 import { EngineAudio } from './audio.js';
 import { Hud } from './hud.js';
 import { state, save, recordDrive, careerRating } from './state.js';
-import { JETS, CITIES, otherCities, fuelStop, flightTime, roadBetween, LEARNER, CARS } from './catalog.js';
+import { CITIES, roadBetween, LEARNER } from './catalog.js';
 import { REGIONS } from '../tools/regions.mjs';
 import { CITY } from '../tools/driving-city.mjs';
 import { buildCity, setCityHooks } from './worlds/city.js';
 import * as P from './progress.js';
 import { Phone } from './phone.js';
-import { buildCabin } from './worlds/cabin.js';
 // Whitmore (uk) is no longer a place you can go: it stays built only so tools/lesson-check.mjs can
 // drive its fixture routes headless
 import { buildUK, lPlateTex, MPH } from './worlds/uk.js';
@@ -152,38 +151,12 @@ function getWorld(id) {
       w.cars.push(c);
       return c;
     };
-    w.garage.forEach((g) => {
-      if (!P.isWrittenOff(g.id)) addLearnerCar(w, g.id, g); // a written-off car isn't in the garage
-      // empty bay recovery action: if this starter car was written off, walk up and press E to recover it
-      w.interactions = w.interactions || [];
-      w.interactions.push({
-        x: g.x, z: g.z, r: 3.5,
-        when: () => P.isWrittenOff(g.id),
-        label: () => {
-          const spec = CARS[g.id];
-          const cost = Math.min(Math.max(0, state.balance), Math.round((spec?.price || 0) * 0.15));
-          return `Recover your ${spec?.maker || ''} ${spec?.model || g.id}${cost > 0 ? ` (${P.shortMoney(cost)})` : ''}`;
-        },
-        action: () => recoverOwnedCar(g.id),
-      });
-    });
     if (w.learnerAt) rebuildLearner(w);
     if (w.parked) addEyesightCar(w, { x: w.parked.x, z: w.parked.z, heading: 0 });
     for (const spot of w.eyesight || []) addEyesightCar(w, spot); // Kent: one at each test centre
-    // cars bought from the phone fill the extra bays at this home
-    P.boughtCarsIn(id).forEach((carId, i) => { if (!P.isWrittenOff(carId) && w.slots?.[i]) addLearnerCar(w, carId, w.slots[i]); });
     w.traffic = w.trafficSystem || new Traffic(w.scene, w.life || {});
     if (!w.trafficSystem && w.signalHeads) w.traffic.heads = w.signalHeads; // the cities' lights: traffic stops on red
     w.interactions = w.interactions || [];
-    // the prompt names the places while they fit on one line, and counts them once they don't
-    if (w.terminal) w.interactions.push({ ...w.terminal, car: true, label: () => {
-      const to = otherCities(w.id);
-      // Driving City holds every town that used to be its own map, so from home the list is empty:
-      // the terminal is somewhere to look at the jets, not somewhere to leave from.
-      if (!to.length) return 'Look in at the terminal';
-      return to.length <= 4 ? `Fly or drive to ${to.map((c) => CITIES[c].name).join(', ')}` : `Fly or drive to ${to.length} other cities`;
-    }, action: openJets });
-    if (w.jetPark) w.interactions.push({ ...w.jetPark, car: true, label: () => `Open the jet park (${P.ownedJetIds().length} aircraft)`, action: openJets });
     worlds[id] = w;
   }
   return worlds[id];
@@ -192,11 +165,10 @@ function getWorld(id) {
 // ---------- player ----------
 const player = { mesh: null, pos: new THREE.Vector3(), heading: 0, speed: 0 };
 let world = null;
-let mode = 'menu'; // menu | foot | car | jets | cutscene
+let mode = 'menu'; // menu | foot | car | cutscene
 let car = null;
 let camMode = 0;
 let camShake = 0, crashCooldown = 0; // a jolt + a short mute so one bump doesn't spam the crash sound
-let damageCooldown = 0; // one crash bills the repairs once, not every overlapping frame
 let cutscene = null;
 let controlsOpen = false; // the H card: the world waits while it's open
 let gamePaused = false;
@@ -375,7 +347,6 @@ window.addEventListener('keydown', (e) => {
     hud.toast(['Chase view', 'Wide view', 'Bonnet view'][camMode], 1200);
   }
   if (e.code === 'KeyM') { const m = audio.toggleMute(); hud.toast(m ? 'Sound off' : 'Sound on', 1200); }
-  if (e.code === 'Escape' && mode === 'jets') closeJets();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
@@ -467,86 +438,8 @@ function interact() {
   }
 }
 
-// ---------- jets ----------
-let jetDest = null;
-function openJets() {
-  if (car) car.park();
-  mode = 'jets';
-  const from = world.id;
-  const dests = otherCities(from);
-  if (!dests.includes(jetDest)) jetDest = dests[0];
-  const render = () => {
-    // Nowhere to fly: every place a jet went is a district of Driving City now, so the panel is the
-    // hangar rather than a departures board. It asked for CITIES[undefined].name before this and
-    // threw, which lost you the jet park altogether.
-    const flying = Boolean(jetDest);
-    $('jets-title').textContent = flying ? `Where to${state.name ? `, ${state.name}` : ''}?` : 'Your jet park';
-    $('jet-dest').innerHTML = dests.map((c) => `<button data-c="${c}" class="${c === jetDest ? 'on' : ''}">${CITIES[c].name}</button>`).join('');
-    for (const b of $('jet-dest').children) b.onclick = () => { jetDest = b.dataset.c; render(); };
-    const list = $('jet-list');
-    list.innerHTML = '';
-    for (const id of P.ownedJetIds()) {
-      const j = JETS[id];
-      const stop = flying && fuelStop(j, from, jetDest);
-      const b = document.createElement('button');
-      b.className = flying ? 'card' : 'card static';
-      b.disabled = !flying;
-      b.innerHTML = `<div class="maker">${j.maker}</div><div class="model">${j.model}</div>
-        <div class="spec">Range ${j.range} · Mach ${j.mach}<br>Up to ${j.seats} passengers${j.note ? `<br>${j.note}` : ''}</div>
-        <div class="dest">${flying ? `${CITIES[from].name} → ${CITIES[jetDest].name} · ${flightTime(j, from, jetDest)}${stop ? `<br><span class="stop">Fuel stop in ${stop}</span>` : ' · nonstop'}` : 'Parked at your jet park'}</div>`;
-      if (flying) b.onclick = () => { closeJets(true); travel(id, jetDest); };
-      list.appendChild(b);
-    }
-    if (!flying) {
-      const note = document.createElement('div');
-      note.className = 'card static';
-      note.innerHTML = `<div class="maker">Nowhere to fly</div><div class="model">It is all one city</div>
-        <div class="spec">Every town a jet used to go to is part of Driving City, joined to the rest by road.<br>Drive to the test centre you want and take your test there.</div>`;
-      list.appendChild(note);
-      return;
-    }
-    // or take the motorway: a marked drive, the way a real test would have you on the road
-    const rb = roadBetween(from, jetDest);
-    const road = document.createElement('button');
-    road.className = 'card';
-    road.innerHTML = `<div class="maker">By road</div><div class="model">${rb?.road || 'Motorway'}</div>
-      <div class="spec">${rb?.miles ? `${rb.miles} miles` : 'Motorway'} · national speed limit<br>Marked like a driving test, report on arrival</div>
-      <div class="dest">${CITIES[from].name} → ${CITIES[jetDest].name} · in your own car</div>`;
-    road.onclick = () => { closeJets(true); driveTo(jetDest); };
-    list.appendChild(road);
-  };
-  render();
-  $('jets').classList.remove('hidden');
-}
 // ---------- by road: a motorway leg to another city, marked by the examiner ----------
 let roadTrip = null;
-async function driveTo(to) {
-  const from = world.id;
-  if (car) car.park();
-  car = null;
-  mode = 'cutscene';
-  hud.show(false);
-  await fade(1);
-  await ensureWorldData(to); // the city's real road map, if this is the first visit
-  const mw = getWorld('motorway');
-  mw.setRoute(from, to);
-  renderer.compile(mw.scene, camera);
-  renderer.compile(getWorld(to).scene, camera); // build the destination now so arrival never stalls
-  roadTrip = { from, to };
-  enterWorld('motorway', mw.start);
-  // your car is waiting in lane 1, engine running: the drive starts the moment you move off
-  for (const old of mw.cars.filter((c) => c.id === 'learner')) mw.scene.remove(old.model.root);
-  mw.cars = mw.cars.filter((c) => c.id !== 'learner');
-  const c = addLearnerCar(mw, 'learner', mw.start);
-  c.prepare({ engineOn: true, parkingBrake: true });
-  car = c; mode = 'car'; player.mesh.visible = false; camMode = 0;
-  freeExam.reset();
-  snapCamera();
-  hud.show(true);
-  await fade(0);
-  const rb = roadBetween(from, to);
-  hud.toast(`${rb?.road || 'Motorway'} to ${CITIES[to].name}${rb?.miles ? ` · ${rb.miles} miles` : ''}. National speed limit, keep left, take the exit at the end. This drive is marked like a test.`, 6500);
-}
 async function arriveByRoad() {
   const { to } = roadTrip;
   roadTrip = null;
@@ -562,209 +455,19 @@ async function arriveByRoad() {
   hud.exam(null, false);
   showDriveResult(r, `Road trip · ${CITIES[to].name}`);
 }
-function closeJets(keepMode) {
-  $('jets').classList.add('hidden');
-  if (!keepMode) mode = car ? 'car' : 'foot';
-}
-$('jets-cancel').onclick = () => closeJets();
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const fade = async (to) => { $('fade').style.opacity = to; await wait(850); };
-function runCutscene(cs) {
-  return new Promise((resolve) => { cutscene = { ...cs, t: 0, resolve }; });
-}
 
-function takeoff(w, jetId) {
-  const jet = buildJet(JETS[jetId]);
-  const { x, z0 } = w.runway;
-  jet.position.set(x, 0, z0);
-  w.scene.add(jet);
-  return {
-    dur: 9,
-    update(t) {
-      const z = z0 + 5 * t * t;
-      const air = Math.max(0, t - 5);
-      jet.position.set(x, air * air * 2.4, z);
-      jet.rotation.x = -Math.min(0.2, air * 0.16);
-      jet.userData.blob.visible = jet.position.y < 0.5;
-      audio.jet(Math.min(1, 0.45 + t / 5));
-      if (t < 4.6) {
-        // tracking shot alongside the jet, slightly ahead of the nose
-        camera.position.set(x - 38, 3, z + 30);
-        camera.fov = 42;
-      } else {
-        camera.position.set(x - 18, Math.max(2.5, jet.position.y - 2), z - 52);
-        camera.fov = 58;
-      }
-      camera.updateProjectionMatrix();
-      camera.lookAt(jet.position.x, jet.position.y + 3, jet.position.z + 8);
-      w.env.follow(jet.position);
-    },
-    end() { w.scene.remove(jet); },
-  };
-}
-
-function landing(w, jetId) {
-  const jet = buildJet(JETS[jetId]);
-  const { x, z0 } = w.runway;
-  const zTD = z0 + 30;
-  w.scene.add(jet);
-  const cam = new THREE.Vector3(x - 46, 5, zTD + 70);
-  return {
-    dur: 8,
-    update(t) {
-      let z, y, pitch;
-      if (t < 4.5) {
-        const k = 1 - t / 4.5;
-        z = zTD - 380 * k;
-        y = 90 * k * k;
-        pitch = -0.07;
-      } else {
-        const u = Math.min(3.5, t - 4.5);
-        z = zTD + 84 * u - 12 * u * u;
-        y = 0;
-        pitch = -0.07 * Math.max(0, 1 - u * 1.5);
-      }
-      jet.position.set(x, y, z);
-      jet.rotation.x = pitch;
-      jet.userData.blob.visible = y < 0.5;
-      audio.jet(Math.max(0.15, 0.8 - t * 0.08));
-      camera.position.copy(cam);
-      camera.fov = 45;
-      camera.updateProjectionMatrix();
-      camera.lookAt(jet.position.x, jet.position.y + 3, jet.position.z);
-      w.env.follow(jet.position);
-    },
-    end() { w.scene.remove(jet); },
-  };
-}
-
-let flight = null;
-const titleCase = (n) => n.charAt(0) + n.slice(1).toLowerCase();
-
-async function travel(jetId, to) {
-  const from = world;
-  const route = { to, label: CITIES[to].name };
-  const j = JETS[jetId];
-  const time = flightTime(j, from.id, to);
-  if (car) car.park();
-  car = null;
-  mode = 'cutscene';
-  player.mesh.visible = false;
-  hud.show(false);
-
-  await runCutscene(takeoff(from, jetId));
-  await fade(1);
-  $('card-eyebrow').textContent = 'Wheels up';
-  $('card-title').textContent = `${from.name} → ${route.label.toUpperCase()}`;
-  $('card-sub').textContent = `${j.maker} ${j.model} · ${time}`;
-  $('card').classList.remove('hidden');
-  await wait(300);
-  // build the cabin for this jet while the card is up
-  const cabin = buildCabin(renderer, j, { fromName: titleCase(from.name), toName: route.label, time });
-  cabin.cars = [];
-  cabin.traffic = null;
-  cabin.interactions.push({ ...cabin.mySeat, r: 0.9, label: () => `Take your seat and land in ${route.label}`, action: land });
-  renderer.compile(cabin.scene, camera);
-  // build the destination now, while the card is up, so landing never stalls
-  await ensureWorldData(route.to); // the city's real road map, if this is the first visit
-  renderer.compile(getWorld(route.to).scene, camera);
-  flight = { jetId, to: route.to, cabin };
-  await wait(1500);
-  $('card').classList.add('hidden');
-  enterWorld(cabin);
-  hud.show(true);
-  await fade(0);
-  hud.toast(`Cruising at 45,000 ft in your ${j.model}. Have a walk around, then take your seat to land.`, 5500);
-}
-
-async function land() {
-  if (!flight) return;
-  const { jetId, to } = flight;
-  mode = 'cutscene';
-  hud.show(false);
-  await fade(1);
-  const dest = getWorld(to);
-  world = dest;
-  dest.scene.add(player.mesh);
-  player.mesh.visible = false;
-  const landed = runCutscene(landing(dest, jetId));
-  await fade(0);
-  await landed;
-  await fade(1);
-  audio.jet(0);
-  flight = null;
-  P.recordFlight();
-  enterWorld(dest.id);
-  hud.show(true);
-  await fade(0);
-  hud.toast(dest.id === 'city' ? 'Home to Driving City. Your cars are in the garage by the house.'
-    : `Welcome to ${CITIES[dest.id]?.name || dest.name}. Your cars are in the car park by the terminal.`, 5200);
-}
-
-// ---------- the reward loop ----------
 let lastPlace = '';
 let hudSlow = 0;
 let prevMode = 'foot';
 const homeId = () => (HOMES.includes(world.id) ? world.id : HOMES.includes(state.world) ? state.world : 'city');
 
-function refreshHudExtras() {}
-
-P.onNotify((r) => {
-  hud.reward(r);
-  if (r.kind === 'goal' || r.kind === 'win' || r.kind === 'bonus') audio.sfx('cash');
-  if (r.kind === 'level') audio.sfx('level');
-  refreshHudExtras();
-});
-
-function recoverOwnedCar(carId) {
-  if (!P.recoverCar(carId)) return false;
-  const w = world;
-  const existing = w?.cars?.find((c) => c.id === carId);
-  if (existing) {
-    existing.setCondition?.(100);
-  } else if (w) {
-    const bay = w.garage?.find((g) => g.id === carId);
-    const at = bay || { x: player.pos.x + 3, z: player.pos.z, heading: player.heading || 0 };
-    addLearnerCar(w, carId, at);
-  }
-  const c = CARS[carId];
-  hud.toast(`${c?.maker || ''} ${c?.model || 'Car'} recovered and ready to drive`, 3200);
-  refreshHudExtras();
-  return true;
-}
-
-function repairOwnedCar(carId) {
-  if (!P.repairCar(carId)) { hud.toast('Not enough funds to repair', 2400); return false; }
-  if (car?.id === carId) car.setCondition?.(100);
-  for (const c of world?.cars || []) if (c.id === carId) c.setCondition?.(100);
-  refreshHudExtras();
-  return true;
-}
-
 const phone = new Phone({
   homeId,
   sfx: (k) => audio.sfx(k),
   close: () => togglePhone(),
-  onCarBought(carId, home) {
-    const w = worlds[home];
-    if (!w) return;
-    // deliver it right where you're standing (so a replacement after a write-off is at hand); a car
-    // bought for a home you're not in waits in its garage bay
-    const at = w === world
-      ? { x: player.pos.x + 3, z: player.pos.z, heading: player.heading || 0 }
-      : w.slots?.[P.boughtCarsIn(home).length - 1];
-    if (at) addLearnerCar(w, carId, at);
-    if (w === world) hud.toast(`${CARS[carId]?.model || 'Your car'} delivered — press E to drive`, 3500);
-  },
-  onCarRepaired(carId) {
-    if (car?.id === carId) car.setCondition?.(100);
-    for (const c of world.cars) if (c.id === carId) c.setCondition?.(100);
-  },
-  garageIssues: () => P.garageIssues(),
-  recoverCar: (carId) => recoverOwnedCar(carId),
-  repairCar: (carId) => repairOwnedCar(carId),
-  onJetBought(jetId) { for (const id of ['city', ...CITY_IDS]) worlds[id]?.addJet?.(jetId); },
   setLook: (l) => { player.mesh.userData.setLook?.(l); save(); },
   startLesson: (id) => startLesson(id),
   startTest: (centre, seed, kind) => startTest(centre, seed, kind),
@@ -772,9 +475,6 @@ const phone = new Phone({
   guide: (id) => { if (mode === 'phone') togglePhone(); if (mode === 'foot' || mode === 'car') showGuide(id, guideHooks); },
   testAll: () => { if (mode === 'phone') togglePhone(); if (mode === 'foot' || mode === 'car') testEverything(guideHooks, [...TELL_ME, ...SHOW_ME]); },
   setTrans: (t) => setLearnerTrans(t),
-  setLessonCar: (id) => setLessonCar(id),
-  lessonCars: () => lessonCarList(),
-  setPaint: (hex) => setPaint(hex),
   setPlate: (text) => setPlate(text),
   setName: (text) => { state.name = String(text || '').replace(/[<>]/g, '').trim().slice(0, 24); save(); hud.toast(state.name ? `Sarah will call you ${state.name}` : 'Sarah won\'t use a name', 2400); },
   myPlate: () => myPlate(),
@@ -791,8 +491,7 @@ function togglePhone() {
     hud.show(true);
     return;
   }
-  if (!['foot', 'car', 'jets'].includes(mode)) return;
-  if (mode === 'jets') closeJets();
+  if (!['foot', 'car'].includes(mode)) return;
   prevMode = mode;
   mode = 'phone';
   phone.show(true);
@@ -903,22 +602,18 @@ function myPlate() {
   if (!state.uk.plate) { state.uk.plate = randomPlate(); save(); }
   return state.uk.plate;
 }
-/** the car you learn in: your chosen car's looks (in your paint), with calm learner handling so a test is still a test */
-function lessonSpecFor(id) {
-  const own = !id || id === 'learner' || !CARS[id] || P.isWrittenOff(id); // a written-off car can't be the lesson car
-  const base = own ? LEARNER : CARS[id];
-  return { ...base, color: state.uk.paint ?? base.color, topSpeed: LEARNER.topSpeed, accel: LEARNER.accel, grip: LEARNER.grip, steer: LEARNER.steer };
+/** the learner car: the L-plated VW Polo with calm handling */
+function lessonSpecFor() {
+  return { ...LEARNER, color: state.uk.paint ?? LEARNER.color };
 }
-/** every car you drive is a learner car: its own looks, the learner gearbox, L plates on the back.
- *  The dedicated test car ('learner') also takes the calm handling of the chosen lesson car. */
+/** build the learner car with gearbox, L plates, and your UK registration */
 function addLearnerCar(w, carId, at) {
-  const base = carId === 'learner' ? lessonSpecFor(state.uk.lessonCar) : (CARS[carId] || LEARNER);
-  const c = w.addCar(carId, at, { ...base, trans: state.uk.trans });
+  const c = w.addCar(carId, at, { ...lessonSpecFor(), trans: state.uk.trans });
   addLPlates(c); addAutoBadge(c);
   addNumberPlates(c, carId === 'learner' ? myPlate() : randomPlate()); // your plate is on your test car
   return c;
 }
-/** (re)build a world's dedicated test car from the chosen lesson car, paint, plate and gearbox.
+/** (re)build a world's learner car from the chosen plate and gearbox.
  *  If you are sitting in it, the new car takes its place under you. */
 function rebuildLearner(w) {
   if (!w.learnerAt) return null;
@@ -931,24 +626,9 @@ function rebuildLearner(w) {
 }
 /** the phone's "Learning in" choice: every learner car already built changes gearbox (and badge) */
 function setLearnerTrans(t) {
-  if (lesson && !(import.meta.env.DEV && window.__game?.autoQuiz)) { hud.toast('Finish (or stop) this lesson before you change car', 2600); return; }
+  if (lesson && !(import.meta.env.DEV && window.__game?.autoQuiz)) { hud.toast('Finish (or stop) this lesson before you change gearbox', 2600); return; }
   state.uk.trans = t; save();
   for (const w of Object.values(worlds)) for (const c of w.cars) if (c.drive) { c.setTrans(t); if (c.autoBadge) c.autoBadge.visible = t === 'auto'; }
-}
-/** the phone's "Lesson car" choice: take lessons in any car you own (it wears L plates) */
-function setLessonCar(id) {
-  if (lesson && !(import.meta.env.DEV && window.__game?.autoQuiz)) { hud.toast('Finish (or stop) this test before you change car', 2600); return; }
-  state.uk.lessonCar = !id || id === 'learner' ? null : id; save();
-  for (const w of Object.values(worlds)) rebuildLearner(w);
-  const base = CARS[state.uk.lessonCar];
-  hud.toast(`Tests now in your ${base ? `${base.maker} ${base.model}` : 'VW Polo'}`, 2600);
-}
-/** the phone's "Your car": a paint colour (null = the car's own) and your registration */
-function setPaint(hex) {
-  if (lesson && !(import.meta.env.DEV && window.__game?.autoQuiz)) { hud.toast('Finish (or stop) this test before you repaint', 2600); return; }
-  if (car?.id === 'learner' && car.speedKmh > 5) { hud.toast('Pull over and stop before you repaint', 2400); return; }
-  state.uk.paint = Number.isInteger(hex) ? hex : null; save();
-  for (const w of Object.values(worlds)) rebuildLearner(w);
 }
 function setPlate(text) {
   const t = String(text || '').toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 8);
@@ -958,13 +638,6 @@ function setPlate(text) {
   state.uk.plate = t; save();
   for (const w of Object.values(worlds)) rebuildLearner(w);
   hud.toast(`Your plate is now ${t}`, 2400);
-}
-/** every car you can take a lesson in: the free learner Polo plus the cars you own */
-function lessonCarList() {
-  const sel = state.uk.lessonCar || 'learner';
-  const SHORT = { f458: 'Ferrari', rangerover: 'Range Rover', g63: 'G-Wagon', cullinan: 'Rolls-Royce' };
-  return [...Object.keys(CARS).filter((id) => P.ownsCar(id)).map((id) => ({ id, name: SHORT[id] || `${CARS[id].maker} ${CARS[id].model}`, sel: sel === id })),
-    { id: 'learner', name: 'VW Polo', sel: sel === 'learner' }];
 }
 /** getting into the learner car: which car and gearbox (the HUD's hints teach the keys, step by step) */
 function learnerHello(c) {
@@ -1348,20 +1021,18 @@ const lessonHooks = {
     const firstPass = r.passed && !rec.passed;
     rec.tries += 1;
     if (r.passed) { rec.passed = true; rec.best = rec.best == null ? r.counts.minor : Math.min(rec.best, r.counts.minor); }
-    // only the real test counts: the licence, the money and the tally. A mock is practice of the same
+    // only the real test counts for the licence and the tally. A mock is practice of the same
     // format, and it goes in the history so you can see yourself improve
     // (a test you stopped yourself has no result, so it isn't a test taken and stays out of the history)
     const stopped = r.terminated === 'player';
     if (r.real && !stopped) uk.tests += 1;
-    let reward = 0;
-    if (r.real && r.passed && !uk.licence) reward = 5_000_000;
     // the real UK rule: pass in an automatic, drive automatics only; pass in a manual, drive both
     let licenceNews = null;
     if (r.passed && r.real) {
       if (r.trans === 'manual' && uk.licence !== 'full') { uk.licence = 'full'; licenceNews = 'Full UK driving licence (manual and automatic). Well done.'; }
       else if (r.trans === 'auto' && !uk.licence) { uk.licence = 'auto'; licenceNews = 'UK driving licence: automatic cars only. Pass in a manual to upgrade it.'; }
     }
-    if (licenceNews) setTimeout(() => hud.reward({ kind: 'level', title: licenceNews }), 1500);
+    if (licenceNews) setTimeout(() => hud.reward({ kind: 'level', badge: 'Passed', title: licenceNews }), 1500);
     // the test history (Kent tests only): what you need to see yourself improve
     if (r.mock && !r.practice && r.sheet && !stopped) {
       const rows = {};
@@ -1371,7 +1042,6 @@ const lessonHooks = {
       if (uk.history.length > 60) uk.history.splice(0, uk.history.length - 60);
     }
     save();
-    if (reward) { addFundsUI(reward, 'Passed your UK driving test'); }
     if (r.passed) P.emit('lesson');
     $('res-name').textContent = r.mock ? `${r.title} · ${r.trans === 'manual' ? 'manual' : 'automatic'}` : `Lesson · ${r.title}`;
     $('res-medal').textContent = r.terminated === 'danger' ? 'TEST STOPPED · DANGEROUS FAULT'
@@ -1386,7 +1056,7 @@ const lessonHooks = {
     if (r.generated) { retry.dataset.retest = `${r.generated.centre}:${r.generated.seed}`; retry.classList.remove('hidden'); }
     else retry.classList.add('hidden');
     $('res-time').textContent = `${r.counts.minor}`;
-    $('res-sub').innerHTML = `driving fault${r.counts.minor === 1 ? '' : 's'} · ${r.counts.serious} serious · ${r.counts.dangerous} dangerous${reward ? ` · +£${reward.toLocaleString('en-GB')}` : ''}${sheetHtml(r)}`;
+    $('res-sub').innerHTML = `driving fault${r.counts.minor === 1 ? '' : 's'} · ${r.counts.serious} serious · ${r.counts.dangerous} dangerous${sheetHtml(r)}`;
     $('result').querySelector('.modal').classList.toggle('sheet', !!(r.sheet && r.mock));
     drawResultMap(r.map);
     prevMode = mode;
@@ -1405,14 +1075,14 @@ const tally = (n) => (n ? '<span class="tally">' + '<s>||||</s> '.repeat(Math.fl
 function sheetHtml(r) {
   if (!r.sheet || !r.mock) { // lessons: the faults and the lesson's tasks; tests get the whole DL25
     const lines = r.lines.length ? r.lines.map((l) => `<div class="${l.sev}">${l.sev === 'minor' ? 'Driving fault' : l.sev === 'serious' ? 'Serious' : 'Dangerous'} · ${esc(l.cat)}${l.n > 1 ? ` ×${l.n}` : ''}</div>`).join('') : '<div>No faults at all. Textbook.</div>';
-    const tasks = r.tasks ? `<div class="tasks">${Object.entries(r.tasks).map(([k, v]) => `<span class="${v ? 'done' : ''}">${v ? '✓' : '·'} ${{ up4: 'Up to fourth', down: 'Changed down for a junction', block: 'Block change', start: 'Started the engine', bite: 'Found the bite', biteDown: 'Clutch down at the bite', stall: 'Stalled on purpose', recover: 'Recovered the stall', astart: 'Started the engine', select: 'Selected D', creep: 'Creep control', reverse: 'Reversed in R', select2: 'Back into D', secureP: 'Parked: handbrake and P' }[k] || k}</span>`).join('')}</div>` : '';
+    const tasks = r.tasks ? `<div class="tasks">${Object.entries(r.tasks).map(([k, v]) => `<span class="${v ? 'done' : ''}">${v ? '✓' : '·'} ${{ up4: 'Up to fourth', down: 'Changed down for a junction', block: 'Block change', start: 'Started the engine', bite: 'Found the bite', biteDown: 'Clutch down at the bite', stall: 'Stalled on purpose', recover: 'Recovered the stall', astart: 'Started the engine', select: 'Selected D', creep: 'Creep control', handbrake: 'Handbrake at stop', reverse: 'Reversed in R', select2: 'Back into D', secureP: 'Parked: handbrake and P' }[k] || k}</span>`).join('')}</div>` : '';
     // the instructor's debrief by skill (coach.js): how many, how many cleanly, and each step
     const k = r.skill;
     const skill = k ? `<div class="skill"><h4>Today's skill: ${esc(k.name)}</h4>
         <div class="skill-head"><b>${k.clean}</b> of <b>${k.done}</b> done cleanly</div>
         <div class="skill-steps">${k.steps.map((x) => `<div class="${x.ok === x.of ? 'ok' : 'miss'}"><span>${esc(x.name)}</span><b>${x.ok}/${x.of}</b></div>`).join('')}</div>
         ${k.issues.length ? `<div class="skill-issues">${k.issues.map((t) => `<div>${esc(t)}</div>`).join('')}</div>` : ''}</div>` : '';
-    return `${skill}<div class="faults">${lines}</div>${tasks}`;
+    return `${skill}<div class="faults">${lines}</div>${tasks}${checklistHtml(r.checks)}`;
   }
   const S = r.sheet, B = r.brief || { improve: [] };
   const rows = S.rows.map((R) => `<tr class="${R.d || R.s || R.x ? 'hit' : ''}"><td>${esc(R.label)}${Object.keys(R.subs).length ? `<small>${Object.entries(R.subs).map(([k, n]) => `${k}${n > 1 ? ' ×' + n : ''}`).join(' · ')}</small>` : ''}</td><td>${tally(R.d)}</td><td class="s">${R.s ? (R.habitual ? 'S*' : 'S'.repeat(R.s)) : ''}</td><td class="x">${R.x ? 'D'.repeat(R.x) : ''}</td></tr>`).join('');
@@ -1457,12 +1127,6 @@ $('result').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.retest) { const i = b.dataset.retest.lastIndexOf(':'); closeResult(); startTest(b.dataset.retest.slice(0, i), +b.dataset.retest.slice(i + 1), 'mock'); } // a route driven again is practice
 });
-function addFundsUI(amount, title) {
-  state.balance += amount;
-  state.log.push({ amount, reason: title, at: new Date().toISOString() });
-  save();
-  hud.reward({ kind: 'win', title, amount });
-}
 
 // Whitmore is not a place you can go any more; this stays so tools/lesson-check.mjs can drive its fixtures
 async function goUK() {
@@ -1596,11 +1260,6 @@ async function setUpLesson(id) {
   resetStopBtn();
   if (lesson) lesson.cancel();
   hud.exam(null, false); // a set lesson marks its own route; hide the free-drive tally
-  // sitting in one of your own cars: the lesson or test is in that one (its looks, the learner's calm handling)
-  if (car && car.id !== 'learner' && CARS[car.id] && P.ownsCar(car.id) && state.uk.lessonCar !== car.id) {
-    state.uk.lessonCar = car.id; save();
-    for (const w of Object.values(worlds)) rebuildLearner(w);
-  }
   const prevSnap = { car, mode, px: player.pos.x, pz: player.pos.z, ph: player.heading };
   const restoreBefore = () => {
     eyeShot = null;
@@ -1744,7 +1403,8 @@ async function setUpLesson(id) {
     lesson.waiting = false;
     if (!autoQuiz) { hud.show(true); await fade(0); }
     const centreName = def.generated?.centreName || (centre === 'canterbury' ? 'Canterbury' : 'Herne Bay');
-    hud.toast(`${centreName} driving test centre · ${car.trans === 'manual' ? 'manual' : 'automatic'}. Z and X are the indicators, Q checks your mirrors.`, 4000);
+    const heading = def.mock ? `${centreName} driving test centre` : def.title;
+    hud.toast(`${heading} · ${car.trans === 'manual' ? 'manual' : 'automatic'}. Z and X are the indicators, Q checks your mirrors.`, 4000);
   }
   // a first lesson starts with the cockpit drill, and some with the picture that goes with them
   // (the gear stick for the gears lesson, the clutch and gas see-saw for the clutch one)
@@ -1791,36 +1451,6 @@ function habits(c, d) {
     habit.last.rest = now;
     hud.toast('A long wait? Handbrake on (Space), neutral (N), and take your foot off the clutch to rest your leg. Back into first when it is nearly time to go.', 6500);
   }
-}
-
-// ---------- crash damage ----------
-/** Bill the repairs for a crash of severity `sev` (m/s); a hard hit writes the car off. */
-function applyCrash(sev) {
-  const r = P.damageCar(car.id, sev);
-  if (r.insured) { audio.sfx('spend'); hud.toast(`Crash — insurance excess ${P.shortMoney(r.cost)}`, 3200); return; }
-  if (r.writeOff) {
-    audio.sfx('crash');
-    hud.toast(`Your ${r.car} is written off and has been towed away. Recover it in your garage or Phone → Settings.`, 6500);
-    writeOffCurrentCar();
-  } else {
-    audio.sfx('spend');
-    hud.toast(`Crash — repairs ${P.shortMoney(r.cost)} · the car is at ${r.condition}%`, 3200);
-    if (car.setCondition) car.setCondition(r.condition); // show the knocks
-  }
-}
-/** Eject the player and tow the wreck away. */
-function writeOffCurrentCar() {
-  const c = car;
-  const side = new THREE.Vector3(Math.cos(c.heading), 0, -Math.sin(c.heading)); // step out on the driver's side
-  player.pos.copy(c.pos).addScaledVector(side, (c.model.width || 2) / 2 + 1.1);
-  player.heading = c.heading; player.speed = 0; player.mesh.visible = true;
-  c.park?.();
-  const i = world.cars.indexOf(c);
-  if (i >= 0) { world.scene.remove(c.model.root); world.cars.splice(i, 1); } // the wreck is towed away
-  if (lesson) { lesson.cancel?.(); lesson = null; }
-  car = null; mode = 'foot';
-  hud.exam(null, false);
-  snapCamera();
 }
 
 // ---------- sound ----------
@@ -2013,7 +1643,7 @@ function step(dt) {
     camera.updateProjectionMatrix();
     camera.lookAt(shot.look);
     player.mesh.userData.animate(0, dt);
-    hud.update({ world, x: player.pos.x, z: player.pos.z, car: null, balance: state.balance, prompt: currentPrompt(), mode, trans: state.uk.trans });
+    hud.update({ world, x: player.pos.x, z: player.pos.z, car: null, prompt: currentPrompt(), mode, trans: state.uk.trans });
   } else if (mode === 'cutscene') {
     if (cutscene) {
       cutscene.t += dt;
@@ -2067,22 +1697,12 @@ function step(dt) {
       P.emit('km', (Math.abs(car.vF) * dt) / 1000);
       P.emit('speed', car.speedKmh);
       // a traffic car that drives into the learner is its driver's fault, not a fault on the lesson
-      const preSpeed = Math.abs(car.vF || 0); // speed going into a hit, for the repair bill
       const hitCar = world.traffic?.collide(car);
       if (hitCar) { car.sync(0); drive.trafficHit = world.traffic.lastHit?.blame !== 'other'; }
-      // crash damage: a hit you cause into a car, or a hard hit into something solid, costs you money
-      // (and totals the car above ~25 mph). Billed once per crash with a 1.5 s cooldown.
-      damageCooldown = Math.max(0, damageCooldown - dt);
-      if (damageCooldown <= 0) {
-        const atFault = hitCar && world.traffic.lastHit?.blame === 'player';
-        const sev = Math.max(atFault ? preSpeed : 0, res.impact > 8 ? res.impact : 0);
-        if (sev > 5) { applyCrash(sev); damageCooldown = 1.5; }
-      }
-      if (!car) { updateCamera(dt); return; } // the car was just written off: it's gone, you're on foot
       audio.update(car, car.drive ? car.drive.throttle : input.up ? 1 : 0);
       if (car.drive) driveFeedback(car); else hud.drivetrain(null);
     } else {
-      if (world.id === 'cabin') audio.jet(0.22); else audio.update(null, 0);
+      audio.update(null, 0);
       hud.drivetrain(null);
       if (mode === 'foot') updateFoot(dt, input);
     }
@@ -2090,7 +1710,7 @@ function step(dt) {
     const p = car ? car.pos : player.pos;
     world.env.follow(p);
     const hudMode = eyeShot || !$('quiz').classList.contains('hidden') || mode === 'guide' ? 'menu' : mode;
-    hud.update({ world, x: p.x, z: p.z, car, balance: state.balance, prompt: mode === 'jets' ? '' : currentPrompt(), mode: hudMode, gas: input.up, trans: state.uk.trans, mirror: mirrorThisFrame });
+    hud.update({ world, x: p.x, z: p.z, car, prompt: currentPrompt(), mode: hudMode, gas: input.up, trans: state.uk.trans, mirror: mirrorThisFrame });
     mirrorThisFrame = false;
     hud.minimap(world, p.x, p.z, car ? car.heading : player.heading, world.cars.filter((c) => c !== car), [], lesson?.path());
     const inLearner = mode === 'car' && !!car?.drive; // the rear-view mirror is the learner car's
@@ -2181,7 +1801,7 @@ if (import.meta.env.DEV) {
     get world() { return world; }, get car() { return car; }, get mode() { return mode; },
     get paused() { return gamePaused; }, set paused(v) { gamePaused = !!v; },
     player, keys, camera, pipeline, renderer,
-    state, P, phone, audio, worlds, freeExam, togglePhone, interact, enterWorld, ensureWorldData, hud, startLesson, startTest, setLearnerTrans, setLessonCar, goHome,
+    state, P, phone, audio, worlds, freeExam, togglePhone, interact, enterWorld, ensureWorldData, hud, startLesson, startTest, setLearnerTrans, goHome,
     get lesson() { return lesson; }, drive, autoDrive: false,
     async shot(name = 'live', w = 1280, h = 800) {
       const prev = renderer.getSize(new THREE.Vector2());

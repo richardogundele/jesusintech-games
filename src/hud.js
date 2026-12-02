@@ -1,5 +1,3 @@
-import { formatMoney, shortMoney } from './state.js';
-
 const $ = (id) => document.getElementById(id);
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const k = (...keys) => keys.map((x) => `<kbd>${x}</kbd>`).join('');
@@ -85,7 +83,6 @@ export class Hud {
     this.city = $('loc-city');
     this.place = $('loc-place');
     this.addr = $('loc-addr');
-    this.money = $('money');
     this.prompt = $('prompt');
     this.hintEl = $('hint');
     this.toastEl = $('toast');
@@ -165,7 +162,7 @@ export class Hud {
     el.classList.toggle(cls, on);
   }
 
-  update({ world, x, z, car, balance, prompt, mode, gas = false, trans = 'manual', mirror = false }) {
+  update({ world, x, z, car, prompt, mode, gas = false, trans = 'manual', mirror = false }) {
     this.mode = mode;
     this.renderDock({ car, mode, trans });
     this.set('city', this.city, world.name);
@@ -175,7 +172,6 @@ export class Hud {
     const addr = world.addressAt ? world.addressAt(x, z) : null;
     this.set('addr', this.addr, addr && addr.text ? addr.text : '');
     this.flag(this.addr, 'hidden', !(addr && addr.text));
-    this.set('money', this.money, formatMoney(balance));
     if (prompt) reveal(this.prompt, prompt); else conceal(this.prompt);
     this.flag(this.speedo, 'hidden', !car);
     if (car) {
@@ -307,23 +303,29 @@ export class Hud {
     const coach = this.lessonEl.querySelector('.l-coach');
     this.set('l-coach', coach, info.coach || '');
     this.flag(coach, 'hidden', !info.coach);
-    this.board(info.mock && !info.real ? info : null);
+    this.board(!info.real ? info : null);
     reveal(this.lessonEl);
   }
 
   /**
-   * The mock's scoreboard: the fault counter top left under Settings (a number that has just gone up
-   * pops) and the examiner's instructions top right under the money, ticked when carried out cleanly
-   * and crossed with the first fault marked on them. The real test shows neither: it is all in the
-   * report afterwards. null hides both.
+   * The live test & lesson scoreboard: fault counter top left under Settings (a number that has just
+   * gone up pops) and the instructions/drills checklist top right, ticked when carried out cleanly and
+   * crossed with the first fault marked on them. The real test shows neither (debrief only). null hides both.
    */
   board(info) {
     const make = (id, parent, after) => {
       let el = document.getElementById(id);
-      if (!el) { el = document.createElement('div'); el.id = id; el.className = 'hidden'; const p = document.querySelector(parent); p.insertBefore(el, p.querySelector(after)?.nextSibling || null); }
+      if (!el) {
+        el = document.createElement('div');
+        el.id = id;
+        el.className = 'hidden';
+        const p = document.querySelector(parent);
+        const ref = after ? p.querySelector(after)?.nextSibling || null : p.firstChild;
+        p.insertBefore(el, ref);
+      }
       return el;
     };
-    const count = make('test-count', '.hud-top-left', '#settings-btn'), list = make('test-checks', '.hud-top-right', '#money');
+    const count = make('test-count', '.hud-top-left', '#settings-btn'), list = make('test-checks', '.hud-top-right', null);
     if (!info) { count.classList.add('hidden'); list.classList.add('hidden'); this.lastCount = this.lastList = this.lastCounts = null; return; }
     const f = { minor: info.faults?.minor || 0, serious: info.faults?.serious || 0, dangerous: info.faults?.dangerous || 0 }, prev = this.lastCounts || f;
     const key = `${f.minor}|${f.serious}|${f.dangerous}`;
@@ -334,8 +336,9 @@ export class Hud {
     }
     this.lastCounts = f;
     const mark = { ok: '✓', bad: '✗', now: '›', cut: '·' };
+    const head = info.mock ? 'Instructions' : esc(info.title || 'Lesson checklist');
     const html = (info.checks || []).map((c) => `<li class="${c.st}${c.sev ? ' ' + c.sev : ''}"><i>${mark[c.st]}</i><span>${esc(c.text)}${c.st === 'bad' && c.why ? `<em>${esc(c.why)}</em>` : ''}</span></li>`).join('');
-    if (html !== this.lastList) { this.lastList = html; list.innerHTML = html ? `<div class="tk-h">Instructions</div><ol>${html}</ol>` : ''; }
+    if (html !== this.lastList) { this.lastList = html; list.innerHTML = html ? `<div class="tk-h">${head}</div><ol>${html}</ol>` : ''; }
     count.classList.remove('hidden');
     list.classList.toggle('hidden', !html);
   }
@@ -554,7 +557,7 @@ export class Hud {
     el.classList.remove('lvl', 'neg', 'leaving');
     if (r.kind === 'level') el.classList.add('lvl'); else if (r.amount < 0) el.classList.add('neg');
     el.querySelector('.r-title').textContent = r.title;
-    el.querySelector('.r-amt').textContent = r.amount == null ? 'Level up' : `${r.amount < 0 ? '−' : '+'}${shortMoney(Math.abs(r.amount))}`;
+    el.querySelector('.r-amt').textContent = r.badge || 'Licence';
     el._shown = false;
     el.style.animation = 'none'; void el.offsetWidth; el.style.animation = '';
     reveal(el);

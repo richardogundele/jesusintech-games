@@ -100,12 +100,12 @@ export const CARS = {
     dims: { L: 4.67, W: 2.04 },
   },
 };
-// the driving-school car in Whitmore (not for sale, so it isn't in CARS)
+// the default learner car: Ferrari 2026 with L plates and calm learner handling
 export const LEARNER = {
-  gltf: 'car_polo', fit: { yaw: Math.PI / 2, wheels: /^wheel_sto/, paint: /^dbl_skp6854_002$/, plates: { fy: 0.46, ry: 0.525, ly: 0.67, lx: 0.34, fzOff: -0.02, rzOff: -0.02 }, lights: { ry: 0.88, fy: 0.66 }, roofH: 1.48 }, // the body shell (the model ships it red); hides built-in German plates
-  loft: 'sedan', maker: 'Volkswagen', model: 'Polo (learner)', type: 'sedan',
-  color: 0xb1070d, topSpeed: 187, accel: 4.4, grip: 7.5, steer: 0.66, engine: 'i4',
-  dims: { L: 4.07, W: 1.75 },
+  gltf: 'ferrari', fit: { plates: { fy: 0.34, ry: 0.44, ly: 0.62, lx: 0.34 } },
+  loft: 'revuelto', maker: 'Ferrari', model: '2026', type: 'super',
+  color: 0xa30b12, topSpeed: 187, accel: 4.4, grip: 7.5, steer: 0.66, engine: 'v12',
+  dims: { L: 4.73, W: 2.18 },
 };
 // paint colours for your car (the phone's "Your car"); null in state.uk.paint means the car's own colour
 export const PAINTS = [
@@ -118,15 +118,12 @@ export const PAINTS = [
 // of them can be the car for lessons and tests (the phone's Settings, or just start one sitting in it)
 export const STARTER_CARS = ['f458', 'rangerover', 'g63', 'cullinan'];
 
-// unbranded UK traffic & parked fleet: everyday British hatchbacks, saloons, SUVs and vans, plus occasional luxury sightings
+// unbranded UK traffic & parked fleet: everyday British hatchbacks, saloons, SUVs and vans
 export const TRAFFIC = [
   { loft: 'sedan', dims: { L: 4.85, W: 1.86 }, colors: [0x1b1e23, 0xe8e8e6, 0x6b7177, 0x1d2b44, 0x3b3f44], topSpeed: 200, accel: 6, grip: 6, steer: 0.55, engine: 'i4', type: 'sedan' },
   { loft: 'hatch', dims: { L: 4.18, W: 1.78 }, colors: [0xb9bec6, 0x24344d, 0x9c1820, 0x35393f, 0xefefef, 0x28543d], topSpeed: 185, accel: 5.5, grip: 6.2, steer: 0.6, engine: 'i4', type: 'sedan' },
   { loft: 'suv', dims: { L: 4.95, W: 2.0 }, colors: [0xeceae4, 0x1a1c20, 0x52575e, 0x1e2d42], topSpeed: 215, accel: 6, grip: 6, steer: 0.55, engine: 'v8', type: 'suv' },
   { loft: 'van', dims: { L: 5.05, W: 2.0 }, colors: [0xf1f1ee, 0xc4c8ce, 0x244675], topSpeed: 155, accel: 4.2, grip: 5.2, steer: 0.5, engine: 'i4', type: 'box' },
-  { loft: 'cullinan', dims: { L: 5.2, W: 2.05 }, colors: [0x14161a, 0xf0efea], topSpeed: 220, accel: 6, grip: 6, steer: 0.55, engine: 'v8', type: 'suv' },
-  { loft: 'g63', dims: { L: 4.87, W: 1.98 }, colors: [0x14161a, 0x4a4d52], topSpeed: 200, accel: 6, grip: 5.5, steer: 0.55, engine: 'v8', type: 'box' },
-  { loft: 'revuelto', dims: { L: 4.7, W: 2.0 }, colors: [0x9fd13a, 0xf2c200], topSpeed: 300, accel: 10, grip: 8, steer: 0.6, engine: 'v8', type: 'super' },
 ];
 
 // Real dimensions (m), cruise Mach, range. engines: rear2 | rear3 | wing2. tail: T | cross | low.

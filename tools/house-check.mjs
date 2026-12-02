@@ -175,15 +175,13 @@ const HOME = { x: 4150, z: -5920 }; // see the report: the DESIGN.md point is in
     it.action();
   }
   await new Promise((r) => setTimeout(r, 0)); // let the quiz promise settle
-  ok(labels.length === 7, `${labels.length} prompts: ${labels.join(' | ')}`);
+  ok(labels.length === 3, `${labels.length} prompts: ${labels.join(' | ')}`);
   ok(interactions[0].label() === 'Close the garage', 'garage prompt toggles its label');
   console.log('hook calls:', calls.map((c) => c.slice(0, 2).join(':')).join(', '));
   ok(calls.some((c) => c[0] === 'openPhone' && c[1] === 'profile'), 'laptop opens the profile tab');
-  ok(calls.some((c) => c[0] === 'logWin' && c[1] === 'train'), 'gym logs the train win');
   ok(calls.some((c) => c[0] === 'quiz'), 'study runs a quiz item');
-  ok(calls.filter((c) => c[0] === 'toast').length >= 5, 'TV, coffee, gym, fire and the quiz result all toast');
+  ok(calls.filter((c) => c[0] === 'toast').length >= 1, 'quiz result toasts');
   ok(HIGHWAY_CODE.length === 8 && HIGHWAY_CODE.every((q) => q.a.length === 3 && q.title && q.q), '8 Highway Code items, 3 answers each');
-  ok(NEWS.length === 5, '5 news lines');
   // tickers run
   for (const t of [0, 0.5, 1.0, 3.0]) tickers.forEach((f) => f(t));
   ok(true, 'tickers ran for t = 0..3 s');
