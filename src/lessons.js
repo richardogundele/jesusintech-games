@@ -321,11 +321,9 @@ export class LessonRun {
     if (open) { open.st = 'bad'; open.why ||= cat; if (sev !== 'minor') open.sev = sev; }
     if (!this.def.real) this.hooks.flash?.(`${SEV[sev]}: ${cat}`, sev); // the real test keeps it for the debrief
     this.coach?.onFault(this.faults[this.faults.length - 1]); // a lesson: say what went wrong and why
-    // A serious or dangerous fault ends a test, the mock as well as the real one (Richard asked for the
-    // mock to stop too, 2 Dec 2026: a serious fault is a fail, so the drive ends there).
-    // (NO_SERIOUS_STOP=1, headless only: drive on after a serious fault for like-for-like gate comparisons)
-    const stopOnSerious = !(typeof process !== 'undefined' && process.env?.NO_SERIOUS_STOP);
-    if ((sev === 'dangerous' || (sev === 'serious' && stopOnSerious)) && this.isTest() && !this.endNow) this.endNow = sev === 'dangerous' ? 'danger' : 'serious'; // ends the test (handled next frame in update)
+    // Only a dangerous fault ends a test, mock or real (Richard, 2 Dec 2026), as a DVSA examiner stops a
+    // test for safety: a serious fault is a fail, marked on the sheet, and the drive goes on to the end.
+    if (sev === 'dangerous' && this.isTest() && !this.endNow) this.endNow = 'danger'; // ends the test (handled next frame in update)
   }
 
   /** time-based "condition held for n seconds" helper */

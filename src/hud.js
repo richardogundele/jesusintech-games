@@ -294,7 +294,7 @@ export class Hud {
   lesson(info) {
     this.inLesson = !!info;
     this.coachOn = !!info?.coach;
-    if (!info) { conceal(this.lessonEl); return; }
+    if (!info) { conceal(this.lessonEl); this.board(null); return; }
     const f = info.faults || {};
     const parts = [];
     if (!info.mock) { // tests are marked quietly
@@ -307,7 +307,37 @@ export class Hud {
     const coach = this.lessonEl.querySelector('.l-coach');
     this.set('l-coach', coach, info.coach || '');
     this.flag(coach, 'hidden', !info.coach);
+    this.board(info.mock && !info.real ? info : null);
     reveal(this.lessonEl);
+  }
+
+  /**
+   * The mock's scoreboard: the fault counter top left under Settings (a number that has just gone up
+   * pops) and the examiner's instructions top right under the money, ticked when carried out cleanly
+   * and crossed with the first fault marked on them. The real test shows neither: it is all in the
+   * report afterwards. null hides both.
+   */
+  board(info) {
+    const make = (id, parent, after) => {
+      let el = document.getElementById(id);
+      if (!el) { el = document.createElement('div'); el.id = id; el.className = 'hidden'; const p = document.querySelector(parent); p.insertBefore(el, p.querySelector(after)?.nextSibling || null); }
+      return el;
+    };
+    const count = make('test-count', '.hud-top-left', '#settings-btn'), list = make('test-checks', '.hud-top-right', '#money');
+    if (!info) { count.classList.add('hidden'); list.classList.add('hidden'); this.lastCount = this.lastList = this.lastCounts = null; return; }
+    const f = { minor: info.faults?.minor || 0, serious: info.faults?.serious || 0, dangerous: info.faults?.dangerous || 0 }, prev = this.lastCounts || f;
+    const key = `${f.minor}|${f.serious}|${f.dangerous}`;
+    if (key !== this.lastCount) {
+      this.lastCount = key;
+      const n = (k, label, of) => `<span class="tc ${k}${f[k] ? ' on' : ''}${f[k] > prev[k] ? ' pop' : ''}"><b>${f[k]}${of ? `<small>/${of}</small>` : ''}</b> ${label}</span>`;
+      count.innerHTML = `${n('minor', 'minor', 15)}${n('serious', 'serious')}${n('dangerous', 'dangerous')}`;
+    }
+    this.lastCounts = f;
+    const mark = { ok: '✓', bad: '✗', now: '›', cut: '·' };
+    const html = (info.checks || []).map((c) => `<li class="${c.st}${c.sev ? ' ' + c.sev : ''}"><i>${mark[c.st]}</i><span>${esc(c.text)}${c.st === 'bad' && c.why ? `<em>${esc(c.why)}</em>` : ''}</span></li>`).join('');
+    if (html !== this.lastList) { this.lastList = html; list.innerHTML = html ? `<div class="tk-h">Instructions</div><ol>${html}</ol>` : ''; }
+    count.classList.remove('hidden');
+    list.classList.toggle('hidden', !html);
   }
 
   /**
