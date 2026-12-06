@@ -15,8 +15,8 @@ export const PAVE_W = 2.0;         // pavement
 export const KERB_W = 0.15;
 export const KERB_H = 0.13;
 export const Y_ROAD = 0.02;
-export const Y_MARK = 0.03;
-export const Y_DECAL = 0.032;
+export const Y_MARK = 0.034;
+export const Y_DECAL = 0.036;
 export const Y_PAVE = KERB_H;
 
 export const leftOf = (dx, dz) => [dz, -dx];
@@ -50,7 +50,7 @@ export const PATTERNS = {
   zebra_give_way: { mark: 0.5, gap: 0.5, w: 0.2 },
   stop_line_1002_1: { w: 0.4 },
   stop_line_1001: { w: 0.3 },
-  double_yellow_1018_1: { w: 0.075, between: 0.075 },
+  double_yellow_1018_1: { w: 0.1, between: 0.1 },
   zigzag_1001: { markLen: 2, w: 0.1, n: 8, amp: 0.15 },
 };
 
@@ -92,7 +92,10 @@ export function marks(s0, s1, pat, anchor = s0) {
     out.push([Math.max(a, s0), Math.min(b, s1)]);
   }
   out.sort((p, q) => p[0] - q[0]);
-  return out.filter((m) => m[1] - m[0] > 0.04);
+  // Avoid jagged tiny stub marks at the clipped ends of a dashed line run (keep at least 35% of a dash,
+  // or 0.35 m max threshold, unless the whole run is shorter than one dash).
+  const minMark = s1 - s0 < pat.mark ? 0.08 : Math.min(0.35, pat.mark * 0.35);
+  return out.filter((m) => m[1] - m[0] >= minMark);
 }
 
 /** [s0,s1] intervals minus a list of cut intervals (both sorted or not) */
@@ -330,12 +333,21 @@ export function samplesBetween(frames, a, b) {
 }
 
 /** a strip of width w centred on lateral offset `off` from arc length a to b (follows the curve) */
-export function stripAlong(batch, frames, a, b, off, w, y, uvf = null) {
+export function stripAlong(batch, frames, a, b, off, w, y, uvf = null, inBox = null) {
   const S = samplesBetween(frames, a, b);
   for (let i = 0; i < S.length - 1; i++) {
     const f0 = S[i], f1 = S[i + 1];
-    const c0 = resolveOff(off, f0), c1 = resolveOff(off, f1);
-    batch.quad(offsetPt(f0, c0 + w / 2), offsetPt(f1, c1 + w / 2), offsetPt(f1, c1 - w / 2), offsetPt(f0, c0 - w / 2), y, uvf);
+    if (inBox && !inBox(f0.x, f0.z) && !inBox(f1.x, f1.z)) continue;
+    const segLen = f1.s - f0.s;
+    const steps = segLen > 2.0 ? Math.ceil(segLen / 2.0) : 1;
+    let prev = f0;
+    for (let k = 1; k <= steps; k++) {
+      const cur = k === steps ? f1 : frameAt(frames, f0.s + (segLen * k) / steps);
+      if (inBox && !inBox(prev.x, prev.z) && !inBox(cur.x, cur.z)) { prev = cur; continue; }
+      const c0 = resolveOff(off, prev), c1 = resolveOff(off, cur);
+      batch.quad(offsetPt(prev, c0 + w / 2), offsetPt(cur, c1 + w / 2), offsetPt(cur, c1 - w / 2), offsetPt(prev, c0 - w / 2), y, uvf);
+      prev = cur;
+    }
   }
 }
 
@@ -370,18 +382,18 @@ export function transverseDashes(batch, frames, s, o0, o1, w, mark, gap, y) {
 /**
  * Zig-zag (1001.3/1001.4): n marks of `len` along the way starting at s0 in direction dir (+1/-1),
  * zig-zagging about lateral offset `off` with amplitude `amp`, then the 0.6 x 0.2 terminal bar.
+ * Built as a continuous mitered polyline so every zig-zag corner is crisp with zero V-notches.
  */
 export function zigzag(batch, frames, s0, dir, off, amp, y, n = 8, len = 2, w = 0.1) {
   // (off may be a function of the frame: the edge of a carriageway that is widening)
-  for (let i = 0; i < n; i++) {
-    const a = s0 + dir * i * len, b = s0 + dir * (i + 1) * len;
-    const fa = frameAt(frames, a), fb = frameAt(frames, b);
-    const oa = resolveOff(off, fa) + (i % 2 ? amp : -amp), ob = resolveOff(off, fb) + (i % 2 ? -amp : amp);
-    const pa = offsetPt(fa, oa), pb = offsetPt(fb, ob);
-    const dx = pb[0] - pa[0], dz = pb[1] - pa[1], L = Math.hypot(dx, dz) || 1;
-    const nx = (dz / L) * w / 2, nz = (-dx / L) * w / 2;
-    batch.quad([pa[0] + nx, pa[1] + nz], [pb[0] + nx, pb[1] + nz], [pb[0] - nx, pb[1] - nz], [pa[0] - nx, pa[1] - nz], y);
+  const pts = [];
+  for (let i = 0; i <= n; i++) {
+    const s = s0 + dir * i * len;
+    const f = frameAt(frames, s);
+    const o = resolveOff(off, f) + (i % 2 ? amp : -amp);
+    pts.push(offsetPt(f, o));
   }
+  strokePolyline(batch, pts, w, y);
   const oe = resolveOff(off, frameAt(frames, s0 + dir * n * len));
   transverse(batch, frames, s0 + dir * n * len, oe - 0.3, oe + 0.3, 0.2, y);
 }
@@ -433,24 +445,74 @@ export function strokeSeg(batch, a, b, w, y) {
   batch.quad([a[0] + nx, a[1] + nz], [b[0] + nx, b[1] + nz], [b[0] - nx, b[1] - nz], [a[0] - nx, a[1] - nz], y);
 }
 
-/** stroke along a polyline (solid, or dashed when pat = { mark, gap }) */
+/** stroke along a polyline (solid as a continuous mitered ribbon, or dashed when pat = { mark, gap }) */
 export function strokePolyline(batch, pts, w, y, pat = null) {
-  if (!pat) { for (let i = 0; i < pts.length - 1; i++) strokeSeg(batch, pts[i], pts[i + 1], w, y); return; }
-  let s = 0;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a = pts[i], b = pts[i + 1];
+  // filter duplicate/near-zero consecutive points so normals stay well-defined
+  const clean = [];
+  for (const p of pts) {
+    const prev = clean[clean.length - 1];
+    if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 1e-4) clean.push(p);
+  }
+  if (clean.length < 2) return;
+  const miterRibbon = (poly) => {
+    if (poly.length < 2) return;
+    const hw = w / 2;
+    const leftPts = [], rightPts = [];
+    for (let i = 0; i < poly.length; i++) {
+      let n0 = null, n1 = null;
+      if (i > 0) {
+        const dx = poly[i][0] - poly[i - 1][0], dz = poly[i][1] - poly[i - 1][1], L = Math.hypot(dx, dz) || 1;
+        n0 = [dz / L, -dx / L];
+      }
+      if (i < poly.length - 1) {
+        const dx = poly[i + 1][0] - poly[i][0], dz = poly[i + 1][1] - poly[i][1], L = Math.hypot(dx, dz) || 1;
+        n1 = [dz / L, -dx / L];
+      }
+      let mx, mz;
+      if (!n0) { mx = n1[0]; mz = n1[1]; }
+      else if (!n1) { mx = n0[0]; mz = n0[1]; }
+      else {
+        const bx = n0[0] + n1[0], bz = n0[1] + n1[1], bl = Math.hypot(bx, bz);
+        if (bl < 1e-4) { mx = n1[0]; mz = n1[1]; }
+        else {
+          const ux = bx / bl, uz = bz / bl;
+          const dot = Math.max(0.4, ux * n1[0] + uz * n1[1]);
+          const sc = Math.min(1.8, 1 / dot);
+          mx = ux * sc; mz = uz * sc;
+        }
+      }
+      leftPts.push([poly[i][0] + mx * hw, poly[i][1] + mz * hw]);
+      rightPts.push([poly[i][0] - mx * hw, poly[i][1] - mz * hw]);
+    }
+    for (let i = 0; i < poly.length - 1; i++) {
+      batch.quad(leftPts[i], leftPts[i + 1], rightPts[i + 1], rightPts[i], y);
+    }
+  };
+  if (!pat) { miterRibbon(clean); return; }
+  // Dashed: collect each dash as its own smooth sub-polyline so dashes curve seamlessly across vertices
+  const mod = pat.mark + pat.gap;
+  let s = 0, cur = null;
+  for (let i = 0; i < clean.length - 1; i++) {
+    const a = clean[i], b = clean[i + 1];
     const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const pt = (u) => [a[0] + ((b[0] - a[0]) * u) / L, a[1] + ((b[1] - a[1]) * u) / L];
     let d = 0;
-    while (d < L) {
-      const phase = (s + d) % (pat.mark + pat.gap);
+    while (d < L - 1e-5) {
+      const phase = (s + d) % mod;
       if (phase < pat.mark) {
         const e = Math.min(L, d + (pat.mark - phase));
-        strokeSeg(batch, [a[0] + (b[0] - a[0]) * d / L, a[1] + (b[1] - a[1]) * d / L], [a[0] + (b[0] - a[0]) * e / L, a[1] + (b[1] - a[1]) * e / L], w, y);
+        if (!cur) cur = [pt(d)];
+        cur.push(pt(e));
         d = e;
-      } else d += (pat.mark + pat.gap) - phase;
+        if (e < L - 1e-5 || (s + e) % mod >= pat.mark - 1e-4) { miterRibbon(cur); cur = null; }
+      } else {
+        if (cur) { miterRibbon(cur); cur = null; }
+        d += mod - phase;
+      }
     }
     s += L;
   }
+  if (cur && cur.length >= 2) miterRibbon(cur);
 }
 
 /**
@@ -461,7 +523,7 @@ export function curvedArrow(batch, cx, cz, r, a0, span, w, y, head = 0.9) {
   const dir = Math.sign(span) || 1;
   const headA = head / r;
   const shaft = span - dir * headA;
-  const n = Math.max(3, Math.ceil(Math.abs(shaft) / (Math.PI / 30)));
+  const n = Math.max(4, Math.ceil(Math.abs(shaft) / (Math.PI / 48)));
   const P = (rad, a) => [cx + Math.cos(a) * rad, cz + Math.sin(a) * rad];
   for (let i = 0; i < n; i++) {
     const t0 = a0 + (shaft * i) / n, t1 = a0 + (shaft * (i + 1)) / n;

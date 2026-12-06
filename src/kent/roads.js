@@ -178,14 +178,19 @@ function wayDirAt(way, i, dir) {
  * is somewhere else, and the corner would leave bare ground on one side of it and lay its kerb on the
  * carriageway on the other.
  */
-function straightReach(way, i, dir, ax, az) {
+function straightReach(view, way, i, dir, ax, az) {
   const TOL = 0.3, MAX = 25, [x0, z0] = way.pts[i];
+  const nodeIds = way.nodes || [];
   let pt = 0, pd = 0;
   for (let j = i + dir; j >= 0 && j < way.pts.length; j += dir) {
     const dx = way.pts[j][0] - x0, dz = way.pts[j][1] - z0, t = dx * ax + dz * az, d = Math.abs(dx * az - dz * ax);
     if (d > TOL) return Math.min(MAX, pt + (t - pt) * Math.max(0, Math.min(1, (TOL - pd) / (d - pd || 1))));
     if (t >= MAX) return MAX;
     pt = t; pd = d;
+    // stop short of a neighbouring junction node so two ends of a short street never overlap their kerb fillets
+    const nid = nodeIds[j];
+    const fn = nid ? view.nodes.get(nid) : null;
+    if (fn && (fn.wayIds.length > 1 || view.ringNodeRb.has(nid))) return Math.min(MAX, Math.max(0, pt > 12 ? pt - 8.5 : pt * 0.5));
   }
   return Math.min(MAX, pt); // the way ends first
 }
@@ -213,7 +218,7 @@ function nodeInfo(view, id) {
         const j = i + dir;
         if (j < 0 || j >= way.pts.length) continue;
         const [ax, az] = wayDirAt(way, i, dir);
-        arms.push({ way, d, dir, idx: i, ax, az, reach: straightReach(way, i, dir, ax, az), bearing: Math.atan2(az, ax), hw: d.hw, rank: d.rank, pave: d.pave, rf: filletRadius(d), key: `${way.id}:${dir}`, minor: false, ring: !!d.rb, link: d.link, trim: 0, cap: false, paveCut: { 1: 0, '-1': 0 }, edgeCut: { 1: 0, '-1': 0 } });
+        arms.push({ way, d, dir, idx: i, ax, az, reach: straightReach(view, way, i, dir, ax, az), bearing: Math.atan2(az, ax), hw: d.hw, rank: d.rank, pave: d.pave, rf: filletRadius(d), key: `${way.id}:${dir}`, minor: false, ring: !!d.rb, link: d.link, trim: 0, cap: false, paveCut: { 1: 0, '-1': 0 }, edgeCut: { 1: 0, '-1': 0 } });
       }
     }
   }
@@ -274,8 +279,9 @@ function nodeInfo(view, id) {
       info.minors = arms.filter((a) => a.minor);
     }
     // patch radius from the major road (a wide minor approach would otherwise bulge into the major's
-    // pavement); at a slip-road nose the patch is just the main carriageway so nothing bulges
-    info.R = (kind === 'step' ? maxHw : Math.max(...majors.map((a) => a.hw))) + (kind === 'step' ? 0.3 : info.gore ? 0 : 0.6);
+    // pavement); at a slip-road nose or a pure two-way->dual split the patch stays flush with the carriageway
+    const pureSplit = !!(info.split && info.split.stem && degree === 3);
+    info.R = (kind === 'step' ? maxHw : Math.max(...majors.map((a) => a.hw))) + (kind === 'step' ? 0.3 : info.gore || pureSplit ? 0 : 0.6);
     // ribbon trim: the chord of a same-material arm sits on the patch circle; other materials stop
     // just outside it and get a cap in the junction material
     for (const a of arms) {
@@ -787,7 +793,7 @@ function realCorner(view, info, A, B, sA, sB) {
 // ---------- per-way geometry ----------
 
 /** round an interior polyline corner: returns arc points (excluding the ends' straight parts) */
-function cornerArc(P0, V, P1, maxT = 4) {
+function cornerArc(P0, V, P1, maxT = 5) {
   const [d0x, d0z] = norm(V[0] - P0[0], V[1] - P0[1]);
   const [d1x, d1z] = norm(P1[0] - V[0], P1[1] - V[1]);
   const dot = Math.max(-1, Math.min(1, d0x * d1x + d0z * d1z));
@@ -801,7 +807,7 @@ function cornerArc(P0, V, P1, maxT = 4) {
   const nx = d0z * left, nz = -d0x * left;
   const Ax = V[0] - d0x * t, Az = V[1] - d0z * t;
   const Cx = Ax + nx * r, Cz = Az + nz * r;
-  const n = Math.max(2, Math.ceil(theta / Math.min(5 * DEG, 2 / r)));
+  const n = Math.max(2, Math.ceil(theta / Math.min(2.5 * DEG, 1.2 / r)));
   const pts = [];
   for (let k = 0; k <= n; k++) {
     const phi = (theta * k) / n;
@@ -889,10 +895,34 @@ function prepWay(view, way) {
     frames.push({ x, z, tx, tz, nx, nz, mx: nx * scale, mz: nz * scale, s, hwL: d.hw, hwR: d.hw, v: dense[i][2] });
   }
   const len = s;
-  // 4. arc length of each node on the way
+  // 4. arc length of each node on the way + continuous phase offset along via-chained segments of the same road
   const nodeS = new Map();
   for (const f of frames) if (f.v >= 0 && nodeIds[f.v] != null && view.nodes.has(nodeIds[f.v])) nodeS.set(nodeIds[f.v], f.s);
-  p = { way, d, frames, len, nodeS, cuts: null, ringArms: [], closed: nodeIds.length > 2 && nodeIds[0] === nodeIds[nodeIds.length - 1] };
+  let phaseOffset = 0;
+  {
+    const seenW = new Set([way.id]);
+    let cur = way;
+    for (let hops = 0; hops < 32; hops++) {
+      const nid = cur.nodes?.[0];
+      if (!nid || view.ringNodeRb.has(nid)) break;
+      const n = view.nodes.get(nid);
+      if (!n || n.wayIds.length !== 2) break;
+      const prevId = n.wayIds.find((wid) => wid !== cur.id);
+      if (prevId == null || seenW.has(prevId)) break;
+      const prev = view.ways.get(prevId);
+      if (!prev || !prev.pts || !prev.nodes || prev.nodes[prev.nodes.length - 1] !== nid) break;
+      if (prev.cls !== way.cls || !!prev.oneway !== !!way.oneway) break;
+      seenW.add(prevId);
+      let prevLen = prev.len;
+      if (!(prevLen > 0)) {
+        prevLen = 0;
+        for (let k = 1; k < prev.pts.length; k++) prevLen += Math.hypot(prev.pts[k][0] - prev.pts[k - 1][0], prev.pts[k][1] - prev.pts[k - 1][1]);
+      }
+      phaseOffset += prevLen;
+      cur = prev;
+    }
+  }
+  p = { way, d, frames, len, nodeS, phaseOffset, cuts: null, ringArms: [], closed: nodeIds.length > 2 && nodeIds[0] === nodeIds[nodeIds.length - 1] };
   view.prep.set(way.id, p);
   // 6. two roads drawn over each other at heights that cannot share tarmac: each gives up its half of
   // the overlap. The map often lays a road climbing to a bridge, or one running under a ramp, a few
@@ -1020,7 +1050,7 @@ function ringFillet(view, p, arm, side) {
     return h;
   };
   const armLen = arm.dir > 0 ? p.len - sN : sN;
-  for (const rf of [Math.min(8, filletRadius(arm.d || descOf(view, p.way))), 4, 2.5]) {
+  for (const rf of [Math.min(8, filletRadius(arm.d || descOf(view, p.way))), 4, 2.5, 1.5]) {
     // O is rf out from the arm's edge and rf out from the ring's: on the line beside the edge, where it is r + rf from the centre
     const Dx = P0[0] + nx * rf - cx, Dz = P0[1] + nz * rf - cz, b = Dx * tx + Dz * tz, c = Dx * Dx + Dz * Dz - (r + rf) * (r + rf), disc = b * b - c;
     if (disc < 0) continue;
@@ -1033,7 +1063,7 @@ function ringFillet(view, p, arm, side) {
     let dB = angOf(TB) - aP; while (dB > Math.PI) dB -= TAU; while (dB < -Math.PI) dB += TAU;
     if (Math.abs(dB) > room(Math.sign(dB) || 1) / 2 - 0.02) continue;
     // (nor where the arm is still climbing to the ring: at a different height from it, the corner was a sheet tilted between the two)
-    if (Math.abs(heightAt(p.way, sN + arm.dir * ue) - ringHeightAt(TB[0], TB[1])) > 0.3) continue;
+    if (Math.abs(heightAt(p.way, sN + arm.dir * ue) - ringHeightAt(TB[0], TB[1])) > 0.5) continue;
     // (nor over another road, anywhere in it: laid over one beside it at another height, the two met in a step, 125 of them)
     const cand = { u: ue - c0.t, rf, P0, TA, TB, O }, arc = filletArc(cand), inside = [];
     for (const q of arc.slice(1, -1)) for (const kk of [0.25, 0.5, 0.75, 1]) inside.push([P0[0] + (q[0] - P0[0]) * kk, P0[1] + (q[1] - P0[1]) * kk]);
@@ -1370,7 +1400,7 @@ export function makeRoadMaterials({ pbr, decal = null, planting = null } = {}) {
     for (const k of ['map', 'normalMap', 'aoMap', 'roughnessMap', 'metalnessMap']) if (m[k]) m[k].repeat.set(1 / 4, 1 / 4);
     return macroVary(m, { scale: 17, amount: 0.09, warm: 0.02 });
   };
-  const flat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...extra });
+  const flat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, ...extra });
   const asphalt = tex('clean_asphalt', 0x8c8c8c);
   const asphaltDark = tex('clean_asphalt', 0x6f6e6c);
   return {
@@ -1468,6 +1498,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
   const colliders = [];
   const roads = [];
   const extraObjects = [];
+  const miniDomes = [];
 
   const obb = (cx, cz, w, d, yaw, carOnly = true, src = null, minY = -Infinity, maxY = Infinity) => colliders.push({ cx, cz, w, d, yaw, carOnly, src, minY, maxY });
   /** colliders along a polyline of [x, z] points, chunked so each box stays short; src = ids of the ways it belongs to */
@@ -1608,6 +1639,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       }
     }
     // centre line: hazard pattern near junctions / crossings / bends, else the normal broken line
+    const phaseAnchor = -(p.phaseOffset || 0);
     if (d.centreLine && !d.rb) {
       const wide = d.width >= 10 || d.lanesF + d.lanesB >= 3;
       const runs = subtract([[0, p.len]], cuts.centre);
@@ -1616,14 +1648,14 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
         const normal = subtract([[a, c]], haz);
         for (const [h0, h1] of haz) {
           const anchor = cuts.hazards.reduce((best, h) => (Math.abs(h.s - (h0 + h1) / 2) < Math.abs(best - (h0 + h1) / 2) ? h.s : best), h0);
-          dashesAlong(W, frames, h0, h1, hazardPattern(d.limit, wide), d.centreOff, anchor <= h1 && anchor >= h0 ? anchor : h0, Y_MARK, keepS);
+          dashesAlong(W, frames, h0, h1, hazardPattern(d.limit, wide), d.centreOff, anchor <= h1 && anchor >= h0 ? anchor : phaseAnchor, Y_MARK, keepS);
         }
-        for (const [n0, n1] of normal) dashesAlong(W, frames, n0, n1, centrePattern(d.limit, wide), d.centreOff, n0, Y_MARK, keepS);
+        for (const [n0, n1] of normal) dashesAlong(W, frames, n0, n1, centrePattern(d.limit, wide), d.centreOff, phaseAnchor, Y_MARK, keepS);
       }
       // extra forward lanes on a two-way road (2+1): lane lines on the forward side
       for (let k = 1; k < d.lanesF; k++) {
         const o = d.hw - (d.fwdW * k) / d.lanesF;
-        for (const [a, c] of subtract([[0, p.len]], cuts.centre)) dashesAlong(W, frames, a, c, lanePattern(d.limit), o, a, Y_MARK, keepS);
+        for (const [a, c] of subtract([[0, p.len]], cuts.centre)) dashesAlong(W, frames, a, c, lanePattern(d.limit), o, phaseAnchor, Y_MARK, keepS);
       }
     }
     // one-way carriageways: lane lines between lanes, edge lines on duals / slips
@@ -1631,7 +1663,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       const laneW = d.width / d.lanesF;
       for (let k = 1; k < d.lanesF; k++) {
         const o = d.hw - laneW * k;
-        for (const [a, c] of subtract([[0, p.len]], union([...cuts.asphalt, ...cuts.pinch]))) dashesAlong(W, frames, a, c, lanePattern(d.limit), o, a, Y_MARK, keepS);
+        for (const [a, c] of subtract([[0, p.len]], union([...cuts.asphalt, ...cuts.pinch]))) dashesAlong(W, frames, a, c, lanePattern(d.limit), o, phaseAnchor, Y_MARK, keepS);
       }
       // the nose of a split with no edge lines of its own: a warning line down the line between the
       // two carriageways, from the road's centre line to the island (one of the two draws it)
@@ -1642,13 +1674,12 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       if (d.dual || d.link || d.limit >= 50) {
         const wl = edgeWidth(d.limit, true, true), wr = edgeWidth(d.limit, true, false);
         const edgeRuns = subtract([[0, p.len]], union([...cuts.asphalt, ...cuts.edge[-1]]));
-        for (const [a, c] of subtract([[0, p.len]], union([...cuts.asphalt, ...cuts.edge[1]]))) stripAlong(W, frames, a, c, (f) => f.hwL - 0.225 - wl / 2, wl, Y_MARK);
-        for (const [a, c] of edgeRuns) stripAlong(W, frames, a, c, (f) => -(f.hwR - 0.225 - wr / 2), wr, Y_MARK);
+        for (const [a, c] of subtract([[0, p.len]], union([...cuts.asphalt, ...cuts.edge[1]]))) stripAlong(W, frames, a, c, (f) => f.hwL - 0.225 - wl / 2, wl, Y_MARK, null, inBox);
+        for (const [a, c] of edgeRuns) stripAlong(W, frames, a, c, (f) => -(f.hwR - 0.225 - wr / 2), wr, Y_MARK, null, inBox);
         // painted median (1040): 45 degree diagonals filling the strip between this way's offside
-        // edge line and the opposing carriageway's. Those two solid lines are already its boundaries,
-        // so only the diagonals are missing. Drawn over the same runs as the offside edge line, which
-        // stops it at junction mouths where right-turners cross.
-        if (way.median) medianHatch(W, frames, way.median, edgeRuns, wr, keepS);
+        // edge line and the opposing carriageway's (only on unpaved medians; paved dual roads
+        // already draw kerbed footways down the central island).
+        if (way.median && !d.pave) medianHatch(W, frames, way.median, edgeRuns, wr, keepS);
       }
     }
     // rural single carriageway: edge lines
@@ -1656,7 +1687,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       const we = edgeWidth(d.limit, false);
       for (const side of [1, -1]) {
         const cutsS = union([...cuts.asphalt, ...cuts.edge[side]]);
-        for (const [a, c] of subtract([[0, p.len]], cutsS)) stripAlong(W, frames, a, c, (f) => side * ((side > 0 ? f.hwL : f.hwR) - 0.225 - we / 2), we, Y_MARK);
+        for (const [a, c] of subtract([[0, p.len]], cutsS)) stripAlong(W, frames, a, c, (f) => side * ((side > 0 ? f.hwL : f.hwR) - 0.225 - we / 2), we, Y_MARK, null, inBox);
       }
     }
     // unpaved rural / dual road edge skirt: closes the 14 cm drop from tarmac (+0.02) to terrain (-0.12)
@@ -1708,13 +1739,14 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
         if (c - a < 0.6) continue;
         for (const side of [1, -1]) {
           for (const k of [0, 1]) {
-            stripAlong(Yb, frames, a, c, (f) => side * ((side > 0 ? f.hwL : f.hwR) - 0.3 - k * (yw + gap)), yw, Y_MARK);
+            stripAlong(Yb, frames, a, c, (f) => side * ((side > 0 ? f.hwL : f.hwR) - 0.25 - yw / 2 - k * (yw + gap)), yw, Y_MARK, null, inBox);
           }
           // transverse end T-bars closing both ends of the double-yellow run
           for (const sEnd of [a, c]) {
+            if (!keepS(sEnd)) continue;
             const f = frameAt(frames, sEnd);
-            const outer = side * ((side > 0 ? f.hwL : f.hwR) - 0.3 + yw / 2);
-            const inner = side * ((side > 0 ? f.hwL : f.hwR) - 0.3 - barSpan + yw / 2);
+            const outer = side * ((side > 0 ? f.hwL : f.hwR) - 0.25);
+            const inner = side * ((side > 0 ? f.hwL : f.hwR) - 0.25 - barSpan);
             transverse(Yb, frames, sEnd, Math.min(outer, inner), Math.max(outer, inner), yw, Y_MARK);
           }
         }
@@ -1840,7 +1872,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       const cuts = wayCuts(view, p);
       for (const ln of cuts.lines) {
         if (ln.info !== info || ln.arm !== a) continue;
-        drawStopLine(W, p, ln.s, ln.dir, ln.dist, ln.stop, a.d, info.gore);
+        drawStopLine(W, p, ln.s, ln.dir, ln.dist, ln.stop, a.d, info.gore, info.signals && !info.stop);
         if (!ln.stop && !info.gore) giveWayTriangle(W, p, ln.s, ln.dir, ln.dist, a.d);
         if (ln.stop && info.stop && !info.signals) {
           const f = frameAt(p.frames, ln.s + ln.dir * (ln.dist + 3.2));
@@ -1880,7 +1912,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
     // slip-road gore: taper fill, boundary, chevrons, broken edge line on the main
     if (info.gore) drawGore(view, info, batch, inBox, uvWorld);
     // mini-roundabout: white dome, three arrows, 1003.3 give-way marks on every arm
-    if (info.node.mini) drawMini(view, info, batch, laneArrow, wordDecal, uvWorld);
+    if (info.node.mini) drawMini(view, info, batch, laneArrow, wordDecal, uvWorld, miniDomes);
   }
   // signal stop lines on 'via' nodes (the node sits on the line, before the junction)
   mark(null);
@@ -2044,17 +2076,38 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       if (!ring.some((w) => w.hasDeck) && !up.has(ck(rb.x, rb.z))) return null;
       const preps = ring.map((w) => prepWay(view, w));
       const ringAt = (x, z) => { let bd = Infinity, h = 0; for (const p of preps) { const q = sNearest(p, x, z); if (q.dist < bd) { bd = q.dist; h = p.way.hasDeck ? N.deckAt(p.way, q.s) : 0; } } return h; };
-      // the island is a fan from its centre: its middle at the mean of the ring, each spoke rising or falling to the ring's height at its own end
+      // Pre-sample the ring deck height at 72 evenly-spaced angles around mid-carriageway and apply gentle
+      // circular Gaussian smoothing so sparse OSM ring nodes and multi-way joins never create sharp creases.
       const r = num(rb.r, 15), lanes = Math.max(1, num(rb.lanes, 1)), island = Math.max(1.5, Math.min(r - 3, num(rb.island, r - lanes * num(rb.laneW, r < 12 ? LW_RING_SMALL : LW))));
-      let hc = 0, nc = 0;
-      for (const p of preps) for (let s = 0; s <= p.way.len; s += 4) { hc += p.way.hasDeck ? N.deckAt(p.way, s) : 0; nc++; }
-      hc = nc ? hc / nc : 0;
+      const NS = 72, midR = (island + r) / 2, TAU = Math.PI * 2;
+      let profile = new Float64Array(NS);
+      for (let k = 0; k < NS; k++) {
+        const a = (k / NS) * TAU, rx = rb.x + Math.cos(a) * midR, rz = rb.z + Math.sin(a) * midR;
+        profile[k] = up.has(ck(rx, rz)) ? N.deckBlend(rx, rz, ringAt(rx, rz), segsAt(rx, rz)) : 0;
+      }
+      for (let pass = 0; pass < 3; pass++) {
+        const nxt = new Float64Array(NS);
+        for (let k = 0; k < NS; k++) nxt[k] = 0.25 * profile[(k + NS - 1) % NS] + 0.5 * profile[k] + 0.25 * profile[(k + 1) % NS];
+        profile = nxt;
+      }
+      let hc = 0;
+      for (let k = 0; k < NS; k++) hc += profile[k];
+      hc /= NS;
+      const smoothAt = (dx, dz) => {
+        const a = ((Math.atan2(dz, dx) % TAU) + TAU) % TAU;
+        const f = (a / TAU) * NS, i0 = Math.floor(f) % NS, i1 = (i0 + 1) % NS, u = f - Math.floor(f);
+        return profile[i0] + (profile[i1] - profile[i0]) * u;
+      };
       return (x, z) => {
         const dx = x - rb.x, dz = z - rb.z, rho = Math.hypot(dx, dz);
-        if (rho >= island - 0.01) return up.has(ck(x, z)) ? N.deckBlend(x, z, ringAt(x, z), segsAt(x, z)) : 0;
         if (rho < 1e-6) return hc;
-        const qx = rb.x + (dx / rho) * island, qz = rb.z + (dz / rho) * island;
-        return hc + (N.deckBlend(qx, qz, ringAt(qx, qz), segsAt(qx, qz)) - hc) * (rho / island);
+        const sh = smoothAt(dx, dz);
+        if (rho < island - 0.01) return hc + (sh - hc) * (rho / island);
+        if (rho <= r + 3.5) return sh;
+        const raw = up.has(ck(x, z)) ? N.deckBlend(x, z, ringAt(x, z), segsAt(x, z)) : 0;
+        if (rho >= r + 9.5) return raw;
+        const t = (rho - (r + 3.5)) / 6.0;
+        return sh + (raw - sh) * t;
       };
     }
     return null;
@@ -2446,11 +2499,93 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
   const geos = [];
   const byMat = {};
   let tris = 0;
+  // Build draped geometries first so flat markings (white, yellow, decals) can be snapped onto the
+  // exact plane of the rendered tarmac triangles directly beneath them — preventing sunk or floating
+  // lines on curved hills, elevated ramps, and sloped roundabouts.
+  const builtGeos = new Map();
   for (const [k, gb] of Object.entries(B)) {
     if (gb.empty) continue;
+    builtGeos.set(k, drape(gb.geometry()));
+  }
+  const builtDecals = [];
+  for (const [mat, gb] of decals) {
+    if (gb.empty) continue;
+    builtDecals.push([mat, drape(gb.geometry()), gb.triangles]);
+  }
+  if (near && up.size && (builtGeos.has('white') || builtGeos.has('yellow') || builtDecals.length)) {
+    const TARMAC_MAT = new Set(['asphalt', 'asphaltDark', 'trunkTop', 'streetTop', 'laneTop', 'settsTop', 'gravelTop', 'concreteTop']);
+    const HC = 4, tHash = new Map(), hk = (x, z) => Math.floor(x / HC) * 100003 + Math.floor(z / HC);
+    for (const [k, g] of builtGeos) {
+      if (!TARMAC_MAT.has(k)) continue;
+      const P = g.attributes.position.array, ix = g.index ? g.index.array : null, nt = ix ? ix.length / 3 : P.length / 9;
+      for (let t = 0; t < nt; t++) {
+        const i0 = (ix ? ix[t * 3] : t * 3) * 3, i1 = (ix ? ix[t * 3 + 1] : t * 3 + 1) * 3, i2 = (ix ? ix[t * 3 + 2] : t * 3 + 2) * 3;
+        const ax = P[i0], ay = P[i0 + 1], az = P[i0 + 2], bx = P[i1], by = P[i1 + 1], bz = P[i1 + 2], cx2 = P[i2], cy = P[i2 + 1], cz2 = P[i2 + 2];
+        // Only hash tarmac near raised roads/roundabouts (ground-only areas already drape identically onto groundY)
+        if (!up.has(ck(ax, az)) && !up.has(ck(bx, bz)) && !up.has(ck(cx2, cz2))) continue;
+        const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx2 - ax, vy = cy - ay, vz = cz2 - az;
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        if (Math.abs(ny) < 0.7 * Math.hypot(nx, ny, nz)) continue;
+        const tri = [ax, ay, az, bx, by, bz, cx2, cy, cz2];
+        const x0 = Math.floor(Math.min(ax, bx, cx2) / HC), x1 = Math.floor(Math.max(ax, bx, cx2) / HC);
+        const z0 = Math.floor(Math.min(az, bz, cz2) / HC), z1 = Math.floor(Math.max(az, bz, cz2) / HC);
+        for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) {
+          const kk = gx * 100003 + gz; let l = tHash.get(kk); if (!l) tHash.set(kk, (l = [])); l.push(tri);
+        }
+      }
+    }
+    const maxSnap = 0.65;
+    const tarmacYAt = (x, z, y) => {
+      const list = tHash.get(hk(x, z));
+      if (!list) return null;
+      let best = null, bd = maxSnap;
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i];
+        const d = (t[5] - t[8]) * (t[0] - t[6]) + (t[6] - t[3]) * (t[2] - t[8]);
+        if (Math.abs(d) < 1e-12) continue;
+        const u = ((t[5] - t[8]) * (x - t[6]) + (t[6] - t[3]) * (z - t[8])) / d;
+        if (u < -1e-4) continue;
+        const v = ((t[8] - t[2]) * (x - t[6]) + (t[0] - t[6]) * (z - t[8])) / d;
+        if (v < -1e-4 || u + v > 1.0001) continue;
+        const ty = u * t[1] + v * t[4] + (1 - u - v) * t[7];
+        const dd = Math.abs(ty - y);
+        if (dd >= maxSnap) continue;
+        // Prefer the highest overlapping tarmac surface within the same level band (4 cm) so markings
+        // never sink beneath an overlapping patch or roundabout cap.
+        if (best == null || (Math.abs(ty - best) <= 0.04 ? ty > best : dd < bd)) { best = ty; bd = dd; }
+      }
+      return best;
+    };
+    const inMiniDome = (x, z) => {
+      for (let i = 0; i < miniDomes.length; i++) {
+        const md = miniDomes[i];
+        if ((x - md[0]) ** 2 + (z - md[1]) ** 2 <= md[2] * md[2]) return true;
+      }
+      return false;
+    };
+    const snapGeo = (g, lift, checkDome = false) => {
+      if (!tHash.size) return;
+      const pos = g.attributes.position, nrm = g.attributes.normal;
+      let changed = false;
+      for (let i = 0; i < pos.count; i++) {
+        if (nrm && nrm.getY(i) < 0.7) continue; // skip vertical faces (mini-roundabout dome skirt)
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+        if (!up.has(ck(x, z))) continue;
+        if (checkDome && inMiniDome(x, z)) continue;
+        const ty = tarmacYAt(x, z, y);
+        if (ty != null) { pos.setY(i, ty + lift); changed = true; }
+      }
+      if (changed) { pos.needsUpdate = true; g.computeBoundingSphere(); }
+    };
+    if (builtGeos.has('white')) snapGeo(builtGeos.get('white'), Y_MARK - Y_ROAD, true);
+    if (builtGeos.has('yellow')) snapGeo(builtGeos.get('yellow'), Y_MARK - Y_ROAD, false);
+    for (const [, g] of builtDecals) snapGeo(g, Y_DECAL - Y_ROAD, false);
+  }
+  for (const [k, gb] of Object.entries(B)) {
+    const g = builtGeos.get(k);
+    if (!g) continue;
     const under = k.startsWith('apron:'); // painted on the land: the surface's own material, writing no depth
     const mat = under ? underlayOf(mats[k.slice(6)] || mats.asphalt) : mats[k] || (k === 'deck' ? mats.concrete : null) || mats.asphalt;
-    const g = drape(gb.geometry());
     geos.push(g);
     const m = new THREE.Mesh(g, mat);
     m.receiveShadow = true;
@@ -2461,16 +2596,14 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
     byMat[k] = gb.triangles;
     tris += gb.triangles;
   }
-  for (const [mat, gb] of decals) {
-    if (gb.empty) continue;
-    const g = drape(gb.geometry());
+  for (const [mat, g, tCount] of builtDecals) {
     geos.push(g);
     const m = new THREE.Mesh(g, mat);
     m.receiveShadow = true;
     m.name = 'decal';
     group.add(m);
-    byMat.decal = (byMat.decal || 0) + gb.triangles;
-    tris += gb.triangles;
+    byMat.decal = (byMat.decal || 0) + tCount;
+    tris += tCount;
   }
   for (const o of extraObjects) group.add(o);
   const ms = (typeof performance !== 'undefined' ? performance : Date).now() - t0;
@@ -2581,17 +2714,18 @@ function strokeTop(batch, pts, w, y, side) {
   }
 }
 
-/** give-way (1003A, two broken lines) or stop line (1002.1 / 1001) across the approach half of an arm */
-function drawStopLine(W, p, sNode, dir, dist, stop, d, gore) {
+/** give-way (1003A, two broken lines) or stop line (1002.1 at STOP sign = 400 mm, 1001 at signals = 300 mm) */
+function drawStopLine(W, p, sNode, dir, dist, stop, d, gore, isSignal = false) {
   if (gore) return;
   const s = sNode + dir * dist;
+  if (s < 0.2 || s > p.len - 0.2) return;
   const f = frameAt(p.frames, s);
   const entryHw = dir === -1 ? f.hwL : f.hwR, exitHw = dir === -1 ? f.hwR : f.hwL;
   const sign = -dir;                       // the approaching driver's nearside is this side of the frame
   if (d.oneway && dir === 1) return;       // a one-way exit arm: nothing to give way to
   const o0 = d.oneway ? dir * exitHw : 0, o1 = sign * (entryHw - 0.1);
   if (stop) {
-    transverse(W, p.frames, s, o0, o1, PATTERNS.stop_line_1002_1.w, Y_MARK);
+    transverse(W, p.frames, s, o0, o1, (isSignal ? PATTERNS.stop_line_1001 : PATTERNS.stop_line_1002_1).w, Y_MARK);
   } else {
     const g = PATTERNS.give_way_1003A;
     transverseDashes(W, p.frames, s + dir * (g.w / 2), o0 + (o1 > o0 ? 0.1 : -0.1), o1, g.w, g.mark, g.gap, Y_MARK);
@@ -2601,18 +2735,32 @@ function drawStopLine(W, p, sNode, dir, dist, stop, d, gore) {
   if (!d.oneway) transverseDashes(W, p.frames, s, 0, dir * (exitHw - 0.1), 0.1, PATTERNS.edge_line_1009A.mark, PATTERNS.edge_line_1009A.gap, Y_MARK);
 }
 
-/** 1023A triangle: 3.75 long, 1.25 base towards the line, 0.15 sides, 0.6 solid band, centred in the approach lane */
+/** 1023A triangle: 3.75 m long, 1.25 m base towards the line, 0.15 m sides, 0.6 m solid base band (clean mitered hollow ring) */
 function giveWayTriangle(W, p, sNode, dir, dist, d) {
-  // base towards the give-way line, apex pointing back at the approaching driver (like the sign)
-  const base = sNode + dir * (dist + 2.4 + 3.75), apex = sNode + dir * (dist + 2.4);
-  const fb = frameAt(p.frames, base), fa = frameAt(p.frames, apex);
-  const entryHw = dir === -1 ? fb.hwL : fb.hwR;
+  // outer vertices: base towards the give-way line, apex pointing back at the approaching driver (TSRGD 1023A)
+  const L = 3.75, halfB = 0.625, band = 0.6, sideW = 0.15;
+  const sBase = sNode + dir * (dist + 2.4);
+  const sApex = sNode + dir * (dist + 2.4 + L);
+  if (Math.min(sBase, sApex) < 0.3 || Math.max(sBase, sApex) > p.len - 0.3) return;
+  const fBase = frameAt(p.frames, sBase);
+  const fBand = frameAt(p.frames, sBase + dir * band);
+  const fApex = frameAt(p.frames, sApex);
+  const entryHw = dir === -1 ? fBase.hwL : fBase.hwR;
   const lane = d.oneway ? 0 : -dir * entryHw / 2;
-  const bl = offsetPt(fb, lane + 0.625), br = offsetPt(fb, lane - 0.625), ap = offsetPt(fa, lane);
-  strokeSeg(W, bl, ap, 0.15, Y_MARK);
-  strokeSeg(W, br, ap, 0.15, Y_MARK);
-  const fb2 = frameAt(p.frames, base + dir * 0.6);
-  W.quad(bl, br, offsetPt(fb2, lane - 0.625 + 0.1), offsetPt(fb2, lane + 0.625 - 0.1), Y_MARK);
+  // exact inner triangle inset: perpendicular side thickness `sideW` -> lateral inset = sideW * hypot(L, halfB) / L
+  const latInset = (sideW * Math.hypot(L, halfB)) / L;
+  const innerApexBack = (latInset * L) / halfB; // distance from outer apex back to inner apex
+  const fInnerApex = frameAt(p.frames, sApex - dir * innerApexBack);
+  const wAtBandOuter = halfB * (1 - band / L);
+  const wAtBandInner = Math.max(0.02, wAtBandOuter - latInset);
+  const oBL = offsetPt(fBase, lane + halfB), oBR = offsetPt(fBase, lane - halfB);
+  const oML = offsetPt(fBand, lane + wAtBandOuter), oMR = offsetPt(fBand, lane - wAtBandOuter);
+  const iML = offsetPt(fBand, lane + wAtBandInner), iMR = offsetPt(fBand, lane - wAtBandInner);
+  const oAp = offsetPt(fApex, lane), iAp = offsetPt(fInnerApex, lane);
+  // solid 0.6 m base band + two clean mitered legs meeting at a crisp point
+  W.quad(oBL, oBR, oMR, oML, Y_MARK);
+  W.quad(oML, iML, iAp, oAp, Y_MARK);
+  W.quad(iMR, oMR, oAp, iAp, Y_MARK);
 }
 
 /** lane arrows from OSM turn:lanes, two per lane before a stop line at sLine (approach travelling in dirT) */
@@ -2635,12 +2783,16 @@ function laneArrowsFor(p, d, sLine, dirT, turnLanes, laneArrow) {
 /** zebra / signal crossing markings across a way at arc length s */
 function drawCrossing(W, p, s, type) {
   const F = p.frames, f = frameAt(F, s), d = p.d;
-  const depth = 2.8, Z = PATTERNS.zigzag_1001;
+  const depth = type === 'zebra' ? 3.0 : 2.8, Z = PATTERNS.zigzag_1001;
   const signal = type === 'pelican' || type === 'puffin' || type === 'toucan' || type === 'signals';
   if (type !== 'zebra' && !signal) return;
   if (type === 'zebra') {
-    // stripes run along the road, laid across it at 1.2 m pitch
-    for (let o = -f.hwR + 0.6; o < f.hwL - 0.3; o += 1.2) stripAlong(W, F, s - depth / 2, s + depth / 2, o, 0.6, Y_MARK);
+    // TSRGD 1001.3: 600 mm white stripes at 1.2 m pitch, symmetrically centred across the carriageway
+    const span = f.hwL + f.hwR - 0.6;
+    const count = Math.max(2, Math.floor(span / 1.2) + 1);
+    const mid = (f.hwL - f.hwR) / 2;
+    const start = mid - ((count - 1) * 1.2) / 2;
+    for (let k = 0; k < count; k++) stripAlong(W, F, s - depth / 2, s + depth / 2, start + k * 1.2, 0.6, Y_MARK);
   } else {
     for (const side of [-1, 1]) { const q = frameAt(F, s + side * depth / 2); transverse(W, F, q.s, -q.hwR + 0.1, q.hwL - 0.1, 0.1, Y_MARK); }
   }
@@ -2722,13 +2874,14 @@ function nearestOn(track, x, z) {
 }
 
 /** mini-roundabout: patch, white dome, three clockwise arrows, 1003.3 marks on every arm, SLOW on the approaches */
-function drawMini(view, info, batch, laneArrow, wordDecal, uvWorld) {
+function drawMini(view, info, batch, laneArrow, wordDecal, uvWorld, miniDomes = null) {
   if (info.arms.length < 3) return;
   const Rm = Math.max(...info.arms.map((a) => a.hw)) + 2.0;
   const J = batch(info.matKey), W = batch('white');
   if (info.kind !== 'junction' && info.kind !== 'step') J.disc(info.x, info.z, Rm, Y_ROAD, 36, uvWorld);
   // scale dome and arrow ring to fit narrower residential junctions neatly inside the tarmac
   const rDisc = Math.min(1.6, Rm * 0.34);
+  if (miniDomes) miniDomes.push([info.x, info.z, rDisc + 0.05]);
   W.disc(info.x, info.z, rDisc, 0.1, 28);
   const ring = [];
   for (let i = 0; i <= 28; i++) { const a = (i / 28) * Math.PI * 2; ring.push([info.x + Math.cos(a) * rDisc, info.z + Math.sin(a) * rDisc]); }
@@ -2773,12 +2926,19 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
   const ringWays = (rb.ringWays || []).map((id) => view.ways.get(id)).filter(Boolean);
   const matKey = ringWays.length ? descOf(view, ringWays[0]).mat : 'asphalt';
   const paveRing = ringWays.some((w) => descOf(view, w).pave);
-  const segs = Math.max(48, Math.round(r * 4));
+  const segs = Math.max(64, Math.round(r * 6));
   const P = (rad, a) => [cx + Math.cos(a) * rad, cz + Math.sin(a) * rad];
   const angleOf = (q) => Math.atan2(q[1] - cz, q[0] - cx);
   const arcPts = (rad, a0, a1) => { const n = Math.max(2, Math.ceil(Math.abs(a1 - a0) / (TAU / segs))); const out = []; for (let k = 0; k <= n; k++) out.push(P(rad, a0 + ((a1 - a0) * k) / n)); return out; };
   // ---- carriageway + island (both lods) ----
-  batch(matKey).ring(cx, cz, island, r, 0, TAU, Y_ROAD, segs, uvWorld);
+  // Subdivide radially into concentric bands so sloped/elevated roundabouts drape cleanly without diagonal creases.
+  const radBands = Math.max(2, lanes * 2);
+  const ringBatch = batch(matKey);
+  for (let b = 0; b < radBands; b++) {
+    const r0 = island + ((r - island) * b) / radBands;
+    const r1 = island + ((r - island) * (b + 1)) / radBands;
+    ringBatch.ring(cx, cz, r0, r1, 0, TAU, Y_ROAD, segs, uvWorld);
+  }
   const mid = (island + r) / 2, circle = [];
   for (let k = 0; k < 24; k++) { const q = P(mid, (k / 24) * TAU); circle.push(new THREE.Vector3(q[0], 0, q[1])); }
   roads.push({ points: circle, width: r - island, closed: true });
@@ -2813,7 +2973,7 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
   // ---- circulating lane lines: 1004 pattern on concentric circles ----
   for (let k = 1; k < lanes; k++) {
     const rk = r - k * laneW, pat = hazardPattern(limit);
-    for (const [m0, m1] of marks(0, TAU * rk, pat, 0)) W.ring(cx, cz, rk - pat.w / 2, rk + pat.w / 2, m0 / rk, m1 / rk, Y_MARK, 3);
+    for (const [m0, m1] of marks(0, TAU * rk, pat, 0)) W.ring(cx, cz, rk - pat.w / 2, rk + pat.w / 2, m0 / rk, m1 / rk, Y_MARK, Math.max(6, Math.ceil((m1 - m0) / 0.8)));
   }
   // ---- arms ----
   const arms = [];
@@ -2925,7 +3085,10 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
     const g = PATTERNS.roundabout_give_way_1003_1;
     const w = limit >= 50 ? 0.3 : g.w, rl = r - w / 2 - 0.05;
     const e0 = Math.min(a0, a0 + dE), e1 = Math.max(a0, a0 + dE);
-    for (const [m0, m1] of marks(e0 * rl, e1 * rl, { mark: g.mark, gap: g.gap, w }, a0 * rl)) W.ring(cx, cz, rl - w / 2, rl + w / 2, m0 / rl, m1 / rl, Y_MARK, 2);
+    for (const [m0, m1] of marks(e0 * rl, e1 * rl, { mark: g.mark, gap: g.gap, w }, a0 * rl)) W.ring(cx, cz, rl - w / 2, rl + w / 2, m0 / rl, m1 / rl, Y_MARK, Math.max(3, Math.ceil((m1 - m0) / 0.4)));
+    // Arm approach markings (splitter islands, flare lane lines, lane arrows, destination words) extend
+    // 10-50 m down the arm, so lift them with the arm's own deck height rather than the ring's.
+    mark?.({ p });
     // splitter island / ghost island on two-way arms
     const entrySign = -dir;
     if (a.wMax > 0) {
@@ -2992,22 +3155,31 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
         }
       }
     }
+    mark?.({ rb });
   }
-  // dual arms: hatched gore between an entry-only and exit-only way meeting the ring at neighbouring nodes
+  // dual arms: flush hatched tarmac gore between unpaved, non-dual one-way entry/exit pairs only.
+  // Paved split approaches already have a kerbed/paved splitter island and dual carriageways already
+  // have a kerbed grass reservation — painting white hatching over grass or paving looked broken.
   for (const a of arms) {
-    if (!a.d.oneway || a.dir !== -1) continue;
-    const exit = arms.find((x) => x !== a && x.d.oneway && x.dir === 1 && Math.hypot(x.node.x - a.node.x, x.node.z - a.node.z) < 30 && (x.d.ref || x.d.name) === (a.d.ref || a.d.name));
+    if (!a.d.oneway || a.dir !== -1 || a.d.pave || a.d.dual) continue;
+    const exit = arms.find((x) => x !== a && x.d.oneway && x.dir === 1 && !x.d.pave && !x.d.dual && Math.hypot(x.node.x - a.node.x, x.node.z - a.node.z) < 30 && (x.d.ref || x.d.name) === (a.d.ref || a.d.name));
     if (!exit) continue;
     const entryTrack = edgeTrack(a.p, a.sN - a.trim, -1, -1, 32, 2), exitTrack = edgeTrack(exit.p, exit.sN + exit.trim, 1, -1, 40, 2);
     const L = [], R = [];
     for (const e of entryTrack) {
       const q = nearestOn(exitTrack, e.x, e.z);
-      if (!q || q.dist > 14 || q.dist < 0.3) break;
+      if (!q || q.dist > 10 || q.dist < 0.4) break;
       L.push([e.x, e.z]); R.push([q.x, q.z]);
     }
     if (L.length < 3) continue;
+    mark?.({ p: a.p });
+    const A = batch(matKey);
+    for (let i = 0; i < L.length - 1; i++) A.quad(L[i], L[i + 1], R[i + 1], R[i], Y_ROAD, uvWorld);
     const at = (arr) => (t) => { const k = Math.min(arr.length - 1, Math.max(0, t * (arr.length - 1))); const i = Math.floor(k), u = k - i; const p0 = arr[i], p1 = arr[Math.min(arr.length - 1, i + 1)]; return [p0[0] + (p1[0] - p0[0]) * u, p0[1] + (p1[1] - p0[1]) * u]; };
-    hatch(W, at(L), at(R), (L.length - 1) * 2, Y_MARK, { spacing: 2.0, w: 0.15, boundary: { w: 0.15, solid: true }, steps: L.length * 2 });
+    const inset = (E, O, k) => (t) => { const e = E(t), o = O(t); const dx = o[0] - e[0], dz = o[1] - e[1], dd = Math.hypot(dx, dz) || 1; return [e[0] + (dx / dd) * k, e[1] + (dz / dd) * k]; };
+    const Lf = at(L), Rf = at(R);
+    hatch(W, inset(Lf, Rf, 0.15), inset(Rf, Lf, 0.15), (L.length - 1) * 2, Y_MARK, { spacing: 2.0, w: 0.15, boundary: { w: 0.15, solid: true }, steps: L.length * 2 });
+    mark?.({ rb });
   }
 }
 
