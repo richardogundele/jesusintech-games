@@ -1469,16 +1469,20 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
   const roads = [];
   const extraObjects = [];
 
-  const obb = (cx, cz, w, d, yaw, carOnly = true, src = null) => colliders.push({ cx, cz, w, d, yaw, carOnly, src });
+  const obb = (cx, cz, w, d, yaw, carOnly = true, src = null, minY = -Infinity, maxY = Infinity) => colliders.push({ cx, cz, w, d, yaw, carOnly, src, minY, maxY });
   /** colliders along a polyline of [x, z] points, chunked so each box stays short; src = ids of the ways it belongs to */
-  const obbAlong = (pts, w, carOnly = true, src = null, chunk = 12) => {
+  const obbAlong = (pts, w, carOnly = true, src = null, chunk = 12, yRange = null) => {
     let i = 0;
     while (i < pts.length - 1) {
       let j = i, L = 0;
       while (j < pts.length - 1 && L < chunk) { L += Math.hypot(pts[j + 1][0] - pts[j][0], pts[j + 1][1] - pts[j][1]); j++; }
       const a = pts[i], c = pts[j];
       const dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz);
-      if (len > 0.5) obb((a[0] + c[0]) / 2, (a[1] + c[1]) / 2, w, len, Math.atan2(dx, dz), carOnly, src);
+      if (len > 0.5) {
+        const mx = (a[0] + c[0]) / 2, mz = (a[1] + c[1]) / 2;
+        const [y0, y1] = yRange ? yRange(mx, mz) : [-Infinity, Infinity];
+        obb(mx, mz, w, len, Math.atan2(dx, dz), carOnly, src, y0, y1);
+      }
       i = j;
     }
   };
@@ -1734,7 +1738,11 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
           if (!pts.length) pts.push(a);
           pts.push(c);
         }
-        obbAlong(pts, th, false, [way.id]);
+        obbAlong(pts, th, false, [way.id], 12, (x, z) => {
+          const g0 = groundY ? groundY(x, z) : 0;
+          const dk = view.net.deckAt ? view.net.deckAt(way, view.net.sAlong(way, x, z)) : 0;
+          return [g0 + dk, g0 + dk + h];
+        });
       }
       if (d.tunnel) {
         // overhead concrete roof slab spanning wall-to-wall at 4.6 m clearance
@@ -1914,7 +1922,11 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
     if (!partner || partner.way.id < p.way.id) continue;
     // (lifted from both: liftOf)
     mark({ res: [p, partner] });
-    drawReservation(p, partner, { batch, near, inBox, obbAlong: (pts, w, carOnly) => obbAlong(pts, w, carOnly, [p.way.id, partner.way.id]), uvWorld, trunk: p.d.cls === 'trunk' || p.d.cls === 'motorway' });
+    drawReservation(p, partner, { batch, near, inBox, obbAlong: (pts, w, carOnly) => obbAlong(pts, w, carOnly, [p.way.id, partner.way.id], 12, (x, z) => {
+      const g0 = groundY ? groundY(x, z) : 0;
+      const dk = view.net.deckAt ? view.net.deckAt(p.way, view.net.sAlong(p.way, x, z)) : 0;
+      return [g0 + dk, g0 + dk + 1.0];
+    }), uvWorld, trunk: p.d.cls === 'trunk' || p.d.cls === 'motorway' });
   }
   // Bridges are drawn at grade for now, so a parapet or reservation barrier can lie across a road
   // that really passes under or over it: drop any such box that overlaps another way's carriageway.
@@ -2273,27 +2285,44 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
     // least PIER_CLEAR under the deck. A pier is the width of the deck less a metre, a metre thick, and
     // the car hits it.
     const PIER_GAP = 24, PIER_CLEAR = 3.5, PIER_T = 1.0;
-    const groundRoadAt = (x, z) => {
+    const roadUnderPier = (x, z, pierTop, selfId) => {
       for (const w of cell.ways) {
-        if (!w.pts || w.deckH) continue;
-        const dd = descOf(view, w), lim = dd.hw + (dd.pave ? KERB_W + PAVE_W : 0) + 1.5;
+        if (!w.pts || w.id === selfId) continue;
+        const dd = descOf(view, w), lim = dd.hw + (dd.pave ? KERB_W + PAVE_W : 0) + 1.8;
         for (let i = 0; i < w.pts.length - 1; i++) {
           const [x0, z0] = w.pts[i], [x1, z1] = w.pts[i + 1];
           if (x < Math.min(x0, x1) - lim || x > Math.max(x0, x1) + lim || z < Math.min(z0, z1) - lim || z > Math.max(z0, z1) + lim) continue;
           const dx = x1 - x0, dz = z1 - z0, L2 = dx * dx + dz * dz, u = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - x0) * dx + (z - z0) * dz) / L2)) : 0;
           if ((x0 + dx * u - x) ** 2 + (z0 + dz * u - z) ** 2 > lim * lim) continue;
-          if (w.hasDeck && view.net.deckAt(w, w.cum[i] + Math.sqrt(L2) * u) > 2.5) continue; // up on a deck of its own
-          return true;
+          const wd = w.hasDeck || w.deckH ? view.net.deckAt(w, w.cum[i] + Math.sqrt(L2) * u) : 0;
+          if (wd <= pierTop + 0.5) return true; // any road passing below/through this pier blocks placing a pier here
+        }
+      }
+      for (const rb of cell.rbs || []) {
+        const d = Math.hypot(x - rb.x, z - rb.z);
+        if (d < (rb.r || 15) + 2.5 && d > Math.max(0, (rb.island || 4) - 2.5)) {
+          const rws = (rb.ringWays || []).map((id) => view.ways.get(id)).filter(Boolean);
+          const rbDeck = rws.length ? Math.max(...rws.map((rw) => (rw.hasDeck || rw.deckH ? view.net.deckAt(rw, view.net.sAlong(rw, x, z)) : 0))) : 0;
+          if (rbDeck <= pierTop + 0.5) return true;
         }
       }
       return false;
+    };
+    const pierFootprintClear = (f, h, selfId) => {
+      const hw = Math.max(2, Math.min(f.hwL, f.hwR) * 2 - 1) / 2, yaw = Math.atan2(f.tx, f.tz), c = Math.cos(yaw), sn = Math.sin(yaw);
+      const top = h - DECK_T;
+      for (const frac of [-1, -0.5, 0, 0.5, 1]) {
+        const lx = frac * hw;
+        if (roadUnderPier(f.x + lx * c, f.z - lx * sn, top, selfId)) return false;
+      }
+      return true;
     };
     for (const p of wayPreps) {
       if (!p.way.deckH || p.len < PIER_GAP) continue;
       const free = [];
       for (let s0 = 2; s0 < p.len - 2; s0 += 2) {
         const f = frameAt(p.frames, s0), h = view.net.deckAt(p.way, (s0 * p.way.len) / p.len);
-        if (inTile(f.x, f.z) && h >= PIER_CLEAR && !groundRoadAt(f.x, f.z)) free.push({ s: s0, f, h });
+        if (inTile(f.x, f.z) && h >= PIER_CLEAR && pierFootprintClear(f, h, p.way.id)) free.push({ s: s0, f, h });
       }
       if (!free.length) continue;
       const piers = [];
@@ -2313,7 +2342,8 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
         const v = [P(-hw, bot, -ht), P(hw, bot, -ht), P(hw, bot, ht), P(-hw, bot, ht), P(-hw, top, -ht), P(hw, top, -ht), P(hw, top, ht), P(-hw, top, ht)];
         const face = (i0, i1, i2, i3, nx, nz) => quad(v[i0], v[i1], v[i2], v[i3], nx, 0, nz);
         face(0, 1, 5, 4, -sn, -c); face(2, 3, 7, 6, sn, c); face(1, 2, 6, 5, c, -sn); face(3, 0, 4, 7, -c, sn);
-        colliders.push({ cx: f.x, cz: f.z, w: wAcross, d: PIER_T, yaw: Math.atan2(f.tx, f.tz), carOnly: true });
+        const g0 = groundY ? groundY(f.x, f.z) : 0;
+        colliders.push({ cx: f.x, cz: f.z, w: wAcross, d: PIER_T, yaw: Math.atan2(f.tx, f.tz), carOnly: true, minY: g0 + bot, maxY: g0 + top });
       }
     }
     for (const { n, t, i, j, o } of E.values()) {
@@ -2369,9 +2399,36 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       quad(a0t, b0t, b1t, a1t, 0, 1, 0);              // the top
       quad(a0, a1, a1t, a0t, -dx / L, 0, -dz / L);    // its two ends
       quad(b0, b1, b1t, b0t, dx / L, 0, dz / L);
-      // and the car hits it: not where a road passes underneath (one more than 4 m below it, at that point)
-      const c = { cx: (x1 + x2) / 2 + ox / 2, cz: (z1 + z2) / 2 + oz / 2, w: PARAPET_T, d: L, yaw: Math.atan2(dx, dz), carOnly: true };
-      if (!wayBelow(c.cx, c.cz, my)) colliders.push(c);
+      // and the car hits it at deck level (never blocking traffic passing underneath, or intruding into a same-level lane at a ramp/roundabout flare)
+      if (L < 0.5) continue;
+      const pcx = (x1 + x2) / 2 + nx * (PARAPET_T * 0.5 + 0.55), pcz = (z1 + z2) / 2 + nz * (PARAPET_T * 0.5 + 0.55);
+      const onSameLevelLane = (x, z, yRef) => {
+        for (const w of cell.ways) {
+          if (!w.pts) continue;
+          const q = descOf(view, w), lim = q.hw + 0.65;
+          for (let i = 0; i < w.pts.length - 1; i++) {
+            const [ax, az] = w.pts[i], [bx, bz] = w.pts[i + 1];
+            if (x < Math.min(ax, bx) - lim || x > Math.max(ax, bx) + lim || z < Math.min(az, bz) - lim || z > Math.max(az, bz) + lim) continue;
+            const ddx = bx - ax, ddz = bz - az, L2 = ddx * ddx + ddz * ddz;
+            const u = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - ax) * ddx + (z - az) * ddz) / L2)) : 0;
+            if ((ax + ddx * u - x) ** 2 + (az + ddz * u - z) ** 2 > lim * lim) continue;
+            const wd = w.hasDeck || w.deckH ? view.net.deckAt(w, w.cum[i] + Math.sqrt(L2) * u) : 0;
+            if (Math.abs(wd - yRef) < 2.2) return true;
+          }
+        }
+        for (const rb of cell.rbs || []) {
+          const d = Math.hypot(x - rb.x, z - rb.z);
+          if (d < (rb.r || 15) + 1.0 && d > Math.max(0, (rb.island || 4) - 1.0)) {
+            const rws = (rb.ringWays || []).map((id) => view.ways.get(id)).filter(Boolean);
+            const rbDeck = rws.length ? Math.max(...rws.map((rw) => (rw.hasDeck || rw.deckH ? view.net.deckAt(rw, view.net.sAlong(rw, x, z)) : 0))) : 0;
+            if (Math.abs(rbDeck - yRef) < 2.2) return true;
+          }
+        }
+        return false;
+      };
+      const g0 = groundY ? groundY(pcx, pcz) : 0;
+      const c = { cx: pcx, cz: pcz, w: PARAPET_T, d: L, yaw: Math.atan2(dx, dz), carOnly: true, minY: g0 + my, maxY: g0 + my + h };
+      if (!wayBelow(c.cx, c.cz, my) && !onSameLevelLane(c.cx, c.cz, my)) colliders.push(c);
     }
   }
 
@@ -2451,7 +2508,7 @@ export function makeRoadBuilder({ net, colliders = null, mats = null, pbr = null
     build(tile, lod) {
       const part = buildRoadTile(net, tile, { lod, mats: materials(), groundY });
       if (!colliders) return part;
-      const handles = part.colliders.map((c) => colliders.obb(c.cx, c.cz, c.w, c.d, c.yaw || 0, c.carOnly !== false));
+      const handles = part.colliders.map((c) => colliders.obb(c.cx, c.cz, c.w, c.d, c.yaw || 0, c.carOnly !== false, c.minY, c.maxY));
       const inner = part.dispose;
       return { ...part, colliders: [], obbs: part.colliders, dispose() { for (const h of handles) colliders.remove(h); inner(); } };
     },
@@ -2727,9 +2784,14 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
   roads.push({ points: circle, width: r - island, closed: true });
   batch('grass').disc(cx, cz, island, 0.14, segs, uvWorld);
   if (island >= 2) {
-    obb(cx, cz, island * 1.4, island * 1.4, 0, true);
+    const rbDeck = ringWays.length && view.net.deckAt
+      ? ringWays.reduce((m, rw) => Math.max(m, rw.hasDeck || rw.deckH ? view.net.deckAt(rw, rw.len * 0.5) : 0), 0)
+      : 0;
+    const g0 = groundY ? groundY(cx, cz) : 0;
+    const minY = g0 + rbDeck, maxY = g0 + rbDeck + 1.5;
+    obb(cx, cz, island * 1.32, island * 1.32, 0, true, null, minY, maxY);
     // rotated pair forms an octagonal collider on larger islands while staying 100% inside the kerb
-    if (island >= 4) obb(cx, cz, island * 1.4, island * 1.4, Math.PI / 4, true);
+    if (island >= 4) obb(cx, cz, island * 1.32, island * 1.32, Math.PI / 4, true, null, minY, maxY);
   }
   if (near) {
     const K = batch('kerb');
@@ -2883,7 +2945,9 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
         Kb.wall(loop, Y_ROAD, KERB_H + 0.01, 1);
         Kb.wall(loop.slice().reverse(), Y_ROAD, KERB_H + 0.01, 1);
         const fm = frameAt(p.frames, s0 + dir * Ls * 0.33);
-        obb(fm.x, fm.z, Math.max(0.6, 2 * (a.wMax - 0.45) * 0.8), Ls * 0.6, Math.atan2(dir * fm.tx, dir * fm.tz), true);
+        const spDeck = view.net.deckAt && (p.way.hasDeck || p.way.deckH) ? view.net.deckAt(p.way, (fm.s * p.way.len) / p.len) : 0;
+        const sg0 = groundY ? groundY(fm.x, fm.z) : 0;
+        obb(fm.x, fm.z, Math.max(0.3, 2 * (a.wMax - 0.65) * 0.5), Ls * 0.48, Math.atan2(dir * fm.tx, dir * fm.tz), true, null, sg0 + spDeck, sg0 + spDeck + 1.0);
       }
       // lane lines between the entry lanes over the flare
       if (a.markLanes >= 2) {

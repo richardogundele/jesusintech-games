@@ -145,6 +145,7 @@ function makeRegion(id) {
   let last = 0;
   const w = {
     id, name: id.toUpperCase(), units: 'mph', scene, net, signals, trafficSystem: traffic, traffic, rbs, colliders,
+    heightAt, groundY: terrain.has ? terrain.heightAt : null,
     rbSenseSign: rbs.every((r) => r.sense === rbs[0]?.sense) ? rbs[0]?.sense ?? 1 : 1,
     bounds: net.bounds, cars: [],
     tick(t) { const dt = last ? Math.min(0.1, t - last) : 0; last = t; signals.update(dt); },
@@ -277,9 +278,9 @@ function addWorldColliders(world, pts) {
   if (!tileBuilders) {
     tileBuilders = [];
     const quiet = console.error; console.error = () => {}; // the sign builder can't draw its textures without a DOM; the posts still come
-    try { tileBuilders.push(G.makeSceneryBuilder({ net, tickers: [], colliders: null })); } catch {}
-    try { tileBuilders.push(G.makeRoadBuilder({ net, colliders: null, mats: G.makeRoadMaterials({ pbr: () => new THREE.MeshBasicMaterial(), decal: () => new THREE.MeshBasicMaterial(), planting: () => null }) })); } catch {}
-    try { tileBuilders.push(G.makeSignBuilder({ net, colliders: null })); } catch {}
+    try { tileBuilders.push(G.makeSceneryBuilder({ net, tickers: [], colliders: null, groundY: world.groundY })); } catch {}
+    try { tileBuilders.push(G.makeRoadBuilder({ net, colliders: null, groundY: world.groundY, mats: G.makeRoadMaterials({ pbr: () => new THREE.MeshBasicMaterial(), decal: () => new THREE.MeshBasicMaterial(), planting: () => null }) })); } catch {}
+    try { tileBuilders.push(G.makeSignBuilder({ net, colliders: null, groundY: world.groundY })); } catch {}
     console.error = quiet;
   }
   const want = new Set();
@@ -291,7 +292,7 @@ function addWorldColliders(world, pts) {
       for (const b of tileBuilders) { try { const part = b.build(tile, 'near'); list.push(...(part?.colliders || part?.obbs || [])); part?.dispose?.(); } catch {} }
       tileParts.set(k, list);
     }
-    for (const c of tileParts.get(k)) world.colliders.obb(c.cx, c.cz, c.w, c.d, c.yaw || 0, c.carOnly !== false);
+    for (const c of tileParts.get(k)) world.colliders.obb(c.cx, c.cz, c.w, c.d, c.yaw || 0, c.carOnly !== false, c.minY, c.maxY);
   }
   [console.error, console.warn, console.log] = quiet;
   // and the eyesight cars main.js parks at the test centres

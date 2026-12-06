@@ -374,18 +374,18 @@ export function streetLamps(points, offset, every, material, { double = false } 
 
 export class Colliders {
   constructor() { this.boxes = []; this.cell = 100; this.grid = new Map(); this.big = []; this._n = 0; }
-  /** carOnly boxes block cars but let people walk through (e.g. the front door). */
-  box(cx, cz, w, d, pad = 0, carOnly = false) {
-    return this._insert({ minX: cx - w / 2 - pad, maxX: cx + w / 2 + pad, minZ: cz - d / 2 - pad, maxZ: cz + d / 2 + pad, carOnly });
+  /** carOnly boxes block cars but let people walk through (e.g. the front door). Optional minY/maxY restrict collision vertically (bridges/flyovers). */
+  box(cx, cz, w, d, pad = 0, carOnly = false, minY = -Infinity, maxY = Infinity) {
+    return this._insert({ minX: cx - w / 2 - pad, maxX: cx + w / 2 + pad, minZ: cz - d / 2 - pad, maxZ: cz + d / 2 + pad, minY, maxY, carOnly });
   }
   /**
    * Oriented box: centre (cx, cz), w across, d along the yaw direction (sin yaw, cos yaw), i.e. the
    * same convention as a BoxGeometry(w, h, d) rotated by yaw. Returns the box (pass it to remove()).
    */
-  obb(cx, cz, w, d, yaw = 0, carOnly = false) {
+  obb(cx, cz, w, d, yaw = 0, carOnly = false, minY = -Infinity, maxY = Infinity) {
     const c = Math.cos(yaw), s = Math.sin(yaw), hw = w / 2, hd = d / 2;
     const ex = Math.abs(hw * c) + Math.abs(hd * s), ez = Math.abs(hw * s) + Math.abs(hd * c);
-    return this._insert({ minX: cx - ex, maxX: cx + ex, minZ: cz - ez, maxZ: cz + ez, carOnly, obb: true, cx, cz, hw, hd, c, s });
+    return this._insert({ minX: cx - ex, maxX: cx + ex, minZ: cz - ez, maxZ: cz + ez, minY, maxY, carOnly, obb: true, cx, cz, hw, hd, c, s });
   }
   /** index by 100 m cells so resolve() only looks at the boxes around the probe (streamed worlds add thousands) */
   _insert(b) {
@@ -433,8 +433,10 @@ export class Colliders {
   /** Push a circle out of all boxes. Returns the summed push normal (zero if none). */
   resolve(pos, r, isCar = false) {
     const n = new THREE.Vector2();
+    const py0 = pos.y + 0.1, py1 = pos.y + (isCar ? 1.8 : 1.7);
     for (const b of this._candidates(pos, r)) {
       if (b.carOnly && !isCar) continue;
+      if (b.maxY < py0 || b.minY > py1) continue;
       if (pos.x < b.minX - r || pos.x > b.maxX + r || pos.z < b.minZ - r || pos.z > b.maxZ + r) continue;
       if (b.obb) {
         // work in the box's own frame: across = (c, -s), along = (s, c)

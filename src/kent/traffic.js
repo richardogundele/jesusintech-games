@@ -184,6 +184,7 @@ export class KentTraffic {
         if (o < depth) { depth = o; const sg = dx * ux + dz * uz >= 0 ? 1 : -1; ax = ux * sg; az = uz * sg; }
       }
       if (depth <= 0) continue;
+      if (Math.abs((car.pos.y || 0) - (c.mesh.position.y || 0)) > 2.5) continue; // vertically separated on bridge/flyover
       if (this.#layerAt(car.pos.x, car.pos.z, fx, fz) !== this.#layerAt(c.x, c.z, c.fx, c.fz)) continue; // one of us is on a bridge over the other
       // who drove into whom: the player, if it was moving and ran into something in front of it, or
       // closed on it faster than it closed on the player; a faster car coming from beside or behind

@@ -822,19 +822,25 @@ function buildTile(tile, list, { clear, colliders, heads, gy = () => 0 }) {
     b.matrices.push(mat(fx, y, fz, yaw + Math.PI, deck));
     backs.push([F, mat(fx + 0.003 * Math.sin(yaw), y, fz + 0.003 * Math.cos(yaw), yaw + Math.PI, deck)]);
   };
-  const collide = (x, z, w, d, yaw) => { if (colliders) { const h = colliders.obb(x, z, w, d, yaw, false); if (h) handles.push(h); } };
+  const collide = (x, z, w, d, yaw, deck = 0, h = 3.2) => {
+    if (colliders) {
+      const y0 = gy(x, z) + deck;
+      const hdl = colliders.obb(x, z, w, d, yaw, false, y0, y0 + h);
+      if (hdl) handles.push(hdl);
+    }
+  };
   const count = (tag) => { byType[tag] = (byType[tag] || 0) + 1; };
 
   for (const c of list) {
-    if (c.kind === 'beacon') { beacons.push(c); collide(c.x, c.z, 0.3, 0.3, c.yaw); count('belisha'); continue; }
-    if (c.kind === 'head') { headList.push(c); collide(c.x, c.z, 0.35, 0.35, c.yaw); count('signal_head'); continue; }
+    if (c.kind === 'beacon') { beacons.push(c); collide(c.x, c.z, 0.3, 0.3, c.yaw, c.deck || 0); count('belisha'); continue; }
+    if (c.kind === 'head') { headList.push(c); collide(c.x, c.z, 0.35, 0.35, c.yaw, c.deck || 0); count('signal_head'); continue; }
     let built;
     try { built = c.faces.map((f) => ({ f, ...texFor(f) })).map((e) => ({ ...e, F: faceOf(e.tex, e.sizeMm) })); } catch (e) { console.warn('[kent signs]', c.tag, e); continue; }
     if (c.kind === 'bollard') {
       bollards.push(c);
       const F = built[0].F;
       addFaceBollard(F, c);
-      collide(c.x, c.z, 0.4, 0.4, c.yaw);
+      collide(c.x, c.z, 0.4, 0.4, c.yaw, c.deck || 0, 1.2);
       count(c.tag);
       continue;
     }
@@ -860,7 +866,7 @@ function buildTile(tile, list, { clear, colliders, heads, gy = () => 0 }) {
         top = Math.max(top, y - 0.05);
       }
     }
-    for (const [x, z] of postAt(cx, cz)) { posts.push([x, z, top - 0.02, 0.076, deck]); collide(x, z, 0.25, 0.25, c.yaw); }
+    for (const [x, z] of postAt(cx, cz)) { posts.push([x, z, top - 0.02, 0.076, deck]); collide(x, z, 0.25, 0.25, c.yaw, deck, top); }
     count(c.tag);
     for (const e of built.slice(1)) if (e.f.sign && e.f.sign !== c.tag) count(e.f.sign);
   }

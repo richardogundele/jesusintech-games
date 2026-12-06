@@ -328,11 +328,12 @@ export class Car {
     this.pos.x += this.vel.x * dt;
     this.pos.z += this.vel.y * dt;
 
-    // collisions: two circles (front + rear) against the world boxes
-    const r = this.model.width * 0.55;
+    // collisions: two circles (front + rear) against the world boxes at the car's actual road elevation
+    const r = this.model.width * 0.48;
+    const probeY = world.heightAt ? world.heightAt(this.pos.x, this.pos.z, this.pos.y) : this.pos.y;
     let hit = false, impact = 0;
     for (const off of [this.model.length * 0.28, -this.model.length * 0.28]) {
-      probe.set(this.pos.x + fwd.x * off, 0, this.pos.z + fwd.y * off);
+      probe.set(this.pos.x + fwd.x * off, probeY, this.pos.z + fwd.y * off);
       const before = probe.clone();
       const n = world.colliders.resolve(probe, r, true);
       if (n.lengthSq() > 0) {

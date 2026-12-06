@@ -137,7 +137,7 @@ export class TileManager {
       if (part) {
         if (part.group) this.scene.add(part.group);
         if (this.colliders && part.colliders) for (const c of part.colliders) {
-          const h = this.colliders.obb(c.cx, c.cz, c.w, c.d, c.yaw || 0, c.carOnly !== false);
+          const h = this.colliders.obb(c.cx, c.cz, c.w, c.d, c.yaw || 0, c.carOnly !== false, c.minY, c.maxY);
           if (h) rec.handles.push(h);
         }
       }

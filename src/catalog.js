@@ -105,7 +105,7 @@ export const LEARNER = {
   gltf: 'ferrari', fit: { plates: { fy: 0.34, ry: 0.44, ly: 0.62, lx: 0.34 } },
   loft: 'revuelto', maker: 'Ferrari', model: '2026', type: 'super',
   color: 0xa30b12, topSpeed: 187, accel: 4.4, grip: 7.5, steer: 0.66, engine: 'v12',
-  dims: { L: 4.73, W: 2.18 },
+  dims: { L: 4.53, W: 1.94 },
 };
 // paint colours for your car (the phone's "Your car"); null in state.uk.paint means the car's own colour
 export const PAINTS = [

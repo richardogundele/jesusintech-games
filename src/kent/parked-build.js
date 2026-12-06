@@ -83,7 +83,8 @@ export function makeParkedBuilder({ net, buildCar, bodies, groundY = null, colli
         const k = (Math.abs(Math.round(c.x * 7 + c.z * 13)) + c.way) % specs.length;
         if (!byProto.has(k)) byProto.set(k, []);
         byProto.get(k).push(c);
-        colliders.push({ cx: c.x, cz: c.z, w: PARKED_W, d: PARKED_L, yaw: c.yaw, carOnly: false });
+        const y0 = groundY ? groundY(c.x, c.z) : 0;
+        colliders.push({ cx: c.x, cz: c.z, w: PARKED_W, d: PARKED_L, yaw: c.yaw, carOnly: false, minY: y0, maxY: y0 + 1.8 });
       }
       const o = new THREE.Object3D();
       o.rotation.order = 'YXZ';
@@ -138,7 +139,7 @@ export function makeParkedBuilder({ net, buildCar, bodies, groundY = null, colli
       }
       // the world's collider set is kept here, not by the TileManager (kent.js's has none): a car
       // the learner can hit, and the traffic can be bumped off
-      const handles = world ? colliders.map((c) => world.obb(c.cx, c.cz, c.w, c.d, c.yaw, false)).filter(Boolean) : [];
+      const handles = world ? colliders.map((c) => world.obb(c.cx, c.cz, c.w, c.d, c.yaw, false, c.minY, c.maxY)).filter(Boolean) : [];
       return { group, colliders, dispose() { for (const m of group.children) m.dispose?.(); for (const h of handles) world.remove(h); } };
     },
   };
