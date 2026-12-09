@@ -120,7 +120,7 @@ export function buildCity(renderer, { data }) {
       ships?.tick(t, this.player?.x ?? player.x, this.player?.z ?? player.z);
       for (const f of tickers) f(t);
     },
-    spawn: house.spawn, garage: [], slots: [], learnerAt: house.learnerAt,
+    spawn: house.spawn, garage: house.garage, slots: house.slots, learnerAt: house.learnerAt,
     eyesight, centres, areas, areaAt,
     kentAt: areas.find((a) => a.id === 'kent') ? [areas.find((a) => a.id === 'kent').x, areas.find((a) => a.id === 'kent').z] : null, // where Herne Bay's own origin is in the city (its lessons' routes move by it)
     landmarks,

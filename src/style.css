@@ -128,7 +128,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 .mg-actions .btn-ghost { margin-top: 0; padding: 11px 20px; }
 
 /* ---------- Pause overlay ---------- */
-.pause-sheet { text-align: center; min-width: min(360px, 92vw); }
+.pause-sheet { text-align: center; width: min(340px, 92vw); max-width: 340px; }
 .pause-actions { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 8px; }
 .pause-actions .btn-primary, .pause-actions .btn-ghost { width: 100%; max-width: 240px; margin-top: 0; }
 
@@ -142,7 +142,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 }
 .launcher-shell {
   width: min(940px, 100%);
-  max-height: min(92vh, 800px);
+  max-height: min(94vh, 800px);
   display: flex;
   flex-direction: column;
   background: rgba(15, 18, 24, 0.9);
@@ -153,9 +153,20 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
   animation: hud-pop 240ms var(--ease) both;
 }
 #launcher-body {
-  padding: clamp(18px, 2.6vh, 28px) clamp(18px, 2.8vw, 30px);
+  padding: clamp(16px, 2.2vh, 24px) clamp(18px, 2.6vw, 28px);
   overflow-y: auto;
   scrollbar-width: thin;
+}
+.launch-notice {
+  margin-bottom: 12px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: rgba(48, 209, 88, 0.14);
+  border: 1px solid rgba(48, 209, 88, 0.4);
+  color: var(--green-soft);
+  font-size: 13px;
+  font-weight: 650;
+  text-align: center;
 }
 
 .launch-head {
@@ -164,7 +175,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
   align-items: flex-end;
   gap: 16px;
   flex-wrap: wrap;
-  margin-bottom: 18px;
+  margin-bottom: 14px;
 }
 .launch-head-l h2 {
   font-family: var(--font-display);
@@ -244,14 +255,14 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 .launch-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 12px;
 }
 .launch-card {
   position: relative;
   display: flex;
   flex-direction: column;
   text-align: left;
-  padding: 18px 20px;
+  padding: 16px 18px;
   border-radius: 18px;
   background: rgba(255, 255, 255, 0.045);
   border: 1px solid rgba(255, 255, 255, 0.11);

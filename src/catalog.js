@@ -1,4 +1,4 @@
-// Real names, real-ish numbers.
+// Original Driving City car makes & models.
 // topSpeed in km/h, accel in m/s^2 (roughly 0-100 time), grip = lateral grip, mass feel via steerResponse.
 
 import { REGIONS, metresPerDegree } from '../tools/regions.mjs';
@@ -8,102 +8,98 @@ export const CARS = {
   revuelto: {
     gltf: 'car_revuelto', fit: { yaw: 0, wheels: /^Wheel_[FB][LR]$/, paint: /^Body$/, plates: { fy: 0.34, ry: 0.42, ly: 0.44, rzOff: -0.02 } },
     loft: 'revuelto',
-    price: 450_000, maker: 'Lamborghini', model: 'Revuelto', type: 'super',
+    price: 450_000, maker: 'Toro', model: 'Valiente', type: 'super', category: 'Supercar',
     color: 0x9fd13a, topSpeed: 350, accel: 11.5, grip: 7.5, steer: 0.62, engine: 'v12',
     dims: { L: 4.95, W: 2.05 },
   },
   f458: {
-    // real scanned model in local dev only (licence unconfirmed); a lofted body on the public site
-    // the 12Cilindri (2024): a front-engined V12, 830 cv, 340 km/h. The id stays f458 so saves keep it
-    // (the scanned local-dev model is still the older 458's shape until a 12Cilindri model comes)
-    price: 395_000, maker: 'Ferrari', model: '12Cilindri', type: 'super', loft: 'revuelto', ...(import.meta.env?.PROD ? {} : { gltf: 'ferrari' }),
+    price: 395_000, maker: 'Veloce', model: 'Strada V12', type: 'super', category: 'Supercar', loft: 'revuelto', gltf: 'ferrari',
     fit: { plates: { fy: 0.34, ry: 0.44, ly: 0.62, lx: 0.34 } },
     color: 0xa30b12, topSpeed: 340, accel: 12.5, grip: 8, steer: 0.64, engine: 'v12',
     dims: { L: 4.73, W: 2.18 },
   },
   cullinan: {
-    gltf: 'car_cullinan', fit: { yaw: 0, wheels: /^wheel_[fr][lr]$/, paint: /^colored$/, paintMesh: /^(main_col|mirrors)/i, tint: true, plates: { fy: 0.50, ry: 0.62, ly: 0.72 } }, // only body & mirrors get tinted, keeping chrome grille, lights and Spirit of Ecstasy intact
+    gltf: 'car_cullinan', fit: { yaw: 0, wheels: /^wheel_[fr][lr]$/, paint: /^colored$/, paintMesh: /^(main_col|mirrors)/i, tint: true, plates: { fy: 0.50, ry: 0.62, ly: 0.72 } },
     loft: 'cullinan',
-    price: 360_000, maker: 'Rolls-Royce', model: 'Cullinan', type: 'suv',
+    price: 360_000, maker: 'Sovereign', model: 'Monarch', type: 'suv', category: 'Luxury SUV',
     color: 0x16181d, topSpeed: 250, accel: 6.5, grip: 6, steer: 0.55, engine: 'v12soft',
     dims: { L: 5.34, W: 2.16 },
   },
   chiron: {
     gltf: 'car_chiron', fit: { yaw: -Math.PI / 2, wheels: /^Wheel-[FB][LR]$/, paint: /^Body$/, plates: { fy: 0.36, ry: 0.44, ly: 0.48 } },
     loft: 'chiron',
-    price: 3_200_000, maker: 'Bugatti', model: 'Chiron Sport', type: 'super',
+    price: 3_200_000, maker: 'Aurelia', model: 'Hyperion', type: 'super', category: 'Hypercar',
     color: 0x1d4fb8, accent: 0x0b0d12, topSpeed: 420, accel: 12.5, grip: 7.2, steer: 0.58, engine: 'w16',
     dims: { L: 4.54, W: 2.04 },
   },
   g63: {
-    gltf: 'car_g63', fit: { yaw: 0, wheels: /^(front|back)_tyre/, split: true, paint: /^jeep__paint$/, plates: { fy: 0.52, ry: 0.52, ly: 0.72, rzOff: -0.26 } }, // GLTFLoader turns spaces in node names into underscores; rzOff clears spare wheel
+    gltf: 'car_g63', fit: { yaw: 0, wheels: /^(front|back)_tyre/, split: true, paint: /^jeep__paint$/, plates: { fy: 0.52, ry: 0.52, ly: 0.72, rzOff: -0.26 } },
     loft: 'g63',
-    price: 180_000, maker: 'Mercedes-AMG', model: 'G 63', type: 'box',
+    price: 180_000, maker: 'Kessler', model: 'G-Force 63', type: 'box', category: '4x4',
     color: 0x1b1d23, topSpeed: 220, accel: 7, grip: 5.5, steer: 0.56, engine: 'v8',
     dims: { L: 4.87, W: 1.98 },
   },
   rangerover: {
-    // clean Range Rover SUV loft with horizontal slatted grille
     loft: 'suv',
-    price: 165_000, maker: 'Land Rover', model: 'Range Rover', type: 'suv',
-    color: 0xd6d4ce, topSpeed: 250, accel: 6.5, grip: 6, steer: 0.55, engine: 'v8', // Fuji white tuned to avoid daylight bloom blowout
+    price: 165_000, maker: 'Albion', model: 'Crest', type: 'suv', category: 'SUV',
+    color: 0xd6d4ce, topSpeed: 250, accel: 6.5, grip: 6, steer: 0.55, engine: 'v8',
     dims: { L: 5.05, W: 2.05 },
   },
-  // ---- everyday cars you own: good for driving lessons (an L-plated learner, not a taxi) ----
+  // ---- everyday saloons ----
   tesla: {
     loft: 'tesla',
-    price: 90_000, maker: 'Tesla', model: 'Model S', type: 'sedan',
+    price: 90_000, maker: 'Volta', model: 'Meridian', type: 'sedan', category: 'Electric',
     color: 0xeceff3, topSpeed: 250, accel: 9, grip: 6.6, steer: 0.58, engine: 'i4',
     dims: { L: 4.97, W: 1.96 },
   },
   lexus: {
     loft: 'lexus',
-    price: 48_000, maker: 'Lexus', model: 'ES 300h', type: 'sedan',
+    price: 48_000, maker: 'Kuroda', model: 'Serene 300', type: 'sedan', category: 'Saloon',
     color: 0xb9bec6, topSpeed: 200, accel: 6, grip: 6, steer: 0.56, engine: 'i4',
     dims: { L: 4.98, W: 1.87 },
   },
-  // ---- for sale at the dealer (bought cars are delivered to whichever home you're at) ----
+  // ---- additional fleet models ----
   urus: {
     loft: 'suv', price: 260_000,
-    maker: 'Lamborghini', model: 'Urus SE', type: 'suv',
+    maker: 'Toro', model: 'Tempest', type: 'suv', category: 'Super SUV',
     color: 0xf2c200, topSpeed: 312, accel: 9, grip: 6.5, steer: 0.58, engine: 'v8',
     dims: { L: 5.12, W: 2.02 },
   },
   spectre: {
     loft: 'sedan', price: 450_000,
-    maker: 'Rolls-Royce', model: 'Spectre', type: 'sedan',
+    maker: 'Sovereign', model: 'Eclipse', type: 'sedan', category: 'Grand Tourer',
     color: 0x2a3a5c, topSpeed: 250, accel: 7, grip: 6, steer: 0.55, engine: 'v12soft',
     dims: { L: 5.45, W: 2.08 },
   },
   batur: {
     loft: 'sedan', price: 2_000_000,
-    maker: 'Bentley', model: 'Batur', type: 'sedan',
+    maker: 'Windsor', model: 'Regent', type: 'sedan', category: 'GT Coupe',
     color: 0x1f4d36, topSpeed: 336, accel: 9.5, grip: 7, steer: 0.58, engine: 'w16',
     dims: { L: 4.95, W: 1.97 },
   },
   w1: {
     loft: 'revuelto', price: 2_100_000,
-    maker: 'McLaren', model: 'W1', type: 'super',
+    maker: 'Sterling', model: 'V1', type: 'super', category: 'Track Hypercar',
     color: 0xff7a00, topSpeed: 350, accel: 13, grip: 8.2, steer: 0.64, engine: 'v8',
     dims: { L: 4.92, W: 2.08 },
   },
   jesko: {
     loft: 'revuelto', price: 3_000_000,
-    maker: 'Koenigsegg', model: 'Jesko Absolut', type: 'super',
+    maker: 'Nordik', model: 'Borealis', type: 'super', category: 'Hypercar',
     color: 0xf3f3f1, accent: 0x0b0d12, topSpeed: 440, accel: 12.5, grip: 7.6, steer: 0.6, engine: 'v8',
     dims: { L: 4.61, W: 2.03 },
   },
   tourbillon: {
     loft: 'chiron', price: 3_800_000,
-    maker: 'Bugatti', model: 'Tourbillon', type: 'super',
+    maker: 'Aurelia', model: 'Chronos', type: 'super', category: 'Hypercar',
     color: 0xbfc5cc, accent: 0x1d4fb8, topSpeed: 445, accel: 13.5, grip: 7.6, steer: 0.6, engine: 'w16',
     dims: { L: 4.67, W: 2.04 },
   },
 };
-// the default learner car: Ferrari 2026 with L plates and calm learner handling
+// the default learner car: Veloce Corsa L with L plates and calm learner handling
 export const LEARNER = {
   gltf: 'ferrari', fit: { plates: { fy: 0.34, ry: 0.44, ly: 0.62, lx: 0.34 } },
-  loft: 'revuelto', maker: 'Ferrari', model: '2026', type: 'super',
+  loft: 'revuelto', maker: 'Veloce', model: 'Corsa L', type: 'super', category: 'Learner',
   color: 0xa30b12, topSpeed: 187, accel: 4.4, grip: 7.5, steer: 0.66, engine: 'v12',
   dims: { L: 4.53, W: 1.94 },
 };
@@ -114,9 +110,10 @@ export const PAINTS = [
   ['Sunflower', 0xf2c200], ['Orange', 0xff7a00], ['Lime', 0x9fd13a], ['Teal', 0x1c8a8a],
   ['Plum', 0x5b2a6b], ['Rose gold', 0xc99a8c], ['Sky blue', 0x7fb6e6], ['Sand', 0xd8c7a1],
 ];
-// the fleet at home, always yours (Richard's four: Ferrari, Range Rover, G-Wagon, Rolls-Royce), and any
-// of them can be the car for lessons and tests (the phone's Settings, or just start one sitting in it)
+// the fleet parked at home for Free Drive (garage + outdoor Motor Court bays)
 export const STARTER_CARS = ['f458', 'rangerover', 'g63', 'cullinan'];
+export const COURTYARD_CARS = ['revuelto', 'chiron', 'tesla', 'lexus'];
+export const HOME_FLEET = ['learner', ...COURTYARD_CARS, ...STARTER_CARS];
 
 // unbranded UK traffic & parked fleet: everyday British hatchbacks, saloons, SUVs and vans
 export const TRAFFIC = [

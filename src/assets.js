@@ -33,8 +33,8 @@ const store = { hdri: {}, tex: {}, model: {}, gltf: {}, misc: {} };
 // The Ferrari model's licence is unconfirmed, so it only loads in local dev; the public build
 // gives the 458 a lofted body instead (see CARS.f458) and the files are stripped from dist.
 export const REAL_FERRARI = true;
-// Only load the default Ferrari 2026 car model on boot
-const SF_CARS = [];
+// Load the home fleet car models on boot (Draco/WebP compressed, ~2.7 MB total)
+const SF_CARS = ['revuelto', 'chiron', 'cullinan', 'g63'];
 const GLTFS = { ferrari: 'models/ferrari.glb', soldier: 'models/soldier.glb', cesiumman: 'models/cesiumman.glb', michelle: 'models/michelle.glb',
   ...Object.fromEntries(SF_CARS.map((k) => [`car_${k}`, `models/cars/${k}.glb`])) };
 let renderer = null;

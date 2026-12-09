@@ -6,7 +6,7 @@ import { buildPlayer } from './models.js';
 import { EngineAudio } from './audio.js';
 import { Hud } from './hud.js';
 import { state, save, recordDrive, careerRating } from './state.js';
-import { CITIES, roadBetween, LEARNER } from './catalog.js';
+import { CITIES, CARS, COURTYARD_CARS, roadBetween, LEARNER } from './catalog.js';
 import { REGIONS } from '../tools/regions.mjs';
 import { CITY } from '../tools/driving-city.mjs';
 import { buildCity, setCityHooks } from './worlds/city.js';
@@ -154,6 +154,15 @@ function getWorld(id) {
       return c;
     };
     if (w.learnerAt) rebuildLearner(w);
+    // Home fleet parked at the house (garage + outdoor Motor Court bays) for Free Drive
+    for (const g of w.garage || []) {
+      if (CARS[g.id]) addHomeCar(w, g.id, g);
+    }
+    if (w.slots?.length) {
+      COURTYARD_CARS.forEach((cid, i) => {
+        if (CARS[cid] && w.slots[i]) addHomeCar(w, cid, w.slots[i]);
+      });
+    }
     if (w.parked) addEyesightCar(w, { x: w.parked.x, z: w.parked.z, heading: 0 });
     for (const spot of w.eyesight || []) addEyesightCar(w, spot); // Kent: one at each test centre
     w.traffic = w.trafficSystem || new Traffic(w.scene, w.life || {});
@@ -512,39 +521,68 @@ function ensureCityReady() {
   }
 }
 
-function startFreeDrive() {
+function resetHomeCars(w) {
+  const groundAt = (x, z) => (w.heightAt ? w.heightAt(x, z) : 0);
+  for (const c of w.cars || []) {
+    const at = c.id === 'learner' ? w.learnerAt : c.homeAt;
+    if (!at) continue;
+    c.pos.set(at.x, groundAt(at.x, at.z), at.z);
+    c.heading = at.heading ?? 0;
+    c.park();
+    if (c.drive) {
+      c.setTrans(state.uk.trans);
+      if (c.autoBadge) c.autoBadge.visible = c.trans === 'auto';
+      c.drive.parkingBrake = true;
+      c.drive.engineOn = false;
+      c.drive.rpm = 0;
+      c.drive.gear = c.drive.neutral;
+    }
+    c.sync(0);
+  }
+}
+
+function startFreeDrive(carPick = 'foot') {
   launcher.show(false);
   launcherInGame = false;
   if (lesson) lesson.cancel();
   enterWorld(HOMES.includes(state.world) ? state.world : 'city');
-  const learner = world.cars.find((c) => c.id === 'learner') || rebuildLearner(world);
-  if (learner) {
-    learner.setTrans(state.uk.trans);
-    if (learner.autoBadge) learner.autoBadge.visible = learner.trans === 'auto';
-    car = learner;
-    mode = 'car';
-    player.mesh.visible = false;
-    camMode = 0;
-    snapCamera();
-    freeExam.reset();
-  }
+  resetHomeCars(world);
+  world.house?.setGarage?.(true); // open the garage so every home car is visible and ready to drive
   hud.show(true);
-  refreshHudExtras();
   state.welcomed = true;
   save();
-  const boxTip = state.uk.trans === 'auto'
-    ? 'D drive, A/↑ gas, B/↓ brake, arrows to steer, Space handbrake.'
-    : 'I engine, C/Shift clutch, 1–5 gears, A/↑ gas, B/↓ brake, Space handbrake.';
-  hud.toast(`Free drive · ${state.uk.trans === 'manual' ? 'manual' : 'automatic'}. ${boxTip} Esc opens the menu.`, 6500);
+
+  if (carPick && carPick !== 'foot') {
+    const chosen = world.cars.find((c) => c.id === carPick) || world.cars.find((c) => c.id === 'learner');
+    if (chosen) {
+      car = chosen;
+      mode = 'car';
+      player.mesh.visible = false;
+      camMode = 0;
+      snapCamera();
+      freeExam.reset();
+      const boxTip = state.uk.trans === 'auto'
+        ? 'I engine, D drive, A/↑ gas, B/↓ brake, arrows to steer, Space handbrake.'
+        : 'I engine, C/Shift clutch, 1–5 gears, A/↑ gas, B/↓ brake, Space handbrake.';
+      hud.toast(`Free drive from home · ${chosen.name} (${state.uk.trans === 'manual' ? 'manual' : 'automatic'}). ${boxTip} E steps out to swap cars.`, 6500);
+      return;
+    }
+  }
+  hud.toast('Free drive from home. Walk up to any car outside the house and press E to drive — Esc opens the menu.', 6500);
 }
 
+let launcherQuizNotice = '';
 async function runFromLauncher(fn) {
   const prevView = launcher.view;
+  launcherQuizNotice = '';
   launcher.show(false);
   try {
     await fn();
   } finally {
-    if (mode === 'menu' || launcherInGame) launcher.show(true, { view: prevView });
+    if (mode === 'menu' || launcherInGame) {
+      launcher.show(true, { view: prevView, notice: launcherQuizNotice });
+      launcherQuizNotice = '';
+    }
   }
 }
 
@@ -558,15 +596,12 @@ const launcher = new Launcher({
     launcherInGame = false;
     keys.clear();
     hud.show(true);
-    refreshHudExtras();
   },
-  startFreeDrive: () => startFreeDrive(),
+  startFreeDrive: (carPick) => startFreeDrive(carPick),
   startTest: (centre, kind) => {
     launcher.show(false);
     launcherInGame = false;
     ensureCityReady();
-    hud.show(true);
-    refreshHudExtras();
     state.welcomed = true;
     save();
     startTest(centre, null, kind);
@@ -575,8 +610,6 @@ const launcher = new Launcher({
     launcher.show(false);
     launcherInGame = false;
     ensureCityReady();
-    hud.show(true);
-    refreshHudExtras();
     state.welcomed = true;
     save();
     startLesson(id);
@@ -752,8 +785,18 @@ function lessonSpecFor() {
 /** build the learner car with gearbox, L plates, and your UK registration */
 function addLearnerCar(w, carId, at) {
   const c = w.addCar(carId, at, { ...lessonSpecFor(), trans: state.uk.trans });
+  c.homeAt = { x: at.x, z: at.z, heading: at.heading ?? 0 };
   addLPlates(c); addAutoBadge(c);
   addNumberPlates(c, carId === 'learner' ? myPlate() : randomPlate()); // your plate is on your test car
+  return c;
+}
+/** build a free-drive home car parked at the house (full gearbox + UK registration, no L plates) */
+function addHomeCar(w, carId, at) {
+  const spec = CARS[carId];
+  if (!spec) return null;
+  const c = w.addCar(carId, at, { ...spec, trans: state.uk.trans });
+  c.homeAt = { x: at.x, z: at.z, heading: at.heading ?? 0 };
+  addNumberPlates(c, randomPlate());
   return c;
 }
 /** (re)build a world's learner car from the chosen plate and gearbox.
@@ -1089,7 +1132,7 @@ const guideHooks = {
   open: () => { keys.clear(); guideBack = mode; mode = 'guide'; },
   close: () => { if (mode === 'guide') mode = guideBack || 'foot'; guideBack = null; },
   quiz: (item) => quiz(item),
-  toast: (t, ms) => hud.toast(t, ms),
+  toast: (t, ms) => { launcherQuizNotice = t; hud.toast(t, ms); },
   sfx: (k) => audio.sfx(k),
   theme: () => (state.theme === 'dark' ? 'dark' : 'light'),
 };
@@ -1117,7 +1160,11 @@ async function signDrill(n = 10) {
     keys.clear();
     signDrillActive = false;
   }
-  if (seen > 0) hud.toast(`Road signs: ${right} of ${seen} right`, 3800);
+  if (seen > 0) {
+    const msg = `Road signs: ${right} of ${seen} right`;
+    launcherQuizNotice = msg;
+    hud.toast(msg, 3800);
+  }
 }
 let lessonClearTimer = null;
 const lessonHooks = {
@@ -1860,8 +1907,6 @@ function step(dt) {
     drive.mirrorFlash -= dt;
     const place = world.place(p.x, p.z);
     if (place !== lastPlace) { lastPlace = place; P.emit('place', place); }
-    hudSlow -= dt;
-    if (hudSlow <= 0) { hudSlow = 0.5; refreshHudExtras(); }
   }
 }
 

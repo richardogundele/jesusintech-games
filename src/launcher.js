@@ -7,6 +7,7 @@ import { GUIDES } from './guides.js';
 import { DL25_ROWS } from './dl25.js';
 import { PARKED_ON } from './kent/parked.js';
 import { CITY } from '../tools/driving-city.mjs';
+import { CARS, LEARNER, HOME_FLEET } from './catalog.js';
 import { SITE } from './site-config.js';
 
 const $ = (id) => document.getElementById(id);
@@ -75,13 +76,16 @@ export class Launcher {
     this.inGame = false;
     this.mockCentre = 'any';
     this.realCentre = 'any';
+    this.freeCar = 'foot';
     this.resetArmed = false;
+    this.noticeText = '';
 
     this.el.addEventListener('change', (e) => {
       const sel = e.target.closest('select[data-pick]');
       if (!sel) return;
       if (sel.dataset.pick === 'mock') this.mockCentre = sel.value;
       if (sel.dataset.pick === 'real') this.realCentre = sel.value;
+      if (sel.dataset.pick === 'car') this.freeCar = sel.value;
     });
 
     this.el.addEventListener('click', (e) => {
@@ -115,7 +119,7 @@ export class Launcher {
         return;
       }
       if (act === 'freedrive') {
-        this.hooks.startFreeDrive();
+        this.hooks.startFreeDrive(this.freeCar);
         return;
       }
       if (act === 'lesson') {
@@ -158,6 +162,7 @@ export class Launcher {
   show(v, opts = {}) {
     if (opts.inGame !== undefined) this.inGame = !!opts.inGame;
     if (opts.view) this.view = opts.view;
+    if (opts.notice !== undefined) this.noticeText = opts.notice || '';
     if (!v) this.resetArmed = false;
     this.el.classList.toggle('hidden', !v);
     if (v) this.render();
@@ -232,6 +237,19 @@ export class Launcher {
     return opts.join('');
   }
 
+  carOptions(selected) {
+    const labelFor = (id) => {
+      const s = id === 'learner' ? LEARNER : CARS[id];
+      if (!s) return id;
+      return `${s.maker} ${s.model}${s.category ? ` · ${s.category}` : ''}`;
+    };
+    const opts = [
+      `<option value="foot"${selected === 'foot' ? ' selected' : ''}>At the house (walk &amp; pick any car)</option>`,
+      ...HOME_FLEET.map((id) => `<option value="${esc(id)}"${selected === id ? ' selected' : ''}>${esc(labelFor(id))}</option>`),
+    ];
+    return opts.join('');
+  }
+
   gearboxToggle(trans) {
     return `<div class="launch-seg" role="radiogroup" aria-label="Gearbox">
       <button type="button" role="radio" class="${trans === 'auto' ? 'on' : ''}" data-act="trans" data-id="auto" aria-checked="${trans === 'auto'}">Automatic</button>
@@ -285,16 +303,19 @@ export class Launcher {
 
   render() {
     const trans = state.uk.trans;
+    const noticeHtml = this.noticeText
+      ? `<div class="launch-notice">${esc(this.noticeText)}</div>`
+      : '';
     if (this.view === 'practice') {
-      this.body.innerHTML = this.renderPractice(trans);
+      this.body.innerHTML = noticeHtml + this.renderPractice(trans);
     } else if (this.view === 'towns') {
-      this.body.innerHTML = this.renderTowns(trans);
+      this.body.innerHTML = noticeHtml + this.renderTowns(trans);
     } else if (this.view === 'guides') {
-      this.body.innerHTML = this.renderGuides();
+      this.body.innerHTML = noticeHtml + this.renderGuides();
     } else if (this.view === 'about') {
-      this.body.innerHTML = this.renderAbout();
+      this.body.innerHTML = noticeHtml + this.renderAbout();
     } else {
-      this.body.innerHTML = this.renderHome(trans);
+      this.body.innerHTML = noticeHtml + this.renderHome(trans);
     }
     this.body.scrollTop = 0;
   }
@@ -370,18 +391,18 @@ export class Launcher {
           </div>
         </button>
 
-        <button type="button" class="launch-card clickable" data-act="freedrive">
+        <div class="launch-card">
           <div class="lc-top">
             <span class="lc-icon">${ICONS.freedrive}</span>
-            <span class="lc-badge">Open road · 12 towns</span>
+            <span class="lc-badge">From the house · ${HOME_FLEET.length} cars</span>
           </div>
           <h3>Free drive around the city</h3>
-          <p>Jump straight into the learner car and explore all 12 UK towns plus the 70 mph Orbital Road at your own pace.</p>
+          <p>Start at your house with ${HOME_FLEET.length} cars parked outside. Pick a car and explore all 12 UK towns and the 70 mph Orbital Road.</p>
           <div class="lc-foot">
-            <span class="lc-note">Pull over &amp; press <kbd>E</kbd> anytime for a report</span>
-            <span class="lc-link">Drive now &rarr;</span>
+            <select class="lc-select" data-pick="car" aria-label="Choose a car for free drive">${this.carOptions(this.freeCar)}</select>
+            <button type="button" class="lc-cta" data-act="freedrive">Drive now</button>
           </div>
-        </button>
+        </div>
       </div>
 
       <div class="launch-extras">
