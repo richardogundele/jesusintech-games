@@ -119,11 +119,23 @@ const KENT = [
     intro: "Dual carriageways today: Eddington Junction is right ahead, then straight onto the A299 at 70 mph. Match traffic speed on the slip road, keep left unless overtaking, and use mirrors and signals before every lane change.",
   },
   {
-    id: 'manoeuvres', world: 'kent', route: 'manoeuvres', title: 'Emergency stop and manoeuvres', blurb: 'Focused 1-mile test loop: pull up on the right and reverse two car lengths, an emergency stop on the straight, then forward bay park at the test centre.', estop: 1,
-    intro: "Three test skills in one short loop: first, pull up on the right and reverse two car lengths just ahead; then a quick emergency stop when I shout 'Stop!'; finally, forward bay park at the Herne Bay test centre.",
+    id: 'manoeuvres', world: 'kent', route: 'manoeuvres', title: 'Emergency stop and pull up on the right', blurb: 'A short loop: pull up on the right and reverse two car lengths, then an emergency stop on the straight, and pull up on the left by the test centre.', estop: 1,
+    intro: "Two test skills on one short loop: first, pull up on the right when it's safe and reverse about two car lengths; then, on the straight, a quick emergency stop when I say 'Stop!'. We finish pulling up on the left by the test centre.",
   },
   {
-    id: 'park', world: 'kent', park: true, centre: 'herne', title: 'Parking practice: parallel park', blurb: 'The sat nav takes you to the nearest marked space between two parked cars. Pull up alongside the front car, reverse in, finish straight and close to the kerb.',
+    id: 'baypark', world: 'kent', route: 'baypark', title: 'Bay park: forward in', blurb: 'Into the Herne Bay test centre car park and nose first into a bay: slow, steer late, finish straight between the lines.',
+    intro: "Bay parking, forward in. Into the test centre car park at walking pace, pick a bay, and turn in when your mirror lines up with the line before it. Finish straight and inside the lines, handbrake on.",
+  },
+  {
+    id: 'revbay', world: 'kent', route: 'revbay', title: 'Bay park: reverse in', blurb: 'The car park again: drive past a bay, stop, look all round, then reverse into it and finish straight between the lines, facing out.',
+    intro: "Bay parking, reverse in, the way most examiners ask for it. Drive along the car park past your bay and stop about two bays beyond it. Mirrors and a look all round, reverse gear, then slowly back in, steering hard as the bay's line reaches your back window. Straighten up and finish inside the lines, facing out.",
+  },
+  {
+    id: 'parking', world: 'kent', route: 'parking', title: 'Parking and emergency stop practice', blurb: 'Everything in one drive: pull up on the right and reverse, an emergency stop, then in the test centre car park a forward bay park, a reverse bay park and a parallel park behind a parked car.', estop: 1,
+    intro: "The full set of manoeuvres in one drive. On the way: pull up on the right and reverse two car lengths, and an emergency stop when I say 'Stop!'. Then in the test centre car park: forward into a bay, reverse out, reverse into another bay, and finally parallel park behind the parked car. Slowly, and look all round before every reverse.",
+  },
+  {
+    id: 'park', world: 'kent', park: true, centre: 'herne', title: 'Parallel park', blurb: 'The sat nav takes you to the nearest marked space between two parked cars. Pull up alongside the front car, reverse in, finish straight and close to the kerb.',
     intro: "Parking today. I'll take you to a marked space between two parked cars. Pull up alongside the car in front of it, about a metre out, then reverse into the space. Take it slowly, keep looking all round, and finish parallel to the kerb.",
   },
   {
@@ -345,12 +357,23 @@ export class LessonRun {
     // ring, Herne Bay's first roundabout on the way out and back) a later stretch can be nearer; never jump
     // across the whole route onto a return leg (that skipped 6 km and dumped 40+ phantom faults at once —
     // genuinely driving off-route triggers reroute(car) cleanly instead).
-    const lo = Math.max(0, this.idx - 25), hi = Math.min(pts.length - 1, this.idx + 120), sMax = pts[this.idx].s + 40;
+    // Legs, forward and reverse, in a car park (lesson-routes.js: the reverse bay park, the parking
+    // practice's course): a reversing leg starts back over ground the car has just driven, so the car
+    // is tracked on its own leg only. It moves on to the next leg when it sets off the new way near
+    // the end of this one (and, where a manoeuvre is judged there, once it has been); until then the
+    // later legs, lying over the same ground, are out of reach.
+    const leg = this.events.find((e) => e.kind === 'leg' && !e.passed);
+    if (leg && this.s > leg.s - 9 && (leg.nextRev ? car.vF < -0.2 : car.vF > 0.2) && (!leg.task || leg.done)) {
+      leg.passed = true; this.legLock = Math.min(pts.length - 1, idxAtS(pts, leg.s) + 1); // the first point of the new leg
+      if (this.idx < this.legLock) this.idx = this.legLock;
+    }
+    const next = this.events.find((e) => e.kind === 'leg' && !e.passed), cap = next ? idxAtS(pts, next.s) : pts.length - 1;
+    const lo = Math.max(this.legLock ?? 0, this.idx - 25), hi = Math.min(cap, pts.length - 1, this.idx + 120), sMax = pts[this.idx].s + 40;
     const scan = (a, b, lim) => { for (let i = a; i <= b && (i <= this.idx + 2 || pts[i].s <= lim); i++) { const d = (pts[i].x - car.pos.x) ** 2 + (pts[i].z - car.pos.z) ** 2; if (d < bd) { bd = d; best = i; } } };
     scan(lo, hi, sMax);
-    if (bd > 400) scan(Math.max(0, this.idx - 60), Math.min(pts.length - 1, this.idx + 260), pts[this.idx].s + 110);
+    if (bd > 400) scan(Math.max(this.legLock ?? 0, this.idx - 60), Math.min(cap, pts.length - 1, this.idx + 260), pts[this.idx].s + 110);
     this.idx = best;
-    const p = pts[best], q = pts[Math.min(pts.length - 1, best + 1)], o = pts[Math.max(0, best - 1)];
+    const p = pts[best], q = best >= cap ? p : pts[Math.min(pts.length - 1, best + 1)], o = pts[Math.max(0, best - 1)]; // (at a leg's end, its own direction: the next leg turns back)
     let dx = q.x - o.x, dz = q.z - o.z;
     const l = Math.hypot(dx, dz) || 1;
     dx /= l; dz /= l;
@@ -595,6 +618,20 @@ export class LessonRun {
     }
     if (this.dist < 6) this.offSaid = false;
 
+    // ---- the car park course: each bay park judged where it is done, and the parked cars ----
+    if (here.park && this.taskDir0 == null) this.taskDir0 = this.dirChanges; // shunts are counted from the way into the car park
+    const task = this.events.find((e) => e.kind === 'leg' && e.task && !e.done);
+    if (task) {
+      const b = task.task.bay, atIt = s > task.s - 3 || (b && Math.hypot(car.pos.x - b.x, car.pos.z - b.z) < 3.5);
+      task.stillT = atIt && Math.abs(car.vF) < 0.15 ? (task.stillT || 0) + dt : 0;
+      const leaving = atIt && s > task.s - 4 && (task.nextRev ? car.vF < -0.2 : car.vF > 0.2);
+      if (task.stillT > 1 || leaving) this.judgeTask(task, car);
+    }
+    for (const pc of this.route.parkedCars || []) {
+      const fx = Math.sin(car.heading), fz = Math.cos(car.heading), gx = Math.sin(pc.heading), gz = Math.cos(pc.heading);
+      if (boxesMeet(car.pos.x, car.pos.z, fx, fz, car.model?.length || 4.1, 1.8, pc.x, pc.z, gx, gz, 4.6, 1.85)) this.fault('serious', 'Manoeuvres: control (touched a parked car)', 'parkedtouch', 4);
+    }
+
     // ---- pulling up at the end ----
     const end = this.endEv;
     // A parallel park ends only with the car in the space (or right at it) and secured. Not when it
@@ -606,7 +643,8 @@ export class LessonRun {
       const sp = end.space, fx = Math.sin(sp.yaw), fz = Math.cos(sp.yaw), dx = car.pos.x - sp.x, dz = car.pos.z - sp.z;
       inSpaceArea = Math.abs(dx * fx + dz * fz) < sp.len / 2 + 0.6 && Math.abs(dx * fz - dz * fx) < 1.3;
     }
-    const nearEnd = end.kind === 'baypark' ? parkPhase && s > end.s - 25
+    const nearBay = end.kind === 'baypark' && end.reverse && end.bay && Math.hypot(car.pos.x - end.bay.x, car.pos.z - end.bay.z) < 3;
+    const nearEnd = end.kind === 'baypark' ? parkPhase && (end.reverse ? s > end.revS + 2 && nearBay : s > end.s - 25)
       : end.kind === 'parallel' ? inSpaceArea
       : s > end.s - 55 && this.dist < 10;
     if (nearEnd && (!this.estop || this.estop.state !== 'braking')) {
@@ -1206,6 +1244,8 @@ export class LessonRun {
         const inBay = this.kent ? this.inKentBay(car, end.bay)
           : BAYS.some((b) => Math.abs(car.pos.x - b.x) < 0.55 && Math.abs(car.pos.z - b.z) < 0.9) && Math.abs(Math.cos(car.heading)) > 0.96;
         if (!inBay) this.fault('serious', 'Manoeuvres: bay park accuracy (not inside the bay)');
+        // reversed in: it has to be facing out (the bay's heading is nose in)
+        else if (end.reverse && Math.cos(car.heading - end.bay.heading) > -0.9) this.fault('serious', 'Manoeuvres: reverse park (not reversed in: facing into the bay)');
         if (this.dirChanges > 2) this.fault('minor', 'Manoeuvres: control (too many shunts)');
       } else if (end.kind === 'parallel') {
         // inside the lines: along the space with room at each end, within half a metre of its
@@ -1216,7 +1256,7 @@ export class LessonRun {
         const inSpace = Math.abs(along) < (sp.len - car.model.length) / 2 + 0.3 && Math.abs(lat) < 0.55 && Math.abs(dh) < 0.17;
         if (!inSpace) this.fault('serious', 'Manoeuvres: parallel park accuracy (not inside the space)');
         else if (Math.abs(lat) > 0.3 || Math.abs(dh) > 0.1) this.fault('minor', 'Manoeuvres: parallel park (not straight and close to the kerb)');
-        if (this.dirChanges > 4) this.fault('minor', 'Manoeuvres: control (too many shunts)');
+        if (this.dirChanges - (end.course ? this.taskDir0 ?? 0 : 0) > 4) this.fault('minor', 'Manoeuvres: control (too many shunts)');
       } else {
         if (!signalled(this.sig, 'left', end.s - 110)) this.fault('minor', 'Signals: necessary (pulling up)');
         if (!this.mirror.some((m) => m.s >= end.s - 120)) this.fault('minor', 'Mirrors: signalling (pulling up)');
@@ -1229,6 +1269,17 @@ export class LessonRun {
   /** A test ends the moment you commit a dangerous fault — the examiner stops you for safety and
    * hands over the full report there and then (real tests run on, but Richard asked for this). */
   isTest() { return !!(this.def.mock || this.def.generated); }
+  /** a bay park part-way through the car park course: inside the lines, the right way round, without a string of shunts */
+  judgeTask(e, car) {
+    const t = e.task, inBay = this.inKentBay(car, t.bay), c = Math.cos(car.heading - t.bay.heading);
+    if (!inBay) this.fault('serious', 'Manoeuvres: bay park accuracy (not inside the bay)');
+    else if (t.type === 'bay' && c < 0.9) this.fault('serious', 'Manoeuvres: bay park (asked to drive in forwards)');
+    else if (t.type === 'revbay' && c > -0.9) this.fault('serious', 'Manoeuvres: reverse park (not reversed in: facing into the bay)');
+    const shunts = this.dirChanges - (this.taskDir0 ?? 0); // a forward park needs none, a reverse one three (out of the last bay, forward, back in)
+    if (shunts > (t.type === 'revbay' ? 5 : 2)) this.fault('minor', 'Manoeuvres: control (too many shunts)');
+    this.taskDir0 = this.dirChanges;
+    e.done = true;
+  }
   /** an instruction on the checklist: ticked once it has been carried out with no fault, crossed with the first fault marked while doing it */
   check(text, endS) {
     if (!text) return null;
@@ -1557,7 +1608,9 @@ function carefulKent(run, car, st, bad) {
   const plan = st.plan;
   let want = plan[Math.min(pts.length - 1, run.idx + 1)];
   if (bad.speed) want = Math.max(want, plan[run.idx]); // the over-speeder doesn't plan ahead either
-  let reverse = false;
+  let reverse = false, revInto = false, legSeen = false;
+  // on the last leg of a car park course (every leg boundary passed, and that leg is a reversing one)
+  const lastLeg = run.route.pts[run.idx]?.rev && !run.events.some((q) => q.kind === 'leg' && !q.passed);
   // let go of a lane hold (laneGap): one more look in the mirror as the car moves across
   if (run.botHoldS != null && run.s - run.botHoldS >= 1) { run.botHoldS = null; out.mirror = true; }
 
@@ -1738,11 +1791,32 @@ function carefulKent(run, car, st, bad) {
         }
         break;
       }
-      case 'pullup': case 'parallel': if (ahead < 45) want = Math.min(want, Math.max(0, ahead - 12) * 0.35); break; // (the bot pulls up alongside; it does not reverse park)
-      case 'baypark': if (e.s - s < 30) want = Math.min(want, stopIn(e.s - 0.25 - s)); break;
+      case 'parallel':
+        if (e.course) { if (lastLeg) { if (s < e.s - 0.4) revInto = true; else want = 0; } break; } // the last leg of the car park course: back into the space
+      // falls through: the parking practice on the road pulls up alongside; the bot does not reverse park there
+      case 'pullup': if (ahead < 45) want = Math.min(want, Math.max(0, ahead - 12) * 0.35); break;
+      case 'baypark':
+        if (!e.reverse) { if (e.s - s < 30) want = Math.min(want, stopIn(e.s - 0.25 - s)); break; }
+        if (lastLeg) { if (s < e.s - 0.4) revInto = true; else want = 0; } // the last leg: back into the bay, and stop there
+        break;
+      case 'leg': {
+        // only the leg being driven: up to its end, stop, look round (and wait while a manoeuvre is judged), then the other way
+        if (e.passed || legSeen) break;
+        legSeen = true;
+        const backing = !!e.rev; // the leg that ends here is a reversing one
+        if (!e.botT) {
+          if (!backing && e.s - s < 30) want = Math.min(want, stopIn(e.s - 0.2 - s));
+          if (backing && s < e.s - 0.4) revInto = true;
+          if (s > e.s - 0.6 && Math.abs(car.vF) < 0.2) { e.botT = st.t; if (e.nextRev) out.mirror = true; }
+          else if (backing && s >= e.s - 0.4) want = 0;
+        } else if (st.t - e.botT > (e.task ? 1.8 : 0.9) && (!e.task || e.done)) { if (e.nextRev) revInto = true; else want = Math.min(want, 1.6); }
+        else want = 0;
+        break;
+      }
     }
   }
   if (reverse) return reverseKent(run, car, out);
+  if (revInto) return reverseKent(run, car, out, 2.6); // backing along the path ahead of us in s: the reversing leg into the bay
   // nose to nose with someone who can't back off (another car behind them): reverse a few metres
   if (st.backOff) {
     // clearBehind was true when the reverse was decided, which is not the same as it being true now:
@@ -1902,6 +1976,7 @@ function steerKent(run, car, out, bad, want, off = 0) {
   const Ld = 2.6 + 0.32 * Math.max(v, want * 0.5);
   const i = idxAtS(pts, run.s + Ld), p = pts[Math.min(pts.length - 1, Math.max(run.idx + 1, i))];
   let tx = p.x, tz = p.z;
+  { const t = legAim(run, run.s + Ld); if (t) { tx = t.x; tz = t.z; } } // not round onto the next leg of a car park course
   if (off) { // aim off the line, + = left (meeting a car out on the centre line)
     const q = pts[Math.min(pts.length - 1, Math.max(run.idx + 1, i) + 1)], o = pts[Math.max(0, Math.max(run.idx + 1, i) - 1)];
     const h = Math.atan2(q.x - o.x, q.z - o.z);
@@ -1928,11 +2003,38 @@ function steerKent(run, car, out, bad, want, off = 0) {
   out.input.steer = THREE.MathUtils.clamp(-delta / lock, -1, 1);
 }
 /** reversing along the path (the pull up on the right): slowly, aiming the back of the car at a point behind */
-function reverseKent(run, car, out) {
-  const pts = run.route.pts, i = idxAtS(pts, run.s - 4.5), p = pts[Math.max(0, i)];
-  const wantH = Math.atan2(car.pos.x - p.x, car.pos.z - p.z); // heading whose back points at p
-  let d = wantH - car.heading; d = Math.atan2(Math.sin(d), Math.cos(d));
-  out.input.steer = THREE.MathUtils.clamp(d * 2.0, -1, 1);
+/**
+ * A point sT along a car park course's current leg (forward or reverse), carried on straight past the
+ * leg's end rather than round onto the next leg, which turns back over the same ground. null off a course.
+ */
+function legAim(run, sT) {
+  const pts = run.route.pts, leg = run.events.find((e) => e.kind === 'leg' && !e.passed);
+  // past the last leg's end too (the final reverse into a space or bay): carry on its line, so the car
+  // straightens as it arrives instead of steering at the end point itself
+  const endS = leg ? leg.s : pts[pts.length - 1].rev ? pts[pts.length - 1].s : null;
+  if (endS == null || sT <= endS) return null;
+  const iE = idxAtS(pts, endS), b = pts[iE], a = pts[Math.max(0, iE - 2)];
+  const L = Math.hypot(b.x - a.x, b.z - a.z) || 1, k = (sT - endS) / L;
+  return { x: b.x + (b.x - a.x) * k, z: b.z + (b.z - a.z) * k };
+}
+function reverseKent(run, car, out, ds = -4.5) {
+  const pts = run.route.pts, i = idxAtS(pts, run.s + ds), p = (ds > 0 && legAim(run, run.s + ds)) || pts[Math.max(0, i)];
+  if (ds > 0) {
+    // Backing round a car park course's arc: pure pursuit about the rear axle, which is what a
+    // reversing car turns about. Aiming the back of the car at a point (below) let the body swing a
+    // metre or two wide of the arc, into the parked car behind the space.
+    const wb = car.wheelbase || 2.55, fx = Math.sin(car.heading), fz = Math.cos(car.heading);
+    const rx = car.pos.x - fx * wb / 2, rz = car.pos.z - fz * wb / 2;
+    const q = legAim(run, run.s + wb / 2 + 2.2) || pts[Math.max(0, idxAtS(pts, run.s + wb / 2 + 2.2))];
+    const wantH = Math.atan2(rx - q.x, rz - q.z); // heading whose back points from the rear axle at q
+    let a = wantH - car.heading; a = Math.atan2(Math.sin(a), Math.cos(a));
+    const ld = Math.max(1, Math.hypot(q.x - rx, q.z - rz)), delta = Math.atan((2 * wb * Math.sin(a)) / ld);
+    out.input.steer = THREE.MathUtils.clamp(delta / car.spec.steer, -1, 1);
+  } else {
+    const wantH = Math.atan2(car.pos.x - p.x, car.pos.z - p.z); // heading whose back points at p
+    let d = wantH - car.heading; d = Math.atan2(Math.sin(d), Math.cos(d));
+    out.input.steer = THREE.MathUtils.clamp(d * 2.0, -1, 1);
+  }
   if (car.vF > -1.1) out.input.down = true;
   out.reverse = true; out.want = 1.1; // for the learner gearbox: back at about 2.5 mph in R
   return out;

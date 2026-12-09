@@ -165,6 +165,7 @@ function getWorld(id) {
     }
     if (w.parked) addEyesightCar(w, { x: w.parked.x, z: w.parked.z, heading: 0 });
     for (const spot of w.eyesight || []) addEyesightCar(w, spot); // Kent: one at each test centre
+    for (const c of w.centres || []) if (c.parallel) addParkedCars(w, c.parallel.cars); // the parallel-parking space at Herne Bay's
     w.traffic = w.trafficSystem || new Traffic(w.scene, w.life || {});
     if (!w.trafficSystem && w.signalHeads) w.traffic.heads = w.signalHeads; // the cities' lights: traffic stops on red
     w.interactions = w.interactions || [];
@@ -867,6 +868,17 @@ function speak(text) {
 // camera from these, so they live here rather than as bare numbers inside the builder.
 const PLATE_W = 0.52, PLATE_H = 0.111, PLATE_CHAR = 79 / 111;
 
+/** the two cars either side of the parallel-parking space in the test centre car park (lesson-routes.js testCentreLayout) */
+function addParkedCars(w, cars) {
+  const colours = [0x8a8f96, 0x6e2a2a];
+  cars.forEach((p, i) => {
+    const m = buildCar({ ...TRAFFIC[i % TRAFFIC.length], color: colours[i % colours.length] });
+    m.root.position.set(p.x, w.heightAt ? w.heightAt(p.x, p.z) : 0, p.z);
+    m.root.rotation.y = p.heading;
+    w.scene.add(m.root);
+    w.colliders.obb(p.x, p.z, 2.0, 4.8, p.heading);
+  });
+}
 /** the dark blue car whose number plate the eyesight check reads; spot { x, z, heading, centre? } */
 function addEyesightCar(w, spot) {
   const spec = { ...TRAFFIC[0], color: 0x1d2b44 };

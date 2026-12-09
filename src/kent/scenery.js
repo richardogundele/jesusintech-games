@@ -2224,12 +2224,20 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
         }
         if (hit && hit.dist > 30) {
           // a small car park between the building and the road, 12 bays facing the building
-          const lx = lm.x + nz[0] * sgn * 17.5, lz = lm.z + nz[1] * sgn * 17.5;
-          g.box(lx, ly + 0.01, lz, 40, 0.006, 20, roadYaw + Math.PI / 2, new THREE.Color(0x55575a));
+          // Paint on the land, draped over it like the roads: as one flat slab at the building's height
+          // it was buried wherever the ground rose across its 40 x 20 m (at Herne Bay the whole aisle and
+          // the road-side half were grass), and the bay parks and the parking practice drove over grass.
+          const lx = lm.x + nz[0] * sgn * 17.5, lz = lm.z + nz[1] * sgn * 17.5, yaw = roadYaw + Math.PI / 2;
+          const pk = new GB({ uv: false, color: true });
+          const sheet = (cx, cz, w, d, y, col) => { const cs2 = Math.cos(yaw), sn = Math.sin(yaw), P = (ax, az) => [cx + ax * cs2 + az * sn, cz - ax * sn + az * cs2]; pk.cap([P(-w / 2, -d / 2), P(-w / 2, d / 2), P(w / 2, d / 2), P(w / 2, -d / 2)], y, col); };
+          sheet(lx, lz, 40, 20, 0.02, new THREE.Color(0x55575a));
           for (let i = 0; i < 12; i++) {
             const o = -14.3 + i * 2.6;
-            g.box(lx + c * o - nz[0] * sgn * 4, ly + 0.02, lz - s * o - nz[1] * sgn * 4, 0.1, 0.01, 5, roadYaw + Math.PI / 2, white);
+            sheet(lx + c * o - nz[0] * sgn * 4, lz - s * o - nz[1] * sgn * 4, 0.1, 5, 0.024, white);
           }
+          // the parallel-parking space's two ends, along the road-side edge (lesson-routes.js testCentreLayout: 11.5 m long, its line 9 m out)
+          for (const e of [-1, 1]) { const o = 2 * sgn + e * 5.75; /* (testCentreLayout's D works out as sgn) */ sheet(lx + c * o + nz[0] * sgn * 9, lz - s * o + nz[1] * sgn * 9, 0.1, 2, 0.024, white); }
+          if (pk.tris) { const m = new THREE.Mesh(drapeGeo(pk.build(), 4), M.ground); m.renderOrder = UNDERLAY.lot; m.receiveShadow = true; m.geometry.userData.owned = true; out.add(m); }
         }
       } else if (lm.type === 'cathedral') {
         // nave + quire, two transepts, Bell Harry over the crossing, twin west towers (east-west axis)

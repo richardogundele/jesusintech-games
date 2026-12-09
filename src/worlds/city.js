@@ -84,7 +84,8 @@ export function buildCity(renderer, { data }) {
     else if (L.hit) { const h = L.hit, off = h.way.halfW + 6; eye = { x: h.px - L.n[0] * off, z: h.pz - L.n[1] * off, heading: Math.atan2(h.dir[0], h.dir[1]) }; }
     const sign = label(`${centreName(tc)} driving test centre`, { size: 1.3, sub: 'DVSA' });
     sign.position.set(tc.x, heightAt(tc.x, tc.z) + 9, tc.z); scene.add(sign);
-    return { tc, area: tc.area, eye };
+    // Herne Bay's car park has the parallel-parking space the parking practice ends in (the Kent lessons all start there)
+    return { tc, area: tc.area, eye, parallel: tc.area === 'kent' && L.parallel ? L.parallel : null };
   });
   const eyesight = centres.filter((c) => c.eye).map((c) => ({ centre: c.area, ...c.eye }));
 
