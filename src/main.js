@@ -12,6 +12,8 @@ import { CITY } from '../tools/driving-city.mjs';
 import { buildCity, setCityHooks } from './worlds/city.js';
 import * as P from './progress.js';
 import { Phone } from './phone.js';
+import { Launcher } from './launcher.js';
+import { SITE } from './site-config.js';
 // Whitmore (uk) is no longer a place you can go: it stays built only so tools/lesson-check.mjs can
 // drive its fixture routes headless
 import { buildUK, lPlateTex, MPH } from './worlds/uk.js';
@@ -171,20 +173,36 @@ let camMode = 0;
 let camShake = 0, crashCooldown = 0; // a jolt + a short mute so one bump doesn't spam the crash sound
 let cutscene = null;
 let controlsOpen = false; // the H card: the world waits while it's open
+let controlsFromLauncher = false;
 let gamePaused = false;
+let launcherInGame = false;
 
 function toggleControls() {
-  controlsOpen = hud.controls(!controlsOpen, { car: mode === 'car' ? car : null, trans: state.uk.trans });
+  const ctxCar = controlsFromLauncher ? { drive: { kind: state.uk.trans } } : (mode === 'car' ? car : null);
+  controlsOpen = hud.controls(!controlsOpen, { car: ctxCar, trans: state.uk.trans });
+  if (!controlsOpen && controlsFromLauncher) {
+    controlsFromLauncher = false;
+    launcher.show(true);
+  }
 }
 // Esc pauses: the frame loop stops stepping the world while gamePaused is set (it still
 // renders, so you see the frozen scene behind the overlay)
 function togglePause() {
-  if (!gamePaused && (controlsOpen || !(mode === 'car' || mode === 'foot'))) return; // you can only pause while driving or on foot
+  if (!gamePaused && (controlsOpen || launcher.open || !(mode === 'car' || mode === 'foot'))) return; // you can only pause while driving or on foot
   gamePaused = !gamePaused;
   if (gamePaused) keys.clear();
   document.getElementById('pausescreen')?.classList.toggle('hidden', !gamePaused);
 }
 document.getElementById('pause-resume')?.addEventListener('click', () => togglePause());
+document.getElementById('pause-menu')?.addEventListener('click', () => {
+  if (!gamePaused) return;
+  gamePaused = false;
+  document.getElementById('pausescreen')?.classList.add('hidden');
+  keys.clear();
+  launcherInGame = true;
+  hud.show(false);
+  launcher.show(true, { inGame: true, view: 'home' });
+});
 hud.onControlsClose = () => { if (controlsOpen) toggleControls(); };
 
 // ---- your faults: click the tally top left ("3 faults · 1 serious") to see each one, what it was and
@@ -307,15 +325,20 @@ const learnerCar = () => mode === 'car' && car?.drive;
 window.addEventListener('keydown', (e) => {
   if (e.target?.tagName === 'INPUT') return; // typing on the phone (your number plate): the game keys stay out of it
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
-  const tabTogglesPhone = e.code === 'Tab' && !faultsOpen && !controlsOpen && !gamePaused && (mode === 'foot' || mode === 'car' || mode === 'phone');
+  const tabTogglesPhone = e.code === 'Tab' && !faultsOpen && !controlsOpen && !gamePaused && !launcher.open && (mode === 'foot' || mode === 'car' || mode === 'phone');
   if (tabTogglesPhone) e.preventDefault();
   keys.add(e.code);
   if (e.repeat) return;
   // the fault review (click the tally top left): Esc closes it, nothing else reaches the car meanwhile
   if (faultsOpen) { if (e.code === 'Escape') { e.preventDefault(); closeFaults(); } return; }
   // H: the controls card (the world waits while it's open); H or Esc closes it
-  if (e.code === 'KeyH' && (controlsOpen || mode === 'foot' || mode === 'car')) { toggleControls(); return; }
+  if (e.code === 'KeyH' && (controlsOpen || (!launcher.open && (mode === 'foot' || mode === 'car')))) { toggleControls(); return; }
   if (controlsOpen) { if (e.code === 'Escape') toggleControls(); return; }
+  // Mode Hub launcher: Esc goes back a view or resumes if opened from in-game; block driving keys while open
+  if (launcher.open) {
+    if (e.code === 'Escape') { e.preventDefault(); launcher.back(); }
+    return;
+  }
   // Esc pauses the world while driving or on foot (and resumes it); while paused, only Esc works
   if (e.code === 'Escape' && (mode === 'car' || mode === 'foot')) { e.preventDefault(); togglePause(); return; }
   if (gamePaused) { if (e.code === 'Escape') togglePause(); return; }
@@ -483,6 +506,101 @@ const phone = new Phone({
   save,
 });
 
+function ensureCityReady() {
+  if (!player.mesh?.parent || world?.id !== 'city') {
+    enterWorld(HOMES.includes(state.world) ? state.world : 'city');
+  }
+}
+
+function startFreeDrive() {
+  launcher.show(false);
+  launcherInGame = false;
+  if (lesson) lesson.cancel();
+  enterWorld(HOMES.includes(state.world) ? state.world : 'city');
+  const learner = world.cars.find((c) => c.id === 'learner') || rebuildLearner(world);
+  if (learner) {
+    learner.setTrans(state.uk.trans);
+    if (learner.autoBadge) learner.autoBadge.visible = learner.trans === 'auto';
+    car = learner;
+    mode = 'car';
+    player.mesh.visible = false;
+    camMode = 0;
+    snapCamera();
+    freeExam.reset();
+  }
+  hud.show(true);
+  refreshHudExtras();
+  state.welcomed = true;
+  save();
+  const boxTip = state.uk.trans === 'auto'
+    ? 'D drive, A/↑ gas, B/↓ brake, arrows to steer, Space handbrake.'
+    : 'I engine, C/Shift clutch, 1–5 gears, A/↑ gas, B/↓ brake, Space handbrake.';
+  hud.toast(`Free drive · ${state.uk.trans === 'manual' ? 'manual' : 'automatic'}. ${boxTip} Esc opens the menu.`, 6500);
+}
+
+async function runFromLauncher(fn) {
+  const prevView = launcher.view;
+  launcher.show(false);
+  try {
+    await fn();
+  } finally {
+    if (mode === 'menu' || launcherInGame) launcher.show(true, { view: prevView });
+  }
+}
+
+const launcher = new Launcher({
+  setTrans: (t) => {
+    if (lesson) { state.uk.trans = t; save(); return; }
+    setLearnerTrans(t);
+  },
+  resume: () => {
+    launcher.show(false);
+    launcherInGame = false;
+    keys.clear();
+    hud.show(true);
+    refreshHudExtras();
+  },
+  startFreeDrive: () => startFreeDrive(),
+  startTest: (centre, kind) => {
+    launcher.show(false);
+    launcherInGame = false;
+    ensureCityReady();
+    hud.show(true);
+    refreshHudExtras();
+    state.welcomed = true;
+    save();
+    startTest(centre, null, kind);
+  },
+  startLesson: (id) => {
+    launcher.show(false);
+    launcherInGame = false;
+    ensureCityReady();
+    hud.show(true);
+    refreshHudExtras();
+    state.welcomed = true;
+    save();
+    startLesson(id);
+  },
+  signDrill: () => runFromLauncher(() => signDrill(10)),
+  testAll: () => runFromLauncher(() => testEverything(guideHooks, [...TELL_ME, ...SHOW_ME])),
+  guide: (id) => runFromLauncher(() => showGuide(id, guideHooks)),
+  controls: () => {
+    launcher.show(false);
+    controlsFromLauncher = true;
+    toggleControls();
+  },
+  resetProgress: () => {
+    state.uk.history = [];
+    state.uk.lessons = {};
+    state.uk.licence = false;
+    state.uk.tests = 0;
+    state.career = { drives: 0, passes: 0, fails: 0, minor: 0, serious: 0, dangerous: 0, km: 0, cleanDrives: 0, last10: [] };
+    state.stats.km = 0;
+    state.stats.topKmh = 0;
+    save();
+  },
+});
+
 function togglePhone() {
   keys.clear();
   if (mode === 'phone') {
@@ -504,6 +622,18 @@ function closeResult() {
   $('result').classList.add('hidden');
   mode = prevMode;
 }
+let lastResultSummary = '';
+function setResultExtras(summaryText) {
+  lastResultSummary = summaryText;
+  const copyBtn = $('res-copy');
+  if (copyBtn) copyBtn.textContent = 'Copy result';
+  const sup = $('res-support');
+  if (sup) {
+    sup.innerHTML = `${esc(SITE.debriefPrefix)} <a href="${esc(SITE.supportUrl)}" target="_blank" rel="noopener noreferrer">${esc(SITE.supportLabel)} &rarr;</a>`;
+    sup.classList.remove('hidden');
+  }
+}
+
 /** the verdict for a free drive, shown on the same result sheet when you pull over and get out */
 function showDriveResult(r, title = 'Drive report') {
   recordDrive(r); // the drive is banked into state.career for the overall rating
@@ -519,6 +649,7 @@ function showDriveResult(r, title = 'Drive report') {
   $('res-sub').innerHTML = `driving fault${r.minor === 1 ? '' : 's'} · ${r.serious} serious · ${r.dangerous} dangerous · ${(r.dist / 1000).toFixed(1)} km driven${career}`;
   $('res-retry').classList.add('hidden');
   $('result').querySelector('.modal').classList.remove('sheet');
+  setResultExtras(`${SITE.name} · ${title} (${state.uk.trans === 'manual' ? 'Manual' : 'Automatic'})\n${r.passed ? 'PASSED' : 'NOT PASSED'} · ${r.minor} driving fault${r.minor === 1 ? '' : 's'} · ${r.serious} serious · ${r.dangerous} dangerous · ${(r.dist / 1000).toFixed(1)} km\nPractice free (no sign-up): ${location.origin}`);
   prevMode = 'foot';
   mode = 'result';
   audio.sfx(r.passed ? 'medal' : 'spend');
@@ -526,6 +657,18 @@ function showDriveResult(r, title = 'Drive report') {
   $('result').classList.remove('hidden');
 }
 $('res-ok').onclick = closeResult;
+$('res-copy').onclick = async () => {
+  if (!lastResultSummary) return;
+  const btn = $('res-copy');
+  try {
+    await navigator.clipboard.writeText(lastResultSummary);
+    btn.textContent = 'Copied!';
+    setTimeout(() => { btn.textContent = 'Copy result'; }, 2200);
+  } catch {
+    hud.toast('Could not copy automatically — select the sheet text instead', 2600);
+  }
+};
+$('res-print').onclick = () => window.print();
 
 // ---------- driving lessons (Whitmore, England) ----------
 let lesson = null;
@@ -1058,6 +1201,11 @@ const lessonHooks = {
     $('res-time').textContent = `${r.counts.minor}`;
     $('res-sub').innerHTML = `driving fault${r.counts.minor === 1 ? '' : 's'} · ${r.counts.serious} serious · ${r.counts.dangerous} dangerous${sheetHtml(r)}`;
     $('result').querySelector('.modal').classList.toggle('sheet', !!(r.sheet && r.mock));
+    const resKind = r.real ? 'Driving test' : r.mock ? 'Mock test' : 'Lesson';
+    const resPlace = r.generated?.centreName ? `${resKind} (${r.generated.centreName})` : `${resKind}: ${r.title}`;
+    const verdictWord = stopped ? 'STOPPED EARLY' : r.passed ? 'PASSED' : 'NOT PASSED';
+    const topIssue = r.brief?.main ? `\nMain focus: ${r.brief.main}` : '';
+    setResultExtras(`${SITE.name} · ${resPlace} · ${r.trans === 'manual' ? 'Manual' : 'Automatic'}\n${verdictWord} · ${r.counts.minor} driving fault${r.counts.minor === 1 ? '' : 's'} · ${r.counts.serious} serious · ${r.counts.dangerous} dangerous${topIssue}\nPractice free (no sign-up): ${location.origin}`);
     drawResultMap(r.map);
     prevMode = mode;
     mode = 'result';
@@ -1592,21 +1740,8 @@ $('start').onclick = () => {
   if (!booted) return;
   audio.start();
   $('title').classList.add('hidden');
-  enterWorld(HOMES.includes(state.world) ? state.world : 'city');
-  hud.show(true);
-  refreshHudExtras();
-  if (!state.welcomed) {
-    // a cold save: say what this is and where to start, once
-    state.welcomed = true; save();
-    hud.toast('Your learner car is outside. Get in with E and drive: the game shows you the controls as you go. Mock and real driving tests are on your phone (Tab).', 9000);
-  } else {
-    // HOMES is Driving City alone, so the old city-by-city greetings could never fire again
-    const hello = world.id === 'city' ? 'Welcome home to Driving City.' : 'Welcome back.';
-    const boxTip = state.uk.trans === 'auto'
-      ? 'A/↑ gas, B/↓ brake, arrows to steer, D drive, P park.'
-      : 'A/↑ gas, B/↓ brake, C/Shift clutch, 1–5 gears, arrows to steer.';
-    hud.toast(`${hello} Press E by your learner car to drive (${boxTip}) Tab opens your phone for lessons and driving tests.`, 6500);
-  }
+  launcherInGame = false;
+  launcher.show(true, { inGame: false, view: 'home' });
 };
 
 // ---------- loop ----------
@@ -1620,7 +1755,7 @@ function frame() {
 }
 
 function step(dt) {
-  if (mode === 'phone' || mode === 'result' || mode === 'quiz' || mode === 'guide' || controlsOpen) return; // the phone (and modals, the controls card) pause the world
+  if (mode === 'phone' || mode === 'result' || mode === 'quiz' || mode === 'guide' || controlsOpen || (launcher.open && launcherInGame)) return; // the phone (and modals, the controls card, in-game menu) pause the world
   elapsed += dt;
   world.tick(elapsed);
   P.tick(dt);
@@ -1752,6 +1887,33 @@ async function download(label, run) {
     }
   }
 }
+// Mobile visitor guard: avoid downloading ~100 MB of 3D assets on touch-only phones unless they choose to
+const isPhoneVisitor = () => window.matchMedia('(pointer: coarse) and (max-width: 820px)').matches
+  && !new URLSearchParams(location.search).has('desktop');
+if (isPhoneVisitor()) {
+  $('title-actions').classList.add('hidden');
+  $('title-hint').classList.add('hidden');
+  $('mobile-guard').classList.remove('hidden');
+  const copyBtn = $('mobile-copy');
+  copyBtn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      copyBtn.textContent = 'Link copied!';
+      setTimeout(() => { copyBtn.textContent = 'Copy link'; }, 2200);
+    } catch {
+      copyBtn.textContent = location.host;
+    }
+  };
+  await new Promise((resolve) => {
+    $('mobile-anyway').addEventListener('click', () => {
+      $('mobile-guard').classList.add('hidden');
+      $('title-actions').classList.remove('hidden');
+      $('title-hint').classList.remove('hidden');
+      resolve();
+    }, { once: true });
+  });
+}
+
 await download('The game', () => loadAll(renderer, (p) => { startBtn.textContent = `Loading ${Math.round(p * 100)}%`; }));
 player.mesh = buildPlayer(state.look);
 const houseHooks = {
@@ -1768,9 +1930,9 @@ startBtn.textContent = 'Loading the city'; // (the map is the biggest download: 
 await download('The city map', () => loadRegion('city'));
 world = getWorld('city'); // home first; the other worlds build on demand
 renderer.compile(world.scene, camera);
-booted = true; // from here the button really is Enter
+booted = true; // from here the button really is Start
 startBtn.disabled = false;
-startBtn.textContent = 'Enter';
+startBtn.textContent = 'Start';
 frame();
 
 // Counts a page view on the admin dashboard (production host only, no cookies, skipped for DNT/GPC).
