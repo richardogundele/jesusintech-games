@@ -1132,6 +1132,7 @@ function ringCross(p, arm, R, off) {
 /** arc length on a prepared way nearest to a point (projection on the frames) */
 function sNearest(p, x, z) {
   const F = p.frames;
+  if (F.length > SN_LINEAR) return sNearestGrid(F, x, z);
   let best = Infinity, bs = 0;
   for (let i = 0; i < F.length - 1; i++) {
     const a = F[i], b = F[i + 1];
@@ -1140,6 +1141,66 @@ function sNearest(p, x, z) {
     const px = a.x + dx * t, pz = a.z + dz * t;
     const dd = (px - x) ** 2 + (pz - z) ** 2;
     if (dd < best) { best = dd; bs = a.s + (b.s - a.s) * t; }
+  }
+  return { s: bs, dist: Math.sqrt(best) };
+}
+
+// The drape asks sNearest for the height under every vertex of a deck, a ring or a junction it
+// lifts, and a long way has thousands of frames: scanning them all was a third of the time a tile
+// took to build, and a tile in the city took up to 675 ms, a stutter as it came into view. A way
+// with more frames than this has its segments bucketed on a grid; the answer is the same one the
+// scan gives (the nearest segment, the first of them on a tie).
+const SN_LINEAR = 48, SN_CELL = 24;
+const snGrids = new WeakMap(); // frames -> { n, x0, z0, nx, nz, cells }
+function snGrid(F) {
+  let g = snGrids.get(F);
+  if (g && g.n === F.length) return g; // frames are only ever added (a pinch's own frame), never moved
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (const f of F) { if (f.x < x0) x0 = f.x; if (f.x > x1) x1 = f.x; if (f.z < z0) z0 = f.z; if (f.z > z1) z1 = f.z; }
+  const nx = Math.floor((x1 - x0) / SN_CELL) + 1, nz = Math.floor((z1 - z0) / SN_CELL) + 1;
+  const cells = new Map();
+  for (let i = 0; i < F.length - 1; i++) {
+    const a = F[i], b = F[i + 1];
+    const cx0 = Math.floor((Math.min(a.x, b.x) - x0) / SN_CELL), cx1 = Math.floor((Math.max(a.x, b.x) - x0) / SN_CELL);
+    const cz0 = Math.floor((Math.min(a.z, b.z) - z0) / SN_CELL), cz1 = Math.floor((Math.max(a.z, b.z) - z0) / SN_CELL);
+    for (let cx = cx0; cx <= cx1; cx++) for (let cz = cz0; cz <= cz1; cz++) {
+      const k = cx * nz + cz;
+      let list = cells.get(k);
+      if (!list) cells.set(k, (list = []));
+      list.push(i);
+    }
+  }
+  g = { n: F.length, x0, z0, nx, nz, cells };
+  snGrids.set(F, g);
+  return g;
+}
+function sNearestGrid(F, x, z) {
+  const g = snGrid(F);
+  // the cell the point is in, held to the grid: everything outside ring r of it is at least r cells off
+  const qx = Math.min(g.nx - 1, Math.max(0, Math.floor((x - g.x0) / SN_CELL)));
+  const qz = Math.min(g.nz - 1, Math.max(0, Math.floor((z - g.z0) / SN_CELL)));
+  let best = Infinity, bi = -1, bs = 0;
+  const rMax = Math.max(qx, g.nx - 1 - qx, qz, g.nz - 1 - qz);
+  for (let r = 0; r <= rMax; r++) {
+    for (let cx = qx - r; cx <= qx + r; cx++) {
+      if (cx < 0 || cx >= g.nx) continue;
+      const edge = cx === qx - r || cx === qx + r;
+      for (let cz = qz - r; cz <= qz + r; cz += edge ? 1 : 2 * r) {
+        if (cz >= 0 && cz < g.nz) {
+          const list = g.cells.get(cx * g.nz + cz);
+          if (list) for (const i of list) {
+            const a = F[i], b = F[i + 1];
+            const dx = b.x - a.x, dz = b.z - a.z, L2 = dx * dx + dz * dz;
+            const t = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / L2)) : 0;
+            const px = a.x + dx * t, pz = a.z + dz * t;
+            const dd = (px - x) ** 2 + (pz - z) ** 2;
+            if (dd < best || (dd === best && i < bi)) { best = dd; bi = i; bs = a.s + (b.s - a.s) * t; }
+          }
+        }
+      }
+    }
+    // a segment in no cell yet looked at lies wholly beyond ring r, at least r cells from the point
+    if (bi >= 0 && Math.sqrt(best) < r * SN_CELL) break;
   }
   return { s: bs, dist: Math.sqrt(best) };
 }
@@ -1792,22 +1853,52 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
 
   // ---- junction nodes: patch, fillets, give-way / stop lines, minis, dead ends ----
   mark(null);
-  /** is (x, z) inside a carriageway of this tile, `inset` m or more in from its edge? */
-  const onCarriageway = (x, z, inset) => {
-    for (const w of cell.ways) {
-      if (!w.pts) continue;
-      const q = descOf(view, w), lim = q.hw - inset;
-      if (q.rb || lim <= 0) continue;
-      for (let i = 0; i < w.pts.length - 1; i++) {
-        const [x0, z0] = w.pts[i], [x1, z1] = w.pts[i + 1];
-        if (x < Math.min(x0, x1) - lim || x > Math.max(x0, x1) + lim || z < Math.min(z0, z1) - lim || z > Math.max(z0, z1) + lim) continue;
-        const dx = x1 - x0, dz = z1 - z0, L2 = dx * dx + dz * dz;
-        const u = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - x0) * dx + (z - z0) * dz) / L2)) : 0;
-        if ((x0 + dx * u - x) ** 2 + (z0 + dz * u - z) ** 2 < lim * lim) return true;
+  // The tile's way segments on a grid, each in the cells its box covers. The checks below ask whether
+  // any road comes within some reach of a point (a fillet's kerb, a parapet, a pier), and each used to
+  // scan every segment of every way in the tile for every point it tried: with the pier check, near
+  // half a second a tile in the flyover city. segsNear(x, z, extra, fn) calls fn(way, i) for each
+  // segment that can be within the widest half-width plus `extra` of the point, until fn says true.
+  const SEG_CELL = 16;
+  let segGrid = null, segHw = 0;
+  const segsNear = (x, z, extra, fn) => {
+    if (!segGrid) {
+      segGrid = new Map();
+      for (const w of cell.ways) {
+        if (!w.pts) continue;
+        segHw = Math.max(segHw, descOf(view, w).hw);
+        for (let i = 0; i < w.pts.length - 1; i++) {
+          const [x0, z0] = w.pts[i], [x1, z1] = w.pts[i + 1];
+          const cx1 = Math.floor(Math.max(x0, x1) / SEG_CELL), cz1 = Math.floor(Math.max(z0, z1) / SEG_CELL);
+          for (let cx = Math.floor(Math.min(x0, x1) / SEG_CELL); cx <= cx1; cx++) for (let cz = Math.floor(Math.min(z0, z1) / SEG_CELL); cz <= cz1; cz++) {
+            const k = `${cx},${cz}`;
+            let list = segGrid.get(k);
+            if (!list) segGrid.set(k, (list = []));
+            list.push(w, i);
+          }
+        }
       }
+    }
+    const R = Math.max(0, segHw + extra);
+    const cx1 = Math.floor((x + R) / SEG_CELL), cz1 = Math.floor((z + R) / SEG_CELL);
+    for (let cx = Math.floor((x - R) / SEG_CELL); cx <= cx1; cx++) for (let cz = Math.floor((z - R) / SEG_CELL); cz <= cz1; cz++) {
+      const list = segGrid.get(`${cx},${cz}`);
+      if (list) for (let k = 0; k < list.length; k += 2) if (fn(list[k], list[k + 1])) return true;
     }
     return false;
   };
+  /** is (x, z) within lim of segment i of way w? */
+  const nearSeg = (w, i, x, z, lim) => {
+    const [x0, z0] = w.pts[i], [x1, z1] = w.pts[i + 1];
+    if (x < Math.min(x0, x1) - lim || x > Math.max(x0, x1) + lim || z < Math.min(z0, z1) - lim || z > Math.max(z0, z1) + lim) return false;
+    const dx = x1 - x0, dz = z1 - z0, L2 = dx * dx + dz * dz;
+    const u = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - x0) * dx + (z - z0) * dz) / L2)) : 0;
+    return (x0 + dx * u - x) ** 2 + (z0 + dz * u - z) ** 2 < lim * lim;
+  };
+  /** is (x, z) inside a carriageway of this tile, `inset` m or more in from its edge? */
+  const onCarriageway = (x, z, inset) => segsNear(x, z, -inset, (w, i) => {
+    const q = descOf(view, w), lim = q.hw - inset;
+    return !q.rb && lim > 0 && nearSeg(w, i, x, z, lim);
+  });
   // a point inside a roundabout's circulating carriageway (the ring owns its own kerb + footways):
   // a junction fillet that sweeps in here would lay raised kerb and pavement across the lane
   const inRing = (x, z) => { const rbg = view.net?.rbGrid; if (!rbg) return false; for (const rb of rbg.near(x, z, 16)) if ((x - rb.x) ** 2 + (z - rb.z) ** 2 < (rb.r + 1) ** 2) return true; return false; };
@@ -1963,20 +2054,10 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
   // Bridges are drawn at grade for now, so a parapet or reservation barrier can lie across a road
   // that really passes under or over it: drop any such box that overlaps another way's carriageway.
   const crossesOtherWay = (c) => {
-    const ax = Math.sin(c.yaw), az = Math.cos(c.yaw);
-    for (const w of cell.ways) {
-      if (c.src.includes(w.id) || !w.pts) continue;
-      const q = descOf(view, w), lim = q.hw + c.w / 2 + 0.3;
-      for (let t = -c.d / 2; t <= c.d / 2 + 1e-6; t += Math.min(2, c.d / 2 || 1)) {
-        const x = c.cx + ax * t, z = c.cz + az * t;
-        for (let i = 0; i < w.pts.length - 1; i++) {
-          const [x0, z0] = w.pts[i], [x1, z1] = w.pts[i + 1];
-          if (x < Math.min(x0, x1) - lim || x > Math.max(x0, x1) + lim || z < Math.min(z0, z1) - lim || z > Math.max(z0, z1) + lim) continue;
-          const dx = x1 - x0, dz = z1 - z0, L2 = dx * dx + dz * dz;
-          const u = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - x0) * dx + (z - z0) * dz) / L2)) : 0;
-          if ((x0 + dx * u - x) ** 2 + (z0 + dz * u - z) ** 2 < lim * lim) return true;
-        }
-      }
+    const ax = Math.sin(c.yaw), az = Math.cos(c.yaw), reach = c.w / 2 + 0.3;
+    for (let t = -c.d / 2; t <= c.d / 2 + 1e-6; t += Math.min(2, c.d / 2 || 1)) {
+      const x = c.cx + ax * t, z = c.cz + az * t;
+      if (segsNear(x, z, reach, (w, i) => !c.src.includes(w.id) && nearSeg(w, i, x, z, descOf(view, w).hw + c.w / 2 + 0.3))) return true;
     }
     return false;
   };
@@ -2339,18 +2420,17 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
     // the car hits it.
     const PIER_GAP = 24, PIER_CLEAR = 3.5, PIER_T = 1.0;
     const roadUnderPier = (x, z, pierTop, selfId) => {
-      for (const w of cell.ways) {
-        if (!w.pts || w.id === selfId) continue;
+      // any road passing below/through this pier blocks placing a pier here
+      if (segsNear(x, z, KERB_W + PAVE_W + 1.8, (w, i) => {
+        if (w.id === selfId) return false;
         const dd = descOf(view, w), lim = dd.hw + (dd.pave ? KERB_W + PAVE_W : 0) + 1.8;
-        for (let i = 0; i < w.pts.length - 1; i++) {
-          const [x0, z0] = w.pts[i], [x1, z1] = w.pts[i + 1];
-          if (x < Math.min(x0, x1) - lim || x > Math.max(x0, x1) + lim || z < Math.min(z0, z1) - lim || z > Math.max(z0, z1) + lim) continue;
-          const dx = x1 - x0, dz = z1 - z0, L2 = dx * dx + dz * dz, u = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - x0) * dx + (z - z0) * dz) / L2)) : 0;
-          if ((x0 + dx * u - x) ** 2 + (z0 + dz * u - z) ** 2 > lim * lim) continue;
-          const wd = w.hasDeck || w.deckH ? view.net.deckAt(w, w.cum[i] + Math.sqrt(L2) * u) : 0;
-          if (wd <= pierTop + 0.5) return true; // any road passing below/through this pier blocks placing a pier here
-        }
-      }
+        const [x0, z0] = w.pts[i], [x1, z1] = w.pts[i + 1];
+        if (x < Math.min(x0, x1) - lim || x > Math.max(x0, x1) + lim || z < Math.min(z0, z1) - lim || z > Math.max(z0, z1) + lim) return false;
+        const dx = x1 - x0, dz = z1 - z0, L2 = dx * dx + dz * dz, u = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - x0) * dx + (z - z0) * dz) / L2)) : 0;
+        if ((x0 + dx * u - x) ** 2 + (z0 + dz * u - z) ** 2 > lim * lim) return false;
+        const wd = w.hasDeck || w.deckH ? view.net.deckAt(w, w.cum[i] + Math.sqrt(L2) * u) : 0;
+        return wd <= pierTop + 0.5;
+      })) return true;
       for (const rb of cell.rbs || []) {
         const d = Math.hypot(x - rb.x, z - rb.z);
         if (d < (rb.r || 15) + 2.5 && d > Math.max(0, (rb.island || 4) - 2.5)) {

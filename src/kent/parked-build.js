@@ -16,15 +16,33 @@ const lineMat = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.7
 /** offStreet(tile) -> [{ x, z, yaw, way }]: cars on drives and in car parks (scenery.js), drawn and
  *  made solid here with the rest. They are not in the catalogue: nothing on the road steers round them. */
 export function makeParkedBuilder({ net, buildCar, bodies, groundY = null, colliders: world = null, offStreet = null }) {
-  const protos = new Map(); // key -> [{ geometry, material }]
+  const protos = new Map(); // loft -> [{ geometry, material, isBlob, tint }]
   const specs = [];
   for (const b of bodies) for (const color of b.colors || [0x888888]) specs.push({ ...b, color });
+  // One body per loft, not per loft and colour: the paint is a vertex colour (models.js loftBody)
+  // under a white material, so the body is built in white and each car's colour goes on as an
+  // instance colour: the same pixels from a quarter of the meshes (some 2,000 across the built tiles
+  // of a town, now some 500; parked cars had been a quarter of the frame on a laptop).
   const proto = (k) => {
-    const spec = specs[k % specs.length], key = `${spec.loft}-${spec.color}`;
+    const spec = specs[k % specs.length], key = spec.loft;
     let p = protos.get(key);
     if (p) return p;
-    p = [];
+    const white = bodyParts({ ...spec, color: 0xffffff, accent: null });
+    const other = bodyParts({ ...spec, color: 0x204060, accent: null });
+    // a part whose vertex colours change with the paint is the paint: it takes the instance colour
+    if (white.length === other.length) {
+      white.forEach((w, i) => {
+        const a = w.geometry.attributes.color?.array, b = other[i].geometry.attributes.color?.array;
+        w.tint = !!(a && b && a.length === b.length && a.some((v, j) => Math.abs(v - b[j]) > 1e-4));
+      });
+    } else console.warn('parked: the two builds of a body differ; its cars are left white');
+    p = white;
+    for (const q of other) q.geometry.dispose();
     protos.set(key, p);
+    return p;
+  };
+  function bodyParts(spec) {
+    const p = [];
     try {
       const car = buildCar({ ...spec, parked: true });
       const root = car.root;
@@ -67,7 +85,8 @@ export function makeParkedBuilder({ net, buildCar, bodies, groundY = null, colli
       root.traverse((o) => { if (o.isMesh && o.geometry) o.geometry.dispose(); });
     } catch (e) { console.warn('parked: could not build a body', e); }
     return p;
-  };
+  }
+  const tintCol = new THREE.Color();
 
   return {
     name: 'parked',
@@ -81,8 +100,9 @@ export function makeParkedBuilder({ net, buildCar, bodies, groundY = null, colli
       const byProto = new Map();
       for (const c of cars) {
         const k = (Math.abs(Math.round(c.x * 7 + c.z * 13)) + c.way) % specs.length;
-        if (!byProto.has(k)) byProto.set(k, []);
-        byProto.get(k).push(c);
+        const loft = specs[k].loft;
+        if (!byProto.has(loft)) byProto.set(loft, { k, list: [] });
+        byProto.get(loft).list.push({ ...c, color: specs[k].color });
         const y0 = groundY ? groundY(c.x, c.z) : 0;
         colliders.push({ cx: c.x, cz: c.z, w: PARKED_W, d: PARKED_L, yaw: c.yaw, carOnly: false, minY: y0, maxY: y0 + 1.8 });
       }
@@ -119,9 +139,9 @@ export function makeParkedBuilder({ net, buildCar, bodies, groundY = null, colli
         lines.receiveShadow = true;
         group.add(lines);
       }
-      for (const [k, list] of byProto) {
+      for (const { k, list } of byProto.values()) {
         const parts = proto(k);
-        for (const { geometry, material, isBlob } of parts) {
+        for (const { geometry, material, isBlob, tint } of parts) {
           const im = new THREE.InstancedMesh(geometry, material, list.length);
           list.forEach((c, i) => {
             o.position.set(c.x, groundY ? groundY(c.x, c.z) : 0, c.z);
@@ -129,6 +149,7 @@ export function makeParkedBuilder({ net, buildCar, bodies, groundY = null, colli
             o.scale.setScalar(1);
             o.updateMatrix();
             im.setMatrixAt(i, o.matrix);
+            if (tint) im.setColorAt(i, tintCol.setHex(c.color));
           });
           im.castShadow = !isBlob;
           im.receiveShadow = !isBlob;

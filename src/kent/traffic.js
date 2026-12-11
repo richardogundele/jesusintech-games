@@ -62,6 +62,22 @@ const now = () => (typeof performance !== 'undefined' ? performance.now() : Date
 const len = (x, z) => Math.sqrt(x * x + z * z);
 const paveOk = (w) => !!w.pave && !w.rb && w.cls !== 'service' && !w.link && w.limit < 50;
 
+// A walker's skinned meshes come with culling off (their bind-pose bounds are no use once the bones
+// move), so every walker within PED_HIDE was drawn, behind the camera too: some fifty detailed
+// figures, a sixth of a frame on a laptop. A fixed ball round the body (1.4 m about the chest, wide
+// enough for a stride) lets three.js cull them like anything else.
+function cullAsPerson(root) {
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4(), rootInv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  root.traverse((o) => {
+    if (!o.isSkinnedMesh || o.frustumCulled) return;
+    const toMesh = inv.copy(o.matrixWorld).invert().multiply(root.matrixWorld);
+    const scale = new THREE.Matrix4().multiplyMatrices(rootInv, o.matrixWorld).getMaxScaleOnAxis() || 1;
+    o.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0).applyMatrix4(toMesh), 1.4 / scale);
+    o.frustumCulled = true;
+  });
+}
+
 // scratch frame for a point on a way (no allocation)
 const F = { x: 0, z: 0, dx: 1, dz: 0, i: 0 };
 function wayFrame(way, s, hint) {
@@ -1665,7 +1681,7 @@ export class KentTraffic {
   }
   #newPed() {
     const mesh = this.buildPedestrian ? this.buildPedestrian(this.pedPool.length + this.peds.length) : null;
-    if (mesh) { mesh.visible = false; this.scene.add(mesh); }
+    if (mesh) { mesh.visible = false; cullAsPerson(mesh); this.scene.add(mesh); }
     return { mesh, k: this.pedPool.length + this.peds.length, x: 0, z: 0, heading: 0, v: 1.3, speed: 0, way: null, i: 0, s: 0, dir: 1, side: 1, off: 4, offFar: 4, state: 'walk', rec: null, rec2: null, side2: 1, lastRec: null, plan: null, lat: 0, t: 0, inRoad: false, dead: false, onIsland: false, bounceT: -99 };
   }
 
