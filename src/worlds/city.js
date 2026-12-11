@@ -25,13 +25,14 @@ import { buildSeaShips } from '../kent/ships.js';
 import { SignalSystem } from '../kent/signals.js';
 import { KentTraffic } from '../kent/traffic.js';
 import { testCentreLayout } from '../kent/lesson-routes.js';
+import { districtName } from '../site-config.js';
 
 // main.js hands the house its hooks (toasts, the phone, quizzes) before the world is built
 let hooks = {};
 export function setCityHooks(h) { hooks = h; }
 
-/** a test centre's short name: "Manchester (West Didsbury)" -> "Manchester", "Herne Bay Multi-Purpose Test Centre" -> "Herne Bay" */
-export const centreName = (tc) => tc.name.replace(/\s*\(.*\)/, '').replace(/\s*(Multi-Purpose\s*)?(Driving\s*)?Test Centre$/i, '');
+/** a test centre's Driving City district name (fictional British districts, never claiming real home towns) */
+export const centreName = (tc) => districtName(tc.area, tc.name.replace(/\s*\(.*\)/, '').replace(/\s*(Multi-Purpose\s*)?(Driving\s*)?Test Centre$/i, ''));
 
 export function buildCity(renderer, { data }) {
   if (!data) throw new Error('Driving City data missing (public/assets/city/region.json: npm run city)');
@@ -82,7 +83,7 @@ export function buildCity(renderer, { data }) {
     let eye = null;
     if (L.bays.length) { const b = L.bays[L.bays.length - 1]; eye = { x: b.x, z: b.z, heading: b.heading }; }
     else if (L.hit) { const h = L.hit, off = h.way.halfW + 6; eye = { x: h.px - L.n[0] * off, z: h.pz - L.n[1] * off, heading: Math.atan2(h.dir[0], h.dir[1]) }; }
-    const sign = label(`${centreName(tc)} driving test centre`, { size: 1.3, sub: 'DVSA' });
+    const sign = label(`${centreName(tc)} driving test centre`, { size: 1.3, sub: 'Driving City' });
     sign.position.set(tc.x, heightAt(tc.x, tc.z) + 9, tc.z); scene.add(sign);
     // Herne Bay's car park has the parallel-parking space the parking practice ends in (the Kent lessons all start there)
     return { tc, area: tc.area, eye, parallel: tc.area === 'kent' && L.parallel ? L.parallel : null };
@@ -93,7 +94,7 @@ export function buildCity(renderer, { data }) {
   const landmarks = [
     { x: data.home.x, z: data.home.z, color: '#e8c77a', name: 'Home' },
     ...centres.map((c) => ({ x: c.tc.x, z: c.tc.z, color: '#c9f7a5', name: `${centreName(c.tc)} test centre` })),
-    ...areas.map((a) => ({ x: (a.box.minX + a.box.maxX) / 2, z: (a.box.minZ + a.box.maxZ) / 2, color: '#ffffff', name: a.name })),
+    ...areas.map((a) => ({ x: (a.box.minX + a.box.maxX) / 2, z: (a.box.minZ + a.box.maxZ) / 2, color: '#ffffff', name: districtName(a.id, a.name) })),
   ];
   const rbs = [...net.roundabouts.values()].map((rb) => ({ name: rb.id, x: rb.x, z: rb.z, lane: rb.laneRadius(1), outer: rb.r, sense: rb.sense }));
   /** the area a point is in (or nearest to): its id and name */
@@ -103,7 +104,7 @@ export function buildCity(renderer, { data }) {
       const dx = Math.max(a.box.minX - x, 0, x - a.box.maxX), dz = Math.max(a.box.minZ - z, 0, z - a.box.maxZ), d = Math.hypot(dx, dz);
       if (d < bd) { bd = d; best = a; }
     }
-    return best && { id: best.id, name: best.name, inside: bd === 0 };
+    return best && { id: best.id, name: districtName(best.id, best.name), inside: bd === 0 };
   };
 
   const player = { x: house.spawn.x, z: house.spawn.z, r: 0 };

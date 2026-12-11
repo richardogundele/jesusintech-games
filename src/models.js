@@ -1343,7 +1343,9 @@ export function buildCivilian(sel = 0) {
  * The built-in body (character.js) on the Soldier's skeleton and Idle/Walk/Run clips, the armour hidden.
  */
 export function buildCasual(look = DEFAULT_LOOK) {
-  const { scene, animations } = loadGltf('soldier');
+  const loaded = loadGltf('soldier');
+  if (!loaded) return null;
+  const { scene, animations } = loaded;
   const root = new THREE.Group();
   scene.rotation.y = Math.PI; // model faces -z; ours face +z
   root.add(scene);
@@ -1372,12 +1374,12 @@ export function buildCasual(look = DEFAULT_LOOK) {
 export function buildPlayer(look = DEFAULT_LOOK) {
   const root = new THREE.Group();
   const real = buildRocketboxSoldier();
-  const built = buildCasual(look);
+  const built = real ? null : buildCasual(look);
   if (real) root.add(real);
-  root.add(built);
+  if (built) root.add(built);
   root.add(blobShadow(0.9, 0.9, 0.45));
   const civs = new Map(); // everyday outfits (civilian avatars), each built the first time it's worn
-  let active = built;
+  let active = real || built;
   root.userData.setLook = (l) => {
     const o = l.outfit ?? DEFAULT_LOOK.outfit;
     let civ = null;
@@ -1386,13 +1388,13 @@ export function buildPlayer(look = DEFAULT_LOOK) {
       if (!civ && (civ = buildCivilian(o))) { civs.set(o, civ); root.add(civ); }
     }
     for (const c of civs.values()) c.visible = c === civ;
-    const useReal = !civ && !!real && o === 'Realistic soldier';
+    const useReal = !civ && !!real && (o === 'Realistic soldier' || !built);
     if (real) real.visible = useReal;
-    built.visible = !civ && !useReal;
+    if (built) built.visible = !civ && !useReal;
     active = civ || (useReal ? real : built);
-    if (active === built) built.userData.setLook(l);
+    if (built && active === built) built.userData.setLook(l);
   };
-  root.userData.animate = (speed, dt) => active.userData.animate(speed, dt);
+  root.userData.animate = (speed, dt) => active?.userData?.animate?.(speed, dt);
   root.userData.setLook(look);
   return root;
 }

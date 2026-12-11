@@ -14,7 +14,7 @@ const BASE = `${import.meta.env.BASE_URL}assets`; // the game lives at jesusinte
 // time staring at the title screen. Anything the game never names by hand lives in LAZY_* below
 // and is fetched when something asks for it (the dev labs), not before the Enter button lights up.
 const HDRIS = {
-  monaco: 'ph/hdri/kloofendal_48d_partly_cloudy_puresky_4k.hdr', // the sky every world uses
+  monaco: 'ph/hdri/kloofendal_48d_partly_cloudy_puresky_2k.hdr', // 2K HDRI: 5.2 MB instead of 20 MB, identical PMREM lighting
 };
 const LAZY_HDRIS = {
   dubai: 'ph/hdri/kloofendal_43d_clear_puresky_4k.hdr', // lab.html?sky=dubai only: 11 MB off the boot
@@ -35,7 +35,7 @@ const store = { hdri: {}, tex: {}, model: {}, gltf: {}, misc: {} };
 export const REAL_FERRARI = true;
 // Load the home fleet car models on boot (Draco/WebP compressed, ~2.7 MB total)
 const SF_CARS = ['revuelto', 'chiron', 'cullinan', 'g63'];
-const GLTFS = { ferrari: 'models/ferrari.glb', soldier: 'models/soldier.glb', cesiumman: 'models/cesiumman.glb', michelle: 'models/michelle.glb',
+const GLTFS = { ferrari: 'models/ferrari.glb', cesiumman: 'models/cesiumman.glb',
   ...Object.fromEntries(SF_CARS.map((k) => [`car_${k}`, `models/cars/${k}.glb`])) };
 let renderer = null;
 
@@ -89,7 +89,7 @@ export async function loadAll(r, onProgress = () => {}) {
   for (const name of TEXTURES) {
     const set = (store.tex[name] = {});
     for (const ch of ['diff', 'nor', 'arm']) {
-      jobs.push(withRetry(`${name}/${ch}`, () => texLoader.loadAsync(`${BASE}/ph/tex/${name}/${ch}.jpg`)).then((t) => {
+      jobs.push(withRetry(`${name}/${ch}`, () => texLoader.loadAsync(`${BASE}/ph/tex/${name}/${ch}.webp`)).then((t) => {
         t.wrapS = t.wrapT = THREE.RepeatWrapping;
         t.anisotropy = renderer.capabilities.getMaxAnisotropy();
         if (ch === 'diff') t.colorSpace = THREE.SRGBColorSpace;
@@ -262,9 +262,10 @@ export function modelSize(name) {
   return new THREE.Box3().setFromObject(store.model[name]).getSize(new THREE.Vector3());
 }
 
-/** A full glTF: { scene (fresh clone, skinning-safe), animations }. */
+/** A full glTF: { scene (fresh clone, skinning-safe), animations }, or null if not loaded. */
 export function gltf(name) {
   const g = store.gltf[name];
+  if (!g) return null;
   return { scene: cloneSkinned(g.scene), animations: g.animations };
 }
 export const misc = (k) => store.misc[k];

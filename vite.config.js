@@ -96,10 +96,55 @@ const stripSourceMaps = {
   },
 };
 
+// build only: drop unused dev-lab assets and legacy JPG duplicates from dist so deploys stay lean
+const LAB_MODELS = [
+  'island_tree_02', 'island_tree_03', 'shrub_02', 'shrub_04',
+  'coastal_cliff_01', 'coastal_cliff_02', 'mountainside',
+  'coast_rocks_01', 'coast_rocks_02', 'boulder_01',
+  'modern_arm_chair_01', 'sofa_03', 'modern_coffee_table_01', 'outdoor_table_chair_set_01',
+  'michelle', 'soldier',
+];
+const stripUnusedAssets = {
+  name: 'strip-unused-assets',
+  apply: 'build',
+  closeBundle() {
+    const remove = [
+      'assets/ph/hdri/kloofendal_48d_partly_cloudy_puresky_4k.hdr',
+      'assets/ph/hdri/kloofendal_43d_clear_puresky_4k.hdr',
+      'assets/ph/tex/granite_tile',
+      'assets/models/cars/polo.glb',
+      ...LAB_MODELS.map((m) => `assets/models/${m}.glb`),
+    ];
+    let bytes = 0;
+    const rm = (p) => {
+      if (!fs.existsSync(p)) return;
+      const st = fs.statSync(p);
+      if (st.isDirectory()) {
+        for (const e of fs.readdirSync(p)) rm(path.join(p, e));
+        fs.rmSync(p, { recursive: true, force: true });
+      } else {
+        bytes += st.size;
+        fs.rmSync(p, { force: true });
+      }
+    };
+    for (const rel of remove) rm(path.join(OUT, rel));
+    // Production loads .webp PBR textures; strip the legacy .jpg copies from dist
+    const texDir = path.join(OUT, 'assets/ph/tex');
+    if (fs.existsSync(texDir)) {
+      for (const name of fs.readdirSync(texDir)) {
+        const sub = path.join(texDir, name);
+        if (!fs.statSync(sub).isDirectory()) continue;
+        for (const f of fs.readdirSync(sub)) if (f.endsWith('.jpg')) rm(path.join(sub, f));
+      }
+    }
+    if (bytes) console.log(`  strip-unused-assets: trimmed ${(bytes / 1048576).toFixed(1)} MB of unused lab/legacy assets from dist`);
+  },
+};
+
 export default defineConfig(({ command, isPreview }) => ({
   // production is served from the root of games.jesusintech.com
   base: '/',
-  plugins: [shotSaver, fileInbox, stripSourceMaps],
+  plugins: [shotSaver, fileInbox, stripSourceMaps, stripUnusedAssets],
   build: {
     outDir: OUT,
     emptyOutDir: true,

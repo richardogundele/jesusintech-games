@@ -6,6 +6,7 @@ import { DL25_ROWS } from './dl25.js';
 import { LESSONS } from './lessons.js';
 import { GUIDES } from './guides.js';
 import { PARKED_ON } from './kent/parked.js';
+import { districtName } from './site-config.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -170,7 +171,7 @@ export class Phone {
     const trend = recent.length >= 4 ? (avg(b) < avg(a) - 0.5 ? 'Fewer driving faults lately: keep it up.' : avg(b) > avg(a) + 0.5 ? 'More driving faults lately: run a mock on the roads that catch you out.' : 'Steady.') : '';
     const rows = last.map((t) => {
       const d = new Date(t.at), when = Number.isNaN(d.getTime()) ? '' : `${d.getDate()}/${d.getMonth() + 1} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-      const centreLabel = esc(t.centreName || (t.centre === 'canterbury' ? 'Canterbury' : 'Herne Bay'));
+      const centreLabel = esc(districtName(t.centre, t.centreName || 'Driving City'));
       const m = Math.max(0, Number(t.minor) || 0), sr = Math.max(0, Number(t.serious) || 0), dg = Math.max(0, Number(t.dangerous) || 0);
       return `<div class="row"><div class="tick${t.passed ? '' : ' fail'}">${t.passed ? '✓' : '✕'}</div>
         <div class="grow"><div class="t">${centreLabel} · ${t.kind === 'real' ? 'driving test' : 'mock'} · ${t.trans === 'auto' ? 'automatic' : 'manual'}</div>

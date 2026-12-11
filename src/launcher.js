@@ -1,19 +1,17 @@
 // Game entrance Mode Hub: opens when clicking Start on the title screen (or Main menu from Pause).
-// Gives one-click access to Mock Tests, the Real Driving Test, Guided Skill Lessons, Free Drive,
-// the 12-Town Pass Tracker, Road Signs & Theory Quizzes, Study Guides, Controls, and About & Support.
+// One honest Driving City: pick Mock Test by road style/challenge, 1-click Real Test (examiner picks
+// the route), Guided Skill Lessons, Free Drive from the house (9 cars), Quizzes, Guides & About.
 import { state } from './state.js';
 import { LESSONS } from './lessons.js';
 import { GUIDES } from './guides.js';
 import { DL25_ROWS } from './dl25.js';
 import { PARKED_ON } from './kent/parked.js';
-import { CITY } from '../tools/driving-city.mjs';
 import { CARS, LEARNER, HOME_FLEET } from './catalog.js';
-import { SITE } from './site-config.js';
+import { SITE, MOCK_STYLES } from './site-config.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const TOWNS_ALPHA = [...CITY.areas].sort((a, b) => a.name.localeCompare(b.name));
 const DL25_LABEL = Object.fromEntries(DL25_ROWS.map(([k, l]) => [k, l]));
 
 // Map each DL25 row key to the most helpful practice drill/lesson
@@ -54,12 +52,18 @@ function weakSpotAction(rowKey, trans) {
   }
 }
 
+function resolveMockStyle(styleId) {
+  const s = MOCK_STYLES.find((m) => m.id === styleId);
+  if (!s || !s.areas) return 'any';
+  if (s.areas === 'whole') return 'whole';
+  return s.areas[Math.floor(Math.random() * s.areas.length)];
+}
+
 const ICONS = {
   mock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m9 14 2 2 4-4"/></svg>`,
   real: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>`,
   practice: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2"/></svg>`,
   freedrive: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.2"/><path d="M3.6 10h16.8M12 14.2V21"/></svg>`,
-  towns: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>`,
   signs: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.5 19.5a1 1 0 0 0 .87 1.5h17.26a1 1 0 0 0 .87-1.5L12 3z"/><path d="M12 9v4M12 17h.01"/></svg>`,
   quiz: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.7 1.2c0 1.6-2.2 2-2.2 3.3"/><path d="M12 17.5h.01"/></svg>`,
   guides: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`,
@@ -72,10 +76,9 @@ export class Launcher {
     this.hooks = hooks;
     this.el = $('launcher');
     this.body = $('launcher-body');
-    this.view = 'home'; // home | practice | towns | guides | about
+    this.view = 'home'; // home | practice | guides | about
     this.inGame = false;
-    this.mockCentre = 'any';
-    this.realCentre = 'any';
+    this.mockStyle = 'any';
     this.freeCar = 'foot';
     this.resetArmed = false;
     this.noticeText = '';
@@ -83,8 +86,7 @@ export class Launcher {
     this.el.addEventListener('change', (e) => {
       const sel = e.target.closest('select[data-pick]');
       if (!sel) return;
-      if (sel.dataset.pick === 'mock') this.mockCentre = sel.value;
-      if (sel.dataset.pick === 'real') this.realCentre = sel.value;
+      if (sel.dataset.pick === 'mock') this.mockStyle = sel.value;
       if (sel.dataset.pick === 'car') this.freeCar = sel.value;
     });
 
@@ -111,11 +113,11 @@ export class Launcher {
         return;
       }
       if (act === 'mock') {
-        this.hooks.startTest(id || this.mockCentre, 'mock');
+        this.hooks.startTest(resolveMockStyle(id || this.mockStyle), 'mock');
         return;
       }
       if (act === 'real') {
-        this.hooks.startTest(id || this.realCentre, 'real');
+        this.hooks.startTest('any', 'real');
         return;
       }
       if (act === 'freedrive') {
@@ -186,27 +188,6 @@ export class Launcher {
     return LESSONS.filter((l) => l.world === 'kent' && !l.mock && (!l.trans || l.trans === trans) && (!l.park || PARKED_ON));
   }
 
-  /** Per-town pass progress computed purely from local test history */
-  townStats() {
-    const map = {};
-    for (const a of CITY.areas) map[a.id] = { id: a.id, name: a.name, tries: 0, passes: 0, realPass: false, manualPass: false, bestMinor: null };
-    for (const t of state.uk.history || []) {
-      const id = t.centre === 'herne' ? 'kent' : t.centre;
-      const rec = map[id];
-      if (!rec) continue;
-      rec.tries += 1;
-      if (t.passed) {
-        rec.passes += 1;
-        if (t.kind === 'real') rec.realPass = true;
-        if (t.trans === 'manual') rec.manualPass = true;
-        const m = Math.max(0, Number(t.minor) || 0);
-        rec.bestMinor = rec.bestMinor == null ? m : Math.min(rec.bestMinor, m);
-      }
-    }
-    const passedCount = Object.values(map).filter((r) => r.passes > 0).length;
-    return { map, passedCount, total: CITY.areas.length };
-  }
-
   /** Most common DL25 fault row across recent tests */
   weakSpot() {
     const h = (state.uk.history || []).slice(-10);
@@ -223,18 +204,8 @@ export class Launcher {
     return { key: top[0], label: DL25_LABEL[top[0]] || top[0] };
   }
 
-  townOptions(selected, includeLong = false, tStats = null) {
-    const stats = tStats || this.townStats();
-    const opts = [
-      `<option value="any"${selected === 'any' ? ' selected' : ''}>Any UK town (random)</option>`,
-      ...(includeLong ? [`<option value="whole"${selected === 'whole' ? ' selected' : ''}>Long cross-city mock (~30 min)</option>`] : []),
-      ...TOWNS_ALPHA.map((t) => {
-        const r = stats.map[t.id];
-        const mark = r?.passes ? `✓ ${t.name} (best: ${r.bestMinor})` : t.name;
-        return `<option value="${esc(t.id)}"${selected === t.id ? ' selected' : ''}>${esc(mark)}</option>`;
-      }),
-    ];
-    return opts.join('');
+  mockStyleOptions(selected) {
+    return MOCK_STYLES.map((s) => `<option value="${esc(s.id)}"${selected === s.id ? ' selected' : ''}>${esc(s.label)}</option>`).join('');
   }
 
   carOptions(selected) {
@@ -257,7 +228,7 @@ export class Launcher {
     </div>`;
   }
 
-  smartBanner(trans, tStats) {
+  smartBanner(trans) {
     const h = state.uk.history || [];
     const doneLessons = Object.values(state.uk.lessons || {}).filter((x) => x?.tries > 0).length;
     const isNew = h.length === 0 && doneLessons === 0;
@@ -282,21 +253,20 @@ export class Launcher {
       const fix = weakSpotAction(weak.key, trans);
       return `<div class="launch-banner">
         <div class="lb-copy">
-          <strong>Focus area:</strong> Most common fault lately is <b>${esc(weak.label)}</b> · ${tStats.passedCount} of ${tStats.total} UK towns passed.
+          <strong>Focus area:</strong> Most common fault lately is <b>${esc(weak.label)}</b> · ${passed} of ${h.length} test${h.length === 1 ? '' : 's'} passed.
         </div>
         <div class="lb-actions">
           <button type="button" class="lb-btn gold" data-act="${fix.act}" data-id="${esc(fix.id)}">${esc(fix.label)}</button>
-          <button type="button" class="lb-btn" data-act="view" data-id="towns">Towns (${tStats.passedCount}/${tStats.total})</button>
         </div>
       </div>`;
     }
 
     return `<div class="launch-banner">
       <div class="lb-copy">
-        <strong>Your progress:</strong> ${h.length ? `${passed} of ${h.length} test${h.length === 1 ? '' : 's'} passed` : `${doneLessons} lesson${doneLessons === 1 ? '' : 's'} practised`} · <b>${tStats.passedCount} of ${tStats.total} UK towns</b> passed.
+        <strong>Your progress:</strong> ${h.length ? `${passed} of ${h.length} test${h.length === 1 ? '' : 's'} passed` : `${doneLessons} lesson${doneLessons === 1 ? '' : 's'} practised`} · ready for a full test?
       </div>
       <div class="lb-actions">
-        <button type="button" class="lb-btn" data-act="view" data-id="towns">12-town tracker &rarr;</button>
+        <button type="button" class="lb-btn gold" data-act="real">Take the real test</button>
       </div>
     </div>`;
   }
@@ -308,8 +278,6 @@ export class Launcher {
       : '';
     if (this.view === 'practice') {
       this.body.innerHTML = noticeHtml + this.renderPractice(trans);
-    } else if (this.view === 'towns') {
-      this.body.innerHTML = noticeHtml + this.renderTowns(trans);
     } else if (this.view === 'guides') {
       this.body.innerHTML = noticeHtml + this.renderGuides();
     } else if (this.view === 'about') {
@@ -324,9 +292,8 @@ export class Launcher {
     const uk = state.uk;
     const h = uk.history || [];
     const passed = h.filter((t) => t.passed).length;
-    const tStats = this.townStats();
     const lic = uk.licence === 'full' ? 'Full UK licence' : uk.licence === 'auto' ? 'Automatic licence' : 'Provisional licence';
-    const statusLine = h.length ? `${lic} · ${h.length} test${h.length === 1 ? '' : 's'} (${passed} passed)` : `${lic} · 12 real UK towns`;
+    const statusLine = h.length ? `${lic} · ${h.length} test${h.length === 1 ? '' : 's'} (${passed} passed)` : `${lic} · Driving City`;
     const lessons = this.lessonsFor(trans);
     const preview = lessons.slice(0, 3).map((l) => l.title.replace(/^Parking practice:\s*/i, ''));
     const more = Math.max(0, lessons.length - preview.length);
@@ -346,34 +313,34 @@ export class Launcher {
         </div>
       </div>
 
-      ${this.smartBanner(trans, tStats)}
+      ${this.smartBanner(trans)}
 
       <div class="launch-grid">
         <div class="launch-card featured">
           <div class="lc-top">
             <span class="lc-icon">${ICONS.mock}</span>
-            <span class="lc-badge gold">Recommended · ~15 min</span>
+            <span class="lc-badge gold">Recommended · Coached</span>
           </div>
           <h3>Take a mock test</h3>
-          <p>Real DVSA format with live coaching, junction hints, and a full DL25 fault debrief.</p>
+          <p>DVSA-style format with live coaching, junction hints, and a full DL25 fault debrief. Choose the road challenge you want to practise.</p>
           <div class="lc-foot">
-            <select class="lc-select" data-pick="mock" aria-label="Choose town for mock test">${this.townOptions(this.mockCentre, true, tStats)}</select>
+            <select class="lc-select" data-pick="mock" aria-label="Choose mock test road style">${this.mockStyleOptions(this.mockStyle)}</select>
             <button type="button" class="lc-cta primary" data-act="mock">Start mock</button>
           </div>
         </div>
 
-        <div class="launch-card">
+        <button type="button" class="launch-card clickable" data-act="real">
           <div class="lc-top">
             <span class="lc-icon">${ICONS.real}</span>
-            <span class="lc-badge">Exam · Strict</span>
+            <span class="lc-badge">Exam · ~15 min</span>
           </div>
           <h3>Take the real test</h3>
-          <p>Eyesight check, Tell Me / Show Me, silent examiner, no hints. 15 faults or fewer &amp; 0 serious to pass.</p>
+          <p>Eyesight check, Tell Me / Show Me, silent examiner, zero hints. 15 faults or fewer &amp; 0 serious to pass.</p>
           <div class="lc-foot">
-            <select class="lc-select" data-pick="real" aria-label="Choose town for real test">${this.townOptions(this.realCentre, false, tStats)}</select>
-            <button type="button" class="lc-cta" data-act="real">Start test</button>
+            <span class="lc-note">Examiner picks a fresh route each time</span>
+            <span class="lc-link">Start test &rarr;</span>
           </div>
-        </div>
+        </button>
 
         <button type="button" class="launch-card clickable" data-act="view" data-id="practice">
           <div class="lc-top">
@@ -397,7 +364,7 @@ export class Launcher {
             <span class="lc-badge">From the house · ${HOME_FLEET.length} cars</span>
           </div>
           <h3>Free drive around the city</h3>
-          <p>Start at your house with ${HOME_FLEET.length} cars parked outside. Pick a car and explore all 12 UK towns and the 70 mph Orbital Road.</p>
+          <p>Start at your house with ${HOME_FLEET.length} cars parked outside. Pick a car and explore Driving City and its 70 mph Orbital Road.</p>
           <div class="lc-foot">
             <select class="lc-select" data-pick="car" aria-label="Choose a car for free drive">${this.carOptions(this.freeCar)}</select>
             <button type="button" class="lc-cta" data-act="freedrive">Drive now</button>
@@ -408,7 +375,6 @@ export class Launcher {
       <div class="launch-extras">
         <span class="le-label">Study &amp; tools</span>
         <div class="le-pills">
-          <button type="button" class="le-pill" data-act="view" data-id="towns">${ICONS.towns}<span>Towns · ${tStats.passedCount}/${tStats.total}</span></button>
           <button type="button" class="le-pill" data-act="signs">${ICONS.signs}<span>Road signs</span></button>
           <button type="button" class="le-pill" data-act="testall">${ICONS.quiz}<span>Theory quiz</span></button>
           <button type="button" class="le-pill" data-act="view" data-id="guides">${ICONS.guides}<span>Study guides</span></button>
@@ -456,48 +422,6 @@ export class Launcher {
       </div>
       <p class="launch-sub">One skill at a time with your instructor beside you. Showing lessons for ${trans === 'manual' ? 'a manual' : 'an automatic'} car.</p>
       <div class="launch-lessons">${cards}</div>`;
-  }
-
-  renderTowns(trans) {
-    const stats = this.townStats();
-    const cards = CITY.areas.map((a) => {
-      const r = stats.map[a.id];
-      let medal = 'Not passed yet';
-      let tier = '';
-      if (r.passes > 0) {
-        if (r.bestMinor === 0) { medal = '★ Clean sheet · 0 faults'; tier = 'gold'; }
-        else if (r.bestMinor <= 5) { medal = `✓ Silver · ${r.bestMinor} fault${r.bestMinor === 1 ? '' : 's'}`; tier = 'silver'; }
-        else { medal = `✓ Passed · ${r.bestMinor} faults`; tier = 'bronze'; }
-      } else if (r.tries > 0) {
-        medal = `${r.tries} attempt${r.tries === 1 ? '' : 's'}`;
-        tier = 'tried';
-      }
-      return `<div class="town-card ${tier}">
-        <div class="tc-head">
-          <div class="tc-name">${esc(a.name)}</div>
-          ${r.manualPass ? '<span class="tc-tag">Manual</span>' : ''}
-        </div>
-        <div class="tc-status ${tier}">${esc(medal)}</div>
-        <div class="tc-actions">
-          <button type="button" class="tc-btn primary" data-act="mock" data-id="${esc(a.id)}">Mock</button>
-          <button type="button" class="tc-btn" data-act="real" data-id="${esc(a.id)}">Real test</button>
-        </div>
-      </div>`;
-    }).join('');
-
-    return `
-      <div class="launch-head">
-        <div class="launch-head-l">
-          <button type="button" class="launch-back" data-act="view" data-id="home">&larr; All modes</button>
-          <h2 id="launcher-title">UK Towns · ${stats.passedCount} of ${stats.total} passed</h2>
-        </div>
-        <div class="launch-head-r">
-          ${this.gearboxToggle(trans)}
-          ${this.inGame ? '<button type="button" class="launch-resume" data-act="resume">Resume</button>' : ''}
-        </div>
-      </div>
-      <p class="launch-sub">Pass a mock or real test in each town to fill your tracker. 0 faults earns a Clean Sheet star. Saved on this device only.</p>
-      <div class="town-grid">${cards}</div>`;
   }
 
   renderGuides() {
@@ -576,7 +500,7 @@ export class Launcher {
         <div class="about-card">
           <h4>Open data &amp; credits</h4>
           <ul class="about-credits">
-            <li><b>UK street layouts &amp; buildings:</b> Map data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> (ODbL 1.0).</li>
+            <li><b>UK-style road layouts:</b> Derived from OpenStreetMap data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> (ODbL 1.0), adapted into the fictional island of Driving City.</li>
             <li><b>UK traffic signs &amp; markings:</b> Crown copyright, reproduced under the <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/" target="_blank" rel="noopener noreferrer">Open Government Licence v3.0</a>.</li>
             <li><b>Skies, textures &amp; scenery:</b> <a href="https://polyhaven.com" target="_blank" rel="noopener noreferrer">Poly Haven</a> (CC0).</li>
             <li><b>Characters &amp; pedestrians:</b> Microsoft Rocketbox Avatar Library (MIT) &amp; Cesium Man (CC BY 4.0, Khronos / Cesium).</li>

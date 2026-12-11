@@ -13,7 +13,7 @@ import { buildCity, setCityHooks } from './worlds/city.js';
 import * as P from './progress.js';
 import { Phone } from './phone.js';
 import { Launcher } from './launcher.js';
-import { SITE } from './site-config.js';
+import { SITE, districtName } from './site-config.js';
 // Whitmore (uk) is no longer a place you can go: it stays built only so tools/lesson-check.mjs can
 // drive its fixture routes headless
 import { buildUK, lPlateTex, MPH } from './worlds/uk.js';
@@ -1413,7 +1413,7 @@ async function startTest(centre = 'any', seed = null, kind = 'mock') {
     else { const l = pairs[Math.floor(Math.random() * pairs.length)]; [ia, ib] = Math.random() < 0.5 ? [l.b, l.a] : [l.a, l.b]; }
     const A = w.areas.find((a) => a.id === ia), B = w.areas.find((a) => a.id === ib);
     const pool = wholeCityPool(w.net, w.net.testCentres.find((t) => t.area === ia), w.net.testCentres.find((t) => t.area === ib),
-      { idA: ia, idB: ib, boundsA: A.box, boundsB: B.box, timeK: REGIONS[ia]?.timeK, nameA: A.name, nameB: B.name });
+      { idA: ia, idB: ib, boundsA: A.box, boundsB: B.box, timeK: REGIONS[ia]?.timeK, nameA: districtName(ia, A.name), nameB: districtName(ib, B.name) });
     const gen = planTest(w, pool, linked ? seed : null);
     if (!gen.route) { hud.toast(`Couldn't plan a drive across the city (${gen.why}). Try again.`, 4000); return; }
     gen.meta.area = ia; // the town it starts in: where the eyesight car is parked, and where the car starts
@@ -1425,7 +1425,7 @@ async function startTest(centre = 'any', seed = null, kind = 'mock') {
   // the city); the rest are read off the map
   const pool = KENT_AREAS[centre] ? shiftedPool(KENT_AREAS[centre], [area.x, area.z], { key: centre, world: 'city', tc })
     : autoPool(w.net, tc, { key: centre, world: 'city', bounds: area.box, timeK: REGIONS[centre]?.timeK });
-  pool.name = area.name;
+  pool.name = districtName(centre, area.name);
   const gen = planTest(w, pool, seed);
   if (!gen.route) { hud.toast(`Couldn't plan a test route there (${gen.why}). Try again.`, 4000); return; }
   gen.signs = signsOnRoute(w.net, gen.route);
@@ -1609,7 +1609,7 @@ async function setUpLesson(id) {
     await warmTiles(st.x, st.z, autoQuiz ? 0 : 1500);
     lesson.waiting = false;
     if (!autoQuiz) { hud.show(true); await fade(0); }
-    const centreName = def.generated?.centreName || (centre === 'canterbury' ? 'Canterbury' : 'Herne Bay');
+    const centreName = def.generated?.centreName || districtName(centre, 'Driving City');
     const heading = def.mock ? `${centreName} driving test centre` : def.title;
     hud.toast(`${heading} · ${car.trans === 'manual' ? 'manual' : 'automatic'}. Z and X are the indicators, Q checks your mirrors.`, 4000);
   }

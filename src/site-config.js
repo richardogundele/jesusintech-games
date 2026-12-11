@@ -1,4 +1,4 @@
-// Central public-site copy & links so changing domain or foundation details is a one-file edit.
+// Central public-site copy, links, and fictional Driving City district names.
 export const SITE = {
   name: 'Driving City',
   supportLabel: 'Support the foundation',
@@ -8,3 +8,39 @@ export const SITE = {
   privacy: 'No account needed and nothing is stored on a server. Your gearbox choice, number plate, and mock test history stay only in this browser on your device.',
   disclaimer: 'Unofficial UK driving practice simulator. Not affiliated with or endorsed by the DVSA, and not a substitute for lessons with an Approved Driving Instructor (ADI).',
 };
+
+// Original British district names for Driving City's 12 road zones (avoids giving the false
+// impression that we mapped a player's exact real-life home city).
+export const DISTRICTS = {
+  liverpool: 'Northgate',
+  warrington: 'Westbridge',
+  manchester: 'Millbrook',
+  stoke: 'Ironford',
+  leeds: 'Highmoor',
+  coventry: 'Crossways',
+  birmingham: 'Kingsbridge',
+  canterbury: 'Oldminster',
+  london: 'Southgate',
+  guildford: 'Ashvale',
+  miltonkeynes: 'Roundway',
+  kent: 'Seabourne',
+  herne: 'Seabourne',
+};
+
+export function districtName(id, fallback = 'Driving City') {
+  if (!id) return fallback;
+  if (typeof id === 'string' && id.startsWith('whole:')) {
+    const [, a, b] = id.split(':');
+    if (a && b) return `${DISTRICTS[a] || a} to ${DISTRICTS[b] || b}`;
+  }
+  return DISTRICTS[id] || fallback;
+}
+
+// Honest road-style presets for Mock Tests (pick the driving challenge, not a fake real city)
+export const MOCK_STYLES = [
+  { id: 'any', label: 'Random route (~15 min)', areas: null },
+  { id: 'roundabouts', label: 'Roundabout-heavy (~15 min)', areas: ['miltonkeynes', 'canterbury', 'kent', 'coventry'] },
+  { id: 'urban', label: 'Busy junctions & lights (~15 min)', areas: ['london', 'manchester', 'birmingham', 'leeds'] },
+  { id: 'suburban', label: 'Suburban & fast roads (~15 min)', areas: ['guildford', 'liverpool', 'warrington', 'stoke'] },
+  { id: 'whole', label: 'Long cross-city mock (~30 min)', areas: 'whole' },
+];
