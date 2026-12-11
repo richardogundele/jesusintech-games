@@ -984,6 +984,12 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 .res-support a:hover { text-decoration: underline; }
 #result[data-theme="light"] .res-support { background: rgba(107, 68, 38, 0.08); border-color: rgba(107, 68, 38, 0.22); color: #3a2d20; }
 #result[data-theme="light"] .res-support a { color: #6b4426; }
+/* "What next" (next-step.js): under the fault count, above the sheet; its button sits in the footer */
+.res-next-why { margin: var(--sp-3) auto var(--sp-2); max-width: 400px; padding: 10px 14px; border-radius: var(--r-sm);
+  background: rgba(232, 199, 122, 0.1); border-left: 3px solid var(--gold); color: var(--text); text-align: left; line-height: 1.5; }
+.res-next-why b { display: block; margin-bottom: 2px; color: var(--gold); font-size: var(--fs-xs); letter-spacing: 0.08em; text-transform: uppercase; }
+#result[data-theme="light"] .res-next-why { background: rgba(107, 68, 38, 0.08); border-left-color: #6b4426; color: #3a2d20; }
+#result[data-theme="light"] .res-next-why b { color: #6b4426; }
 /* Continue pinned to the foot of the (scrolling) sheet. Plain on the short trial card; a solid toolbar on the sheet */
 .res-actions { position: sticky; bottom: 0; margin: var(--sp-4) calc(-1 * var(--sp-6)) calc(-1 * var(--sp-6)); padding: var(--sp-4) var(--sp-6); z-index: 2;
   display: flex; flex-wrap: wrap; gap: var(--sp-2); justify-content: center; align-items: center; }

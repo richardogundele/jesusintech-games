@@ -31,6 +31,7 @@ import { loadAll, updateCulling, loadRegion, misc } from './assets.js';
 import { createPipeline } from './render.js';
 import { Traffic } from './traffic.js';
 import { adviceFor } from './dl25.js';
+import { nextStep } from './next-step.js';
 import { correctionFor } from './coach.js';
 
 // ---------- renderer ----------
@@ -682,6 +683,7 @@ function showDriveResult(r, title = 'Drive report') {
     : '';
   $('res-sub').innerHTML = `driving fault${r.minor === 1 ? '' : 's'} · ${r.serious} serious · ${r.dangerous} dangerous · ${(r.dist / 1000).toFixed(1)} km driven${career}`;
   $('res-retry').classList.add('hidden');
+  showNext(null);
   $('result').querySelector('.modal').classList.remove('sheet');
   setResultExtras(`${SITE.name} · ${title} (${state.uk.trans === 'manual' ? 'Manual' : 'Automatic'})\n${r.passed ? 'PASSED' : 'NOT PASSED'} · ${r.minor} driving fault${r.minor === 1 ? '' : 's'} · ${r.serious} serious · ${r.dangerous} dangerous · ${(r.dist / 1000).toFixed(1)} km\nPractice free (no sign-up): ${location.origin}`);
   prevMode = 'foot';
@@ -691,6 +693,27 @@ function showDriveResult(r, title = 'Drive report') {
   $('result').classList.remove('hidden');
 }
 $('res-ok').onclick = closeResult;
+// "What next" on the result card (next-step.js): a line under the fault count saying what to do and why,
+// and the button in the footer that starts it. null (a free drive, an eyesight fail) hides both.
+let nextAct = null;
+function showNext(step) {
+  let btn = $('res-next');
+  if (!btn) {
+    btn = document.createElement('button'); btn.id = 'res-next'; btn.type = 'button'; btn.className = 'btn-primary';
+    btn.onclick = () => { const a = nextAct; if (!a) return; closeResult(); if (a.kind === 'lesson') startLesson(a.id); else startTest(a.centre, a.seed, a.kind); };
+    $('res-ok').before(btn);
+  }
+  nextAct = step?.action || null;
+  btn.textContent = step?.label || '';
+  btn.classList.toggle('hidden', !nextAct);
+  $('res-ok').className = nextAct ? 'btn-ghost' : 'btn-primary'; // one primary button: the next step when there is one
+  if (!step?.why) return;
+  const sub = $('res-sub'), box = document.createElement('div');
+  box.className = 'res-next-why';
+  box.innerHTML = `<b>What next</b>${esc(step.why)}`;
+  const sheet = sub.querySelector(':scope > div, :scope > table'); // under the "driving faults · serious · dangerous" line, above the sheet
+  if (sheet) sheet.before(box); else sub.append(box);
+}
 $('res-copy').onclick = async () => {
   if (!lastResultSummary) return;
   const btn = $('res-copy');
@@ -1257,6 +1280,7 @@ const lessonHooks = {
     const retry = $('res-retry');
     if (r.generated) { retry.dataset.retest = `${r.generated.centre}:${r.generated.seed}`; retry.classList.remove('hidden'); }
     else retry.classList.add('hidden');
+    showNext(nextStep(r, uk));
     $('res-time').textContent = `${r.counts.minor}`;
     $('res-sub').innerHTML = `driving fault${r.counts.minor === 1 ? '' : 's'} · ${r.counts.serious} serious · ${r.counts.dangerous} dangerous${sheetHtml(r)}`;
     $('result').querySelector('.modal').classList.toggle('sheet', !!(r.sheet && r.mock));
@@ -1564,6 +1588,7 @@ async function setUpLesson(id) {
       $('res-time').textContent = 'Eyesight';
       $('res-sub').innerHTML = `The plate was <b>${esc(world.plate)}</b>. You couldn't read the number plate, so the test can't go ahead. On the real test you'd get a second try with a different car.`;
       $('res-retry').classList.add('hidden');
+      showNext(null);
       $('result').querySelector('.modal').classList.remove('sheet');
       mode = 'result';
       $('result').dataset.theme = state.theme === 'dark' ? 'dark' : 'light';
