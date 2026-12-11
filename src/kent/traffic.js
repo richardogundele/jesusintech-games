@@ -134,6 +134,7 @@ export class KentTraffic {
     this.clock = (this.clock || 0) + dt; // simulation seconds, for collide()'s meetings
     const P = obstacle || camPos;
     if (P) { this.P.x = P.x; this.P.z = P.z; }
+    this.cam = camPos ? { x: camPos.x, z: camPos.z } : null; // where the player looks from, for #unseen
     // the player's car as the give-way rules see it: where it is going and how fast (from the last frame)
     const me = this.me;
     if (obstacle && dt > 0 && me.x != null) {
@@ -313,10 +314,16 @@ export class KentTraffic {
       }
     }
     // other cars: on my path ahead (follow), or crossing it ahead and getting there first (yield).
-    // A car caught in a ring of cars all waiting for each other for 25 s (a gridlock the rules
-    // above can't untie) squeezes past for a few seconds: in sight, a jam that never clears is worse.
+    // A ring of cars all waiting for each other for 25 s (a gridlock the rules above can't untie) is
+    // broken by taking one of them away where the player can't see it go (#unseen), or, after half a
+    // minute with all of them in sight, the one furthest from the camera. They used to squeeze
+    // through each other for five seconds instead: cars driving through cars, in plain view.
     const cars = this.cars, reach = (look + 6) * (look + 6);
-    if (A.ghost <= 0 && A.stopT > 25 && !A.held && A.blockId > 0 && this.#gridlocked(A)) { A.ghost = 5; this.stats.squeezed = (this.stats.squeezed || 0) + 1; }
+    if (A.stopT > 25 && !A.held && A.blockId > 0) {
+      const ring = this.#ring(A);
+      const out = ring && (ring.find((C) => this.#unseen(C)) || (A.stopT > 30 ? ring.reduce((a, b) => (this.#camD(b) > this.#camD(a) ? b : a)) : null));
+      if (out && !out.drop) { out.drop = true; this.stats.squeezed = (this.stats.squeezed || 0) + 1; }
+    }
     for (let b = 0; b < cars.length && !(A.ghost > 0); b++) {
       const B = cars[b]; if (B === A) continue;
       const dx = B.x - A.x, dz = B.z - A.z, d2 = dx * dx + dz * dz;
@@ -426,8 +433,14 @@ export class KentTraffic {
           // its own lane to turn into it lay on my left by my heading, and I pulled out to pass it,
           // across the road into it (Kent mock, Mickleburgh Hill: seeds 1, 8 and 11, a thousand frames each).
           const nextEv = A.ev[A.evI], clearAhead = !nextEv || nextEv.s - s > 40;
-          const lat = headOn && this.me.v < 0.3 && (this.me.stillT || 0) > 3 && clearAhead && d2 < 400 ? this.#pathLat(A, obstacle.x, obstacle.z, s, 25) : 0;
-          const start = lat > 0.3 && lat < room && !this.#queueAhead(A, 15) && this.#oppositeClear(A, 55);
+          // And a learner stopped AHEAD of me facing my way and pulled in towards the kerb (half a metre or
+          // more off my line: a learner waiting in the lane at lights or a junction is queued behind, not passed)
+          // is overtaken the same way once it has stood a while, where the road has a lane to pass in
+          // (two-way, or a one-way street with two lanes). Without this the car queued behind it and,
+          // after 25 s, drove through it.
+          const sameWay = box && A.fx * ofx + A.fz * ofz > 0.85 && al > (A.L + obstacle.L) / 2 - 1 && (this.me.stillT || 0) > 5 && this.#roomToPass();
+          const lat = (headOn || sameWay) && this.me.v < 0.3 && (this.me.stillT || 0) > 3 && clearAhead && d2 < 400 ? this.#pathLat(A, obstacle.x, obstacle.z, s, 25) : 0;
+          const start = lat > (sameWay ? 0.5 : 0.3) && lat < room && !this.#queueAhead(A, 15) && this.#oppositeClear(A, 55);
           // The move out is decided once, at the start, and held: recomputed from the live offset as
           // the cars moved, it ran away to three metres and more.
           if (start && !(A.passT > 0)) A.passOff = Math.max(-2.8, -(room - lat));
@@ -563,7 +576,7 @@ export class KentTraffic {
       // two stood door to door for the watchdog (London seed 1 on the A1). Behind the player's back
       // bumper is a queue; alongside it is not.
       const behindMe = obstacle.heading == null ? 0 : (A.x - obstacle.x) * Math.sin(obstacle.heading) + (A.z - obstacle.z) * Math.cos(obstacle.heading);
-      if (byMe && gMe < 8 && v < 0.3 && A.stopT > 25 && me.v < 0.3 && !A.held && obstacle.heading != null && (A.fx * Math.sin(obstacle.heading) + A.fz * Math.cos(obstacle.heading) < 0.5 || behindMe > -((obstacle.L || 4.2) / 2 + A.L / 2 - 1))) { A.ghost = 5; this.stats.squeezed = (this.stats.squeezed || 0) + 1; this.stats.squeezedMe = (this.stats.squeezedMe || 0) + 1; }
+      if (byMe && gMe < 8 && v < 0.3 && A.stopT > 25 && me.v < 0.3 && !A.held && obstacle.heading != null && (A.fx * Math.sin(obstacle.heading) + A.fz * Math.cos(obstacle.heading) < 0.5 || behindMe > -((obstacle.L || 4.2) / 2 + A.L / 2 - 1))) { if ((this.#unseen(A) || A.stopT > 40) && !A.drop) { A.drop = true; this.stats.squeezed = (this.stats.squeezed || 0) + 1; this.stats.squeezedMe = (this.stats.squeezedMe || 0) + 1; } } // (stuck behind the player with no way past: taken away out of sight, not driven through it)
     }
     for (let p = 0; p < this.peds.length; p++) {
       const q = this.peds[p]; if (!q.inRoad) continue;
@@ -1003,7 +1016,7 @@ export class KentTraffic {
       const jammed = A.stopT > 30 && A.noRoom && A.blockId && this.#byId(A.blockId)?.blockId === A.id; // nose to nose, no way back
       // a car that has reached the end of its route parks in the lane: in sight of the player it gets
       // a new destination (below); if that fails it goes after 20 s rather than block the road for good
-      if (d > DESPAWN || (d > UNSEEN && (end || A.stopT > STUCK || jammed)) || (A.s >= A.ps[A.n - 1] - 4 && A.stopT > 20)) {
+      if (A.drop || d > DESPAWN || (d > UNSEEN && (end || A.stopT > STUCK || jammed)) || (A.s >= A.ps[A.n - 1] - 4 && A.stopT > 20)) {
         if (!end && (A.stopT > STUCK || jammed) && d <= DESPAWN) this.stats.watchdog++;
         this.#despawn(i, d);
         continue;
@@ -1032,19 +1045,42 @@ export class KentTraffic {
     }
     return best ? best.layer || (best.bridge ? 1 : 0) : 0;
   }
-  /** am I in a ring of stopped cars each waiting for the next? (a queue ends at someone waiting at a line: not a gridlock) */
-  #gridlocked(A) {
+  /** the cars in a gridlock ring that A is part of, A first: stopped cars each waiting for the next;
+   *  null when A's queue leads somewhere that will clear (a queue ends at someone waiting at a line) */
+  #ring(A) {
+    const ring = [A];
     let B = A;
     for (let k = 0; k < 16; k++) {
       // on to the car it is giving way to, when it is standing at a give-way line for one (see #waitsOn)
       const id = B.held && B.busyBy > 0 ? B.busyBy : B.blockId > 0 ? B.blockId : 0;
       B = id ? this.#byId(id) : null;
-      if (!B || B.v > 0.3) return false;
-      if (B === A) return true;
-      if (B.blockedByMe && this.#meWaitsFor(A)) return true; // the ring runs through the player (see #meWaitsFor)
-      if (B.held && !(B.busyBy > 0)) return false; // at a light or a crossing: that changes by itself
+      if (!B || B.v > 0.3) return null;
+      if (B === A) return ring;
+      ring.push(B);
+      if (B.blockedByMe && this.#meWaitsFor(A)) return ring; // the ring runs through the player (see #meWaitsFor)
+      if (B.held && !(B.busyBy > 0)) return null; // at a light or a crossing: that changes by itself
     }
-    return false;
+    return null;
+  }
+  #camD(C) { const c = this.cam || this.P; return len(C.x - c.x, C.z - c.z); }
+  /**
+   * Out of the player's sight: far off, or outside a cone of about 70 degrees either side of where the
+   * camera looks (from the camera towards the player; the player's heading when they coincide, as in
+   * the headless lesson check). Where a stuck car can be taken away without anyone seeing it vanish.
+   */
+  #unseen(C) {
+    const c = this.cam || this.P, dx = C.x - c.x, dz = C.z - c.z, d = len(dx, dz);
+    if (d > 150) return true;
+    let fx = this.P.x - c.x, fz = this.P.z - c.z, f = len(fx, fz);
+    if (f < 1) { if (this.me.hx == null) return false; fx = this.me.hx; fz = this.me.hz; f = 1; }
+    return (dx * fx + dz * fz) / f < d * 0.34;
+  }
+  /** the player stands on a road with a lane to overtake in: two-way, or one-way with two lanes or more; not a roundabout */
+  #roomToPass() {
+    const me = this.me;
+    if (me.x == null || !this.net?.nearest) return false;
+    const h = this.net.nearest(me.x, me.z, 8), w = h?.way;
+    return !!w && !w.rb && (!w.oneway || (w.lanesF || 1) >= 2);
   }
   #despawn(i, d) {
     const A = this.cars[i];
@@ -1120,7 +1156,7 @@ export class KentTraffic {
       // start at a speed that can still stop for the first line on the route (lights, a give-way)
       const first = A.ev.length ? A.ev[0].s - A.L / 2 : Infinity;
       A.v = Math.min(A.vcap[0] * 0.9, Math.sqrt(2 * STOP_BRAKE * Math.max(0, first - 3))); A.stun = 0; A.stopT = 0; A.extTried = false; A.lastGroup = null; A.lastGroupS = -1e9;
-      A.held = false; A.freeD = Infinity; A.minorNode = 0; A.minorNode2 = 0; A.nudge = 0; A.nudgeT = 0; A.blockId = 0; A.bumpId = 0; A.blockedByMe = false; A.backUp = 0; A.noRoom = false; A.ghost = 0; A.passT = 0; A.passOff = 0;
+      A.held = false; A.freeD = Infinity; A.minorNode = 0; A.minorNode2 = 0; A.nudge = 0; A.nudgeT = 0; A.blockId = 0; A.bumpId = 0; A.blockedByMe = false; A.backUp = 0; A.noRoom = false; A.ghost = 0; A.drop = false; A.passT = 0; A.passOff = 0;
       this.#move(A, 0);
       this.cars.push(A);
       this.stats.spawned++;
