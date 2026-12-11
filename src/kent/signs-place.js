@@ -201,28 +201,57 @@ function makePlan(net, view) {
     }
     return inside;
   };
-  /** true when (x, z) is off every road surface (with 0.4 m to spare) and outside buildings */
-  function clear(x, z) {
+  /** true when (x, z) is off every road surface (with `margin` m to spare) and outside buildings */
+  function clear(x, z, margin = 0.4) {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
     for (const { way, i } of net.grid.near(x, z, 25)) {
       if (way.rb) continue; // ring ways: the annulus test below
       const a = way.pts[i], b = way.pts[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz;
       const t = L2 > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2)) : 0;
-      if (hypot(x - a[0] - dx * t, z - a[1] - dz * t) < hwNear(way, x, z) + 0.4) return false;
+      if (hypot(x - a[0] - dx * t, z - a[1] - dz * t) < hwNear(way, x, z) + margin) return false;
     }
     for (const rb of net.rbGrid.near(x, z, 1)) {
       const d = hypot(x - rb.x, z - rb.z), inner = rb.r - rb.lanes * rb.laneW;
-      if (d > inner - 0.4 && d < rb.r + 0.4) return false;
+      if (d > inner - margin && d < rb.r + margin) return false;
     }
     for (const info of juncGrid.near(x, z, 1)) {
-      if (hypot(x - info.x, z - info.z) < info.R + 0.4) return false;
-      for (const f of info.fillets) if (inTri(x, z, f.C, f.TA, f.TB) && hypot(x - f.O[0], z - f.O[1]) > f.rf - 0.4) return false;
+      if (hypot(x - info.x, z - info.z) < info.R + margin) return false;
+      for (const f of info.fillets) if (inTri(x, z, f.C, f.TA, f.TB) && hypot(x - f.O[0], z - f.O[1]) > f.rf - margin) return false;
     }
     for (const b of net.buildingsNear(x, z, 12)) {
       const [x0, z0, x1, z1] = b.box;
       if (x >= x0 && x <= x1 && z >= z0 && z <= z1 && inPoly(x, z, b.pts)) return false;
     }
     return true;
+  }
+  /** true when (x, z) sits squeezed inside a tight corner/triangle within `pad` m of another road's carriageway */
+  function pinchedByOtherWay(x, z, ownWayId, pad = 1.45) {
+    for (const { way, i } of net.grid.near(x, z, 20)) {
+      if (way.id === ownWayId || way.rb) continue;
+      const a = way.pts[i], b = way.pts[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz;
+      const t = L2 > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2)) : 0;
+      if (hypot(x - a[0] - dx * t, z - a[1] - dz * t) < hwNear(way, x, z) + pad) return true;
+    }
+    return false;
+  }
+  /** if arc length s on `way` falls inside a junction mouth (bell-mouth paveCut / swept turning area), return the safe arc length just outside it */
+  function junctionMouthEscape(way, s) {
+    for (const endIdx of [0, way.nodes.length - 1]) {
+      const nid = way.nodes[endIdx];
+      if (!nid) continue;
+      const node = net.nodes.get(nid);
+      if (!node || node.rb || node.ways.length < 2) continue;
+      const info = nodeInfo(view, nid);
+      if (info.kind !== 'junction') continue;
+      const dir = endIdx === 0 ? 1 : -1;
+      const ra = info.arms.find((x) => x.way === way && x.dir === dir);
+      if (!ra) continue;
+      const cut = Math.max(ra.paveCut?.[1] || 0, ra.paveCut?.[-1] || 0, (ra.lineDist || ra.hw || 4) + 1.8, info.R + 1.8);
+      const endS = way.cum[endIdx];
+      const dist = Math.abs(s - endS);
+      if (dist < cut) return endS + dir * (cut + 0.8);
+    }
+    return null;
   }
   /** a post just outside a bell-mouth kerb arc instead of on the asphalt inside it */
   function offFillet(x, z, extra) {
@@ -321,7 +350,7 @@ function makePlan(net, view) {
     const front = inLegal ? speedFace(1, way, backWay) : null;
     let back = outLegal && backWay && signable(backWay) ? speedFace(-1, backWay, way) : null;
     if (back && front && front.sign === 'zone_20') back = null;
-    if (!back && front && front.sign === 'zone_20' && outLegal) back = face(-1, { sign: 'zone_20_end_675A' });
+    if (!back && front && front.sign === 'zone_20' && outLegal) back = face(-1, { sign: backWay?.nsl ? 'zone_20_end_675B' : 'zone_20_end_675A' });
     const sides = way.oneway ? [inLegal ? 1 : -1] : [1, -1];
     for (const side of sides) {
       const faces = [front, back].filter(Boolean);
@@ -456,6 +485,14 @@ function makePlan(net, view) {
         const tx = -dir * f.tx, tz = -dir * f.tz;
         add('bollard', 9, { x: f.x, z: f.z, tx, tz, yaw: Math.atan2(tx, tz), wayId: way.id, wside: 0 }, [face(1, { sign: 'keep_left_bollard', band: b })], { tag: 'keep_left_bollard', exempt: true });
       }
+      // 606 keep-left arrow on large roundabout central islands facing each entry
+      if (rb.r >= 13 && (rb.island ?? 0) >= 5) {
+        const ang = (arm.bearing - 90) * DEG;
+        const rIn = Math.max(2, rb.island - 1.2);
+        const ix = rb.x + Math.cos(ang) * rIn, iz = rb.z + Math.sin(ang) * rIn;
+        const tx = -Math.cos(ang), tz = -Math.sin(ang); // traffic approaching from this arm faces inward toward the island centre
+        add('rb_island', 7, { x: ix, z: iz, tx, tz, yaw: Math.atan2(tx, tz), wayId: way.id, wside: 0 }, [face(1, { sign: 'roundabout_island_turn_left', band: b })], { tag: 'roundabout_island_turn_left', exempt: true, lower: 1.2 });
+      }
     }
   }
   /** map ADS spec, built when the tile is: destinations need a graph search */
@@ -508,6 +545,7 @@ function makePlan(net, view) {
       const span = Math.min(w.len, s + 15) - Math.max(0, s - 15);
       rad.push({ s, turn, R: Math.abs(turn) > 0.5 ? span / (Math.abs(turn) * DEG) : Infinity });
     }
+    const bends = [];
     for (let k = 0; k < rad.length;) {
       if (rad[k].R >= 80) { k++; continue; }
       const sign = Math.sign(rad[k].turn); let j = k, min = rad[k];
@@ -518,16 +556,28 @@ function makePlan(net, view) {
       if (Math.abs(total) < 35) continue; // a kink, not a bend
       // a junction inside the bend makes it a junction to sign, not a bend
       if (w.nodes.some((nid, i) => nid && net.nodes.get(nid)?.ways.length > 1 && w.cum[i] > sA - 20 && w.cum[i] < sB + 20 && i > 0 && i < w.nodes.length - 1)) continue;
-      const b = bandW(w), warn = { 40: 60, 50: 80, 60: 100, 70: 120 }[b] || 60;
+      bends.push({ sA, sB, sign, min });
+    }
+    const b = bandW(w), warn = { 40: 60, 50: 80, 60: 100, 70: 120 }[b] || 60;
+    for (let bi = 0; bi < bends.length; bi++) {
+      const cur = bends[bi];
       for (const tdir of [1, -1]) {
         if (!legalTravel(w, tdir)) continue;
-        const turnDir = sign * tdir > 0 ? 'right' : 'left';
-        const sEntry = tdir > 0 ? sA : sB;
-        const r = along(w, sEntry, -tdir, warn, -1);
-        if (r) add('bend', 5, site(r.way, r.s, -r.dir, 1), [face(1, { sign: `bend_${turnDir}`, band: b })], { tag: 'bend' });
-        if (min.R < 50) { // chevrons on the outside of a sharp bend (the far side for a left-hander), facing the driver
+        const next = bends[bi + tdir];
+        const prev = bends[bi - tdir];
+        // if the bend just before this one already signed us as a double bend, skip a second warning triangle
+        const coveredByPrev = prev && prev.sign !== cur.sign && (tdir > 0 ? cur.sA - prev.sB : prev.sA - cur.sB) < 120;
+        const isDouble = next && next.sign !== cur.sign && (tdir > 0 ? next.sA - cur.sB : cur.sA - next.sB) < 120;
+        const turnDir = cur.sign * tdir > 0 ? 'right' : 'left';
+        const sEntry = tdir > 0 ? cur.sA : cur.sB;
+        if (!coveredByPrev) {
+          const r = along(w, sEntry, -tdir, warn, -1);
+          const signId = isDouble ? (turnDir === 'right' ? 'double_bend_right' : 'double_bend') : `bend_${turnDir}`;
+          if (r) add('bend', 5, site(r.way, r.s, -r.dir, 1), [face(1, { sign: signId, band: b })], { tag: signId });
+        }
+        if (cur.min.R < 50) { // chevrons on the outside of a sharp bend (the far side for a left-hander), facing the driver
           const h = signSize('chevron_board', b), modules = b === '40' ? 2 : 3;
-          const spots = sB - sA > 40 ? [min.s - tdir * 12, min.s + tdir * 12] : [min.s];
+          const spots = cur.sB - cur.sA > 40 ? [cur.min.s - tdir * 12, cur.min.s + tdir * 12] : [cur.min.s];
           for (const s of spots) {
             add('chevron', 6, site(w, s, tdir, turnDir === 'left' ? -1 : 1), [face(1, { sign: 'chevron_board', band: b, size: h, opts: { modules, dir: turnDir, height: h } })], { tag: 'chevron_board', lower: 1.0, mergeKey: `chev${h}${modules}` });
           }
@@ -564,23 +614,47 @@ function makePlan(net, view) {
         const hw = ws > 0 ? f.hwL : f.hwR, x = f.x + f.nx * ws * (hw + 0.6), z = f.z + f.nz * ws * (hw + 0.6);
         if (clear(x, z)) add('beacon', 9, { x, z, tx: f.tx, tz: f.tz, yaw: Math.atan2(f.tx, f.tz), wayId: way.id, wside: ws }, [], { tag: 'belisha', exempt: true });
       }
+      // 544 Zebra crossing ahead warning triangle on each legal approach
+      const b = bandW(way), dist = (way.limit || 30) >= 40 ? 60 : 40;
+      for (const tdir of [1, -1]) {
+        if (!legalTravel(way, tdir)) continue;
+        const r = along(way, c.s, -tdir, dist, -1);
+        if (r) add('zebra_ahead', 5, site(r.way, r.s, -r.dir, 1), [face(1, { sign: 'zebra_crossing_ahead', band: b })], { tag: 'zebra_crossing_ahead' });
+      }
     } else if (SIGNAL_CROSSINGS.has(c.type)) {
       if (c.node) crossingNodes.add(c.node);
       const group = `x-${c.node || Math.round(c.x) + ':' + Math.round(c.z)}`;
+      const limit = way.nsl ? 60 : (way.limit || 30);
       for (const tdir of [1, -1]) {
         if (!legalTravel(way, tdir)) continue;
-        add('head', 9, siteKerb(way, c.s - tdir * 3.5, tdir), [], { tag: 'signal_head', exempt: true, group, node: c.node || null, hkind: 'crossing' });
+        if (limit >= 40) {
+          const r = along(way, c.s, -tdir, limit >= 50 ? 90 : 60, -1);
+          if (r) add('signals_ahead', 5, site(r.way, r.s, -r.dir, 1), [face(1, { sign: 'traffic_signals_ahead', band: bandW(way) })], { tag: 'traffic_signals_ahead' });
+        }
+        let sPole = c.s - tdir * 3.5;
+        const safeS = junctionMouthEscape(way, sPole);
+        if (safeS != null) {
+          // Never plant a crossing pole inside a junction's turning corner / bell mouth: slide it just clear if close to the crossing, else omit it
+          if (safeS > 0.5 && safeS < way.len - 0.5 && Math.abs(safeS - c.s) <= 5.5) sPole = safeS;
+          else continue;
+        }
+        add('head', 9, siteKerb(way, sPole, tdir), [], { tag: 'signal_head', exempt: true, group, node: c.node || null, hkind: 'crossing' });
       }
     }
   }
-  /** a site at the kerb (0.6 m outside the edge, on the footway if any) for heads */
+  /** a site set back cleanly on the pavement (0.9 m outside the carriageway edge, never inside a bell mouth or tight corner) for signal heads */
   function siteKerb(way, s, tdir) {
     s = Math.max(0.5, Math.min(way.len - 0.5, s));
     const f = frameNear(way, s), hw = tdir > 0 ? f.hwL : f.hwR, ox = f.nx * tdir, oz = f.nz * tdir;
     const tx = f.tx * tdir, tz = f.tz * tdir;
-    for (const push of [0, 1, 2]) {
-      const x = f.x + ox * (hw + 0.6 + push), z = f.z + oz * (hw + 0.6 + push);
-      if (clear(x, z)) return { x, z, ox, oz, tx, tz, yaw: Math.atan2(tx, tz), wayId: way.id, wside: tdir };
+    const deck = way.hasDeck && net.deckAt ? net.deckAt(way, s) : 0;
+    const at = (x, z) => ({ x, z, ox, oz, tx, tz, yaw: Math.atan2(tx, tz), wayId: way.id, wside: tdir, deck });
+    const x0 = f.x + ox * (hw + 0.9), z0 = f.z + oz * (hw + 0.9);
+    const moved = offFillet(x0, z0, 0.9);
+    if (moved && clear(moved[0], moved[1], 0.85) && !pinchedByOtherWay(moved[0], moved[1], way.id)) return at(moved[0], moved[1]);
+    for (const push of [0, 0.6, 1.2, 1.8]) {
+      const x = f.x + ox * (hw + 0.9 + push), z = f.z + oz * (hw + 0.9 + push);
+      if (clear(x, z, 0.85) && !pinchedByOtherWay(x, z, way.id)) return at(x, z);
     }
     return null;
   }
@@ -591,8 +665,190 @@ function makePlan(net, view) {
     for (const a of node.arms()) {
       if (a.way.rb || !legalTravel(a.way, -a.dir)) continue;
       const ra = info?.arms.find((x) => x.way === a.way && x.dir === a.dir);
-      const t = info && info.kind === 'junction' ? (ra?.lineDist || ra?.hw || 4) + 1.5 : 1.5;
+      const cut = ra ? Math.max(ra.paveCut?.[1] || 0, ra.paveCut?.[-1] || 0) : 0;
+      const t = info && info.kind === 'junction' ? Math.max((ra?.lineDist || ra?.hw || 4) + 1.5, Math.min(a.way.len - 1, cut + 0.8)) : 1.5;
       add('head', 9, siteKerb(a.way, a.way.cum[a.idx] + a.dir * t, -a.dir), [], { tag: 'signal_head', exempt: true, group, node: node.id, hkind: 'junction' });
+      // 543 Traffic signals ahead on faster approaches (>= 40 mph or rural)
+      const lim = a.way.nsl ? 60 : (a.way.limit || 30);
+      if (lim >= 40 || !D(a.way).pave) {
+        const dist = lim >= 60 ? 140 : lim >= 50 ? 100 : 65;
+        add('signals_ahead', 6, before(a.way, a.idx, a.dir, dist), [face(1, { sign: 'traffic_signals_ahead', band: bandW(a.way) })], { tag: 'traffic_signals_ahead' });
+      }
+    }
+  }
+
+  // ---------- road humps (557.1) from calming data ----------
+  const humpsByWay = new Map();
+  for (const h of net.data.calming || []) {
+    if (!h.way) continue;
+    let a = humpsByWay.get(h.way);
+    if (!a) humpsByWay.set(h.way, (a = []));
+    a.push(h.s);
+  }
+  for (const [wid, ss] of humpsByWay) {
+    const way = net.ways.get(wid);
+    if (!way || way.rb || way.len < 20) continue;
+    ss.sort((a, b) => a - b);
+    const b = bandW(way);
+    if (legalTravel(way, 1)) {
+      const r = along(way, ss[0], -1, 25, -1);
+      if (r) add('humps', 5, site(r.way, r.s, -r.dir, 1), [face(1, { sign: 'road_humps', band: b })], { tag: 'road_humps' });
+    }
+    if (legalTravel(way, -1)) {
+      const r = along(way, ss[ss.length - 1], 1, 25, -1);
+      if (r) add('humps', 5, site(r.way, r.s, -r.dir, 1), [face(1, { sign: 'road_humps', band: b })], { tag: 'road_humps' });
+    }
+  }
+
+  // ---------- schools (545) from school/kindergarten landmarks ----------
+  for (const lm of net.landmarks || []) {
+    if (lm.cat !== 'school' && lm.cat !== 'kindergarten') continue;
+    const hit = net.nearest(lm.x, lm.z, 38);
+    if (!hit || hit.way.rb || hit.way.link || hit.way.dual || (hit.way.limit || 30) > 40) continue;
+    const w = hit.way, b = bandW(w);
+    for (const tdir of [1, -1]) {
+      if (!legalTravel(w, tdir)) continue;
+      const r = along(w, hit.s, -tdir, 45, -1);
+      if (r) add('school', 6, site(r.way, r.s, -r.dir, 1), [face(1, { sign: 'school_children', band: b })], { tag: 'school_children' });
+    }
+  }
+
+  // ---------- railway level crossings (770 / 771) ----------
+  for (const lc of net.data.levelCrossings || []) {
+    const way = lc.way ? net.ways.get(lc.way) : null;
+    const node = lc.node ? net.nodes.get(lc.node) : null;
+    const signId = lc.barrier && lc.barrier !== 'no' ? 'level_crossing_barrier' : 'level_crossing_no_barrier';
+    if (node) {
+      for (const a of node.arms()) {
+        if (a.way.rb || !legalTravel(a.way, -a.dir)) continue;
+        const lim = a.way.nsl ? 60 : (a.way.limit || 30);
+        const dist = lim >= 50 ? 110 : 60;
+        add('level_crossing', 7, before(a.way, a.idx, a.dir, dist), [face(1, { sign: signId, band: bandW(a.way) })], { tag: signId });
+      }
+    } else if (way && !way.rb) {
+      const s = net.sAlong(way, lc.x, lc.z);
+      for (const tdir of [1, -1]) {
+        if (!legalTravel(way, tdir)) continue;
+        const r = along(way, s, -tdir, 60, -1);
+        if (r) add('level_crossing', 7, site(r.way, r.s, -r.dir, 1), [face(1, { sign: signId, band: bandW(way) })], { tag: signId });
+      }
+    }
+  }
+
+  // ---------- junction warnings (crossroads, T-junction, side road, give way ahead) & one-way turn signs ----------
+  for (const node of net.nodes.values()) {
+    if (node.rb || node.mini || node.ways.length < 2) continue;
+    const arms = node.arms().filter((a) => !a.way.rb);
+    if (arms.length < 2) continue;
+    // Two-way traffic ahead (521) when exiting a one-way town street directly onto a two-way road
+    if (arms.length === 2) {
+      const [A, B] = arms;
+      if (A.way !== B.way) {
+        for (const [inA, outA] of [[A, B], [B, A]]) {
+          if (inA.way.oneway && !inA.way.dual && !inA.way.link && inA.dir === -1 && !outA.way.oneway && !outA.way.link && !NO_SIGNS.has(outA.way.cls)) {
+            add('two_way', 6, site(outA.way, outA.way.cum[outA.idx] + outA.dir * 5, outA.dir, 1), [face(1, { sign: 'two_way_traffic', band: bandW(outA.way) })], { tag: 'two_way_traffic' });
+          }
+          // Road narrows (516 / 517) where a road drops width/lanes cleanly between segments
+          if (legalTravel(inA.way, -inA.dir) && legalTravel(outA.way, outA.dir) && !inA.way.link && !outA.way.link && !inA.way.dual) {
+            const dropW = inA.way.width - outA.way.width;
+            if (dropW >= 2.2 && inA.way.len >= 40) {
+              const lim = inA.way.nsl ? 60 : (inA.way.limit || 30);
+              const dist = lim >= 50 ? 90 : 45;
+              const signId = inA.way.oneway ? 'road_narrows_right' : 'road_narrows_both';
+              add('narrows', 5, before(inA.way, inA.idx, inA.dir, dist), [face(1, { sign: signId, band: bandW(inA.way) })], { tag: signId });
+            }
+          }
+        }
+      }
+      continue;
+    }
+    const info = nodeInfo(view, node.id);
+    if (info.kind !== 'junction') continue;
+    // Mandatory / prohibitory turn signs where one-way streets restrict directions
+    const hasOnewayArm = arms.some((a) => a.way.oneway && !a.way.dual && !a.way.link && ONE_WAY_CLS.has(a.way.cls));
+    if (hasOnewayArm) {
+      for (const inA of arms) {
+        if (!legalTravel(inA.way, -inA.dir) || inA.way.link) continue;
+        const inH = (inA.bearing + 180) % 360;
+        const others = arms.filter((a) => a !== inA);
+        const legalOut = others.filter((a) => legalTravel(a.way, a.dir));
+        const blockedOut = others.filter((a) => !legalTravel(a.way, a.dir) && a.way.oneway);
+        if (!blockedOut.length) continue;
+        const b = bandW(inA.way);
+        const ra = info.arms.find((x) => x.way === inA.way && x.dir === inA.dir);
+        const t = Math.min(inA.way.len - 2, Math.max((ra?.lineDist || 4) + 5, 10));
+        if (legalOut.length === 1) {
+          const turn = norm180(legalOut[0].bearing - inH);
+          const signId = Math.abs(turn) <= 35 ? 'ahead_only' : turn < 0 ? 'turn_left' : 'turn_right';
+          add('mandatory', 8, site(inA.way, inA.way.cum[inA.idx] + inA.dir * t, -inA.dir, 1), [face(1, { sign: signId, band: b })], { tag: signId });
+        } else {
+          for (const bl of blockedOut) {
+            const turn = norm180(bl.bearing - inH);
+            if (turn < -45 && turn > -145) add('prohib', 8, site(inA.way, inA.way.cum[inA.idx] + inA.dir * t, -inA.dir, 1), [face(1, { sign: 'no_left_turn', band: b })], { tag: 'no_left_turn' });
+            else if (turn > 45 && turn < 145) add('prohib', 8, site(inA.way, inA.way.cum[inA.idx] + inA.dir * t, -inA.dir, 1), [face(1, { sign: 'no_right_turn', band: b })], { tag: 'no_right_turn' });
+          }
+        }
+      }
+    }
+    // Advance junction warning triangles on faster / rural roads (crossroads, T-junction, side road, give way ahead)
+    if (!node.signals && info.majors?.length && info.minors?.length) {
+      for (const m of info.majors) {
+        if (!legalTravel(m.way, -m.dir) || m.way.link) continue;
+        const lim = m.way.nsl ? 60 : (m.way.limit || 30);
+        if (lim < 40 && D(m.way).pave) continue;
+        const dist = lim >= 60 ? 150 : lim >= 50 ? 110 : 65;
+        const inH = (m.bearing + 180) % 360;
+        let signId = null;
+        if (arms.length >= 4) signId = 'crossroads';
+        else if (arms.length === 3) {
+          const minor = info.minors[0];
+          const turn = norm180(minor.bearing - inH);
+          signId = turn < 0 ? 'side_road_left' : 'side_road';
+        }
+        if (signId) add('junc_warn', 4, before(m.way, m.idx, m.dir, dist), [face(1, { sign: signId, band: bandW(m.way) })], { tag: signId });
+      }
+      for (const mn of info.minors) {
+        if (!legalTravel(mn.way, -mn.dir) || mn.way.link) continue;
+        const lim = mn.way.nsl ? 60 : (mn.way.limit || 30);
+        if (lim < 40 && D(mn.way).pave) continue;
+        const dist = lim >= 60 ? 130 : lim >= 50 ? 90 : 55;
+        const signId = arms.length === 3 ? 't_junction' : 'give_way_ahead';
+        add('junc_warn', 5, before(mn.way, mn.idx, mn.dir, dist), [face(1, { sign: signId, band: bandW(mn.way) })], { tag: signId });
+      }
+    }
+  }
+
+  // ---------- rural clearways (642 No stopping), narrow lanes (544.1 Pedestrians in road), & steep hills (523.1/524.1) ----------
+  for (const w of net.ways.values()) {
+    if (w.rb || w.link) continue;
+    const lim = w.nsl ? 60 : (w.limit || 30);
+    const b = bandW(w);
+    // Rural fast A-roads: Clearway (No stopping)
+    if (isA(w.ref) && !D(w).pave && lim >= 60 && w.len >= 350) {
+      for (const tdir of [1, -1]) {
+        if (!legalTravel(w, tdir)) continue;
+        const s = tdir > 0 ? 75 : w.len - 75;
+        add('clearway', 4, site(w, s, tdir, 1), [face(1, { sign: 'no_stopping', band: b })], { tag: 'no_stopping' });
+      }
+    }
+    // Narrow rural lanes without pavements: Pedestrians in road ahead
+    if (!D(w).pave && w.halfW <= 2.6 && w.len >= 180 && (w.cls === 'unclassified' || w.cls === 'residential' || w.cls === 'tertiary')) {
+      for (const tdir of [1, -1]) {
+        if (!legalTravel(w, tdir)) continue;
+        const s = tdir > 0 ? 35 : w.len - 35;
+        add('peds_road', 4, site(w, s, tdir, 1), [face(1, { sign: 'pedestrians_in_road', band: b })], { tag: 'pedestrians_in_road' });
+      }
+    }
+    // Steep hills (>= 8% over 80 m) when terrain elevation is available
+    if (net.heightAt && w.len >= 120) {
+      const p0 = net.pointAt(w, 20), p1 = net.pointAt(w, Math.min(w.len - 20, 100));
+      const h0 = net.heightAt(p0[0], p0[1]), h1 = net.heightAt(p1[0], p1[1]);
+      const span = Math.min(w.len - 20, 100) - 20;
+      const grade = span > 40 ? (h1 - h0) / span : 0;
+      if (Math.abs(grade) >= 0.08) {
+        if (legalTravel(w, 1)) add('hill', 5, site(w, 18, 1, 1), [face(1, { sign: grade < 0 ? 'steep_hill_down' : 'steep_hill_up', band: b })], { tag: grade < 0 ? 'steep_hill_down' : 'steep_hill_up' });
+        if (legalTravel(w, -1)) add('hill', 5, site(w, Math.min(w.len - 18, 102), -1, 1), [face(1, { sign: grade > 0 ? 'steep_hill_down' : 'steep_hill_up', band: b })], { tag: grade > 0 ? 'steep_hill_down' : 'steep_hill_up' });
+      }
     }
   }
 
@@ -756,8 +1012,9 @@ function makePlan(net, view) {
   const sideKey = (c) => { const n = net.nearest(c.x, c.z, 40); return n ? `${n.way.id}:${n.side}` : 'none'; };
   let merged = 0, dropped = 0;
   for (const c of order) {
-    if (c.exempt) { // street furniture, not signs: only true duplicates go
-      if (keptGrid.near(c.x, c.z, 3).some((k) => k.kind === c.kind && hypot(k.x - c.x, k.z - c.z) < 2.5 && Math.cos(k.yaw - c.yaw) > 0.7)) { dropped++; continue; }
+    if (c.exempt) { // street furniture, not signs: drop true duplicates and double signal poles right next to each other
+      const minD = c.kind === 'head' ? 5.0 : 2.5;
+      if (keptGrid.near(c.x, c.z, minD).some((k) => k.kind === c.kind && hypot(k.x - c.x, k.z - c.z) < minD && Math.cos(k.yaw - c.yaw) > 0.7)) { dropped++; continue; }
     } else {
       c.side = sideKey(c);
       let skip = false;

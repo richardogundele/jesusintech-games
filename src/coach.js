@@ -73,7 +73,8 @@ const CORRECT = [
   [/indicator left on/i, 'Your indicator was still on from the last turn. Cancel it once you are round, or it tells everyone the wrong thing.'],
   [/signals: correctly/i, 'That was the wrong signal for where we were going. Check the direction before you signal.'],
   [/move off: safety/i, 'Before you move off, the six-point check: left shoulder, left mirror, inside mirror, ahead, right mirror, and last the blind spot over your right shoulder.'],
-  [/mirrors: signalling|mirrors.*pulling up/i, 'Check your mirrors before you signal to pull up.'],
+  [/mirrors.*pulling up/i, 'Check your mirrors (Q) before you signal to pull up.'],
+  [/mirrors: signalling/i, 'Check your mirrors (Q) before you signal — Mirror, Signal, Manoeuvre every time.'],
   [/mirrors/i, 'Check your mirrors before you signal or change direction. You need to know what is behind before you do anything.'],
   [/wrong lane for the roundabout/i, 'Wrong lane for that exit. Left lane for left and usually ahead, right lane for exits to the right: pick it early, after mirrors.'],
   [/lane discipline \(on the roundabout/i, 'Stay in your lane all the way round, and only cross into the left lane when you are leaving.'],
@@ -100,6 +101,18 @@ const CORRECT = [
   [/creep not controlled/i, 'There was traffic, so you needed to stop at the line. In an automatic, hold it on the footbrake: it creeps forward on its own.'],
   [/control: parking brake/i, 'Handbrake on whenever you stop for more than a moment, and off before you move.'],
   [/stalled/i, 'You stalled. Clutch down, neutral, restart, then a little more gas and a slower clutch.'],
+  [/without the clutch|crunched/i, 'Hold the clutch (C or Shift) all the way down before shifting gear, then lift it smoothly.'],
+  [/riding the clutch/i, 'Take your foot completely off the clutch once moving — resting on it reduces control.'],
+  [/coasting with the clutch/i, 'Keep the car in gear with the clutch up while moving so engine braking stays engaged.'],
+  [/coasting in neutral/i, 'Stay in gear while moving; only select neutral once you have come to a full stop.'],
+  [/labouring/i, 'Change down a gear (1–5) — the engine was struggling in too high a gear for your speed.'],
+  [/over-rev/i, 'Change up a gear earlier so the engine is not screaming at high revs.'],
+  [/rolled back/i, 'Find the biting point with a touch of gas before releasing the handbrake (Space) so you do not roll back.'],
+  [/emergency stop/i, 'Brake firmly and quickly the moment STOP appears, keeping the steering steady until you halt.'],
+  [/no entry|one-way/i, 'Watch for red No Entry and blue one-way signs before turning in — never enter against traffic.'],
+  [/collision|hit something|touched a parked car/i, 'Slow down early in tight spaces, judge clearance on both sides, and stop if the gap is too narrow.'],
+  [/show me|tell me/i, 'Check the Show Me / Tell Me answers in Study guides so you can answer calmly on the move.'],
+  [/bay|parallel|not inside/i, 'Take manoeuvres at walking pace, keep checking all around, and straighten up inside the lines before stopping.'],
   [/did not stop when asked/i, 'I asked you to pull up there. Mirrors, signal left, and stop close to the kerb.'],
   [/look before you reverse/i, 'Look all round before you reverse, and keep looking while you move.'],
   [/reverse about two car lengths/i, 'About two car lengths: use the car behind and the kerb to judge it.'],
@@ -295,5 +308,13 @@ export class Coach {
 }
 /** What to do next time about a fault, in the instructor's words; null if there's no line for it. */
 export function correctionFor(cat) { return CORRECT.find(([re]) => re.test(cat))?.[1] ?? null; }
+/** Guaranteed plain-English coaching advice ("what you could have done") for any fault category. */
+export function whatToDoFor(cat) {
+  const c = String(cat || '');
+  const direct = correctionFor(c);
+  if (direct) return direct;
+  const [why, tip] = adviceFor(c);
+  return tip || why || 'Ease off, check your mirrors early, and give yourself more time to read the road ahead.';
+}
 export const _test = { stepOf, CORRECT, brief, prompt };
 export { MPH };

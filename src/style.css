@@ -104,6 +104,32 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 }
 .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 10px 30px rgba(232, 199, 122, 0.35); }
 .btn-primary:active { transform: translateY(0); box-shadow: none; }
+.btn-primary:disabled { opacity: 0.78; cursor: progress; transform: none; box-shadow: none; }
+.load-bar {
+  width: min(260px, 72vw);
+  height: 5px;
+  margin: 14px auto 0;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  transition: opacity 0.3s ease;
+}
+.load-bar.done { opacity: 0; pointer-events: none; }
+.load-bar i {
+  display: block;
+  height: 100%;
+  width: 6%;
+  border-radius: var(--r-pill);
+  background: linear-gradient(90deg, var(--gold), #fff0b8);
+  transition: width 0.25s ease;
+}
+.load-bar.indeterminate i {
+  animation: load-pulse 1.2s ease-in-out infinite;
+}
+@keyframes load-pulse {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.25); }
+}
 .btn-ghost {
   background: transparent; color: var(--text-2); border: 1px solid var(--line); padding: 10px 22px;
   border-radius: var(--r-pill); cursor: pointer; margin-top: 18px; font: inherit; font-size: var(--fs-sm); letter-spacing: 0.08em;
@@ -790,6 +816,35 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 #sign-pop .sp-name { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); }
 #sign-pop .sp-text { font-size: var(--fs-sm); font-weight: 500; line-height: 1.4; margin-top: 2px; }
 
+/* Live mistake coaching card (practice, mocks & free drive; hidden in the real exam) */
+#fault-tip {
+  max-width: min(580px, calc(100vw - 2 * (var(--edge) + 280px)));
+  min-width: 300px;
+  padding: 11px 16px;
+  border-radius: var(--r-lg);
+  background: rgba(14, 17, 23, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-left: 4px solid var(--amber);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  text-align: left;
+  animation: hud-in var(--dur-2) var(--ease) both;
+}
+#fault-tip.hidden { display: none; }
+#fault-tip.serious, #fault-tip.dangerous { border-left-color: var(--red); }
+#fault-tip .ft-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+#fault-tip .ft-sev {
+  font-size: var(--fs-2xs); font-weight: 750; letter-spacing: 0.14em; text-transform: uppercase;
+  padding: 2px 7px; border-radius: var(--r-pill);
+  background: rgba(255, 179, 64, 0.18); color: var(--amber);
+}
+#fault-tip.serious .ft-sev, #fault-tip.dangerous .ft-sev { background: rgba(255, 69, 58, 0.22); color: var(--red-soft); }
+#fault-tip .ft-cat { font-size: var(--fs-sm); font-weight: 700; color: var(--text); }
+#fault-tip .ft-do { font-size: var(--fs-sm); color: var(--text-2); line-height: 1.45; }
+#fault-tip .ft-do b { color: var(--gold); font-weight: 650; }
+
 /* time trial */
 #trial { text-align: center; padding: 8px 22px 10px; border-radius: var(--r-lg); background: var(--glass); border: 1px solid var(--hairline);
   font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold); }
@@ -910,8 +965,8 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 }
 @media (max-width: 1000px) {
   .hud-bottom-centre { bottom: 150px; }
-  #lesson, #toast, #sign-pop { max-width: calc(100vw - 2 * var(--edge)); }
-  #lesson, #sign-pop { min-width: 0; }
+  #lesson, #toast, #sign-pop, #fault-tip { max-width: calc(100vw - 2 * var(--edge)); }
+  #lesson, #sign-pop, #fault-tip { min-width: 0; }
 }
 @media (max-width: 760px) {
   :root { --edge: 12px; --map: 112px; --fs-display: 36px; --fs-lg: 15px; }
@@ -1317,4 +1372,13 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
   .phone { width: 100%; height: 100dvh; border-radius: 0; padding: 14px 12px 0; }
   #phone-body .tiles { grid-template-columns: 1fr; }
   #phone-body .tile { flex-direction: row; justify-content: space-between; align-items: center; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -115,6 +115,8 @@ export class Hud {
     this.mapS = 0;
     window.addEventListener('resize', () => { this.mapS = 0; });
     this.signPopEl = $('sign-pop');
+    this.faultTipEl = $('fault-tip');
+    this.faultTipTimer = null;
     this.last = {};
     this.toastTimer = null;
     this.mode = 'menu';
@@ -139,6 +141,17 @@ export class Hud {
     this.onFaults = null; // main.js sets this: opens the fault review on the clicked kind
     this.examEl?.addEventListener('click', (e) => { const b = e.target.closest('[data-faults]'); if (!b) return; b.blur(); this.onFaults?.(b.dataset.faults); });
     this.lessonStopEl?.addEventListener('click', (e) => { e.currentTarget.blur(); this.onStopLesson?.(); });
+    this.dockEl?.addEventListener('click', (e) => {
+      const b = e.target.closest('.dock-toggle');
+      if (!b) return;
+      b.blur();
+      this.ui.dockCollapsed = !this.ui.dockCollapsed;
+      this.persist();
+      this.dockEl.classList.toggle('collapsed', !!this.ui.dockCollapsed);
+      b.textContent = this.ui.dockCollapsed ? 'Show controls' : 'Hide';
+      b.setAttribute('aria-expanded', String(!this.ui.dockCollapsed));
+      this.syncDockHeight();
+    });
   }
 
   load() { try { return JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch { return {}; } }
@@ -487,6 +500,9 @@ export class Hud {
     const show = mode === 'foot' || mode === 'car';
     this.dockEl.classList.toggle('hidden', !show);
     if (!show) { this.dockKey = null; document.documentElement.style.setProperty('--dockh', '0px'); return; }
+    // Quiet the dock gently at driving speed so peripheral clutter drops while eyes are on the road
+    this.flag(this.dockEl, 'moving', !this.ui.dockCollapsed && !!(car && Math.abs(car.vF) > 2.2));
+    this.flag(this.dockEl, 'collapsed', !!this.ui.dockCollapsed);
     const box = car?.drive ? car.drive.kind : trans;
     // show what you can actually use now, so the whole strip is visible at a glance
     const order = car?.drive ? [box, 'drive', 'lesson', 'game']
@@ -498,13 +514,15 @@ export class Hud {
     // the same key never needs saying twice (Space is "parking brake" and "handbrake" at once):
     // the group that comes first in `order` keeps it, so the gearbox's wording wins over driving's
     const seenKeys = new Set();
-    this.dockEl.innerHTML = order.map((id) => {
+    const groupsHtml = order.map((id) => {
       const [title, rows] = GROUPS[id];
       const items = rows.filter(([keys]) => (seenKeys.has(keys) ? false : (seenKeys.add(keys), true)));
       if (!items.length) return '';
       return `<div class="dock-group"><span class="dock-title">${title}</span>${items
         .map(([keys, label]) => `<span class="dock-item">${keys}<em>${label}</em></span>`).join('')}</div>`;
     }).join('');
+    const collapsed = !!this.ui.dockCollapsed;
+    this.dockEl.innerHTML = `${groupsHtml}<button type="button" class="dock-toggle" aria-expanded="${!collapsed}" title="Toggle bottom controls bar">${collapsed ? 'Show controls' : 'Hide'}</button>`;
     // the dock can wrap onto a second row; give the rest of the HUD exactly that much room, no more
     this.syncDockHeight();
   }
@@ -514,8 +532,12 @@ export class Hud {
       document.documentElement.style.setProperty('--dockh', '0px');
       return;
     }
+    if (this.ui.dockCollapsed) {
+      document.documentElement.style.setProperty('--dockh', '0px');
+      return;
+    }
     requestAnimationFrame(() => {
-      if (!this.dockEl.classList.contains('hidden')) {
+      if (!this.dockEl.classList.contains('hidden') && !this.ui.dockCollapsed) {
         document.documentElement.style.setProperty('--dockh', `${this.dockEl.offsetHeight}px`);
       }
     });
@@ -570,9 +592,42 @@ export class Hud {
     this.toastTimer = setTimeout(() => conceal(this.toastEl), ms);
   }
 
+  /** Live coaching card shown on a mistake in practice, mocks, and free drive (never in the main exam). */
+  faultTip({ sev = 'minor', cat = '', tip = '' }, ms = 6500) {
+    const el = this.faultTipEl; if (!el) return;
+    // Never stack two teaching cards at once: fault coaching takes priority over road-sign popups
+    if (this.signPopEl && !this.signPopEl.classList.contains('hidden')) {
+      clearTimeout(this._signTimer);
+      clearTimeout(this.signPopEl._hide);
+      this.signPopEl._shown = false;
+      this.signPopEl.classList.remove('leaving');
+      this.signPopEl.classList.add('hidden');
+    }
+    const label = sev === 'dangerous' ? 'Dangerous fault' : sev === 'serious' ? 'Serious fault' : 'Driving fault';
+    const cleanCat = String(cat).replace(/^(Driving|Serious|Dangerous)\s+fault:\s*/i, '');
+    el.classList.remove('minor', 'serious', 'dangerous', 'leaving');
+    el.classList.add(sev === 'dangerous' ? 'dangerous' : sev === 'serious' ? 'serious' : 'minor');
+    el.querySelector('.ft-sev').textContent = label;
+    el.querySelector('.ft-cat').textContent = cleanCat;
+    el.querySelector('.ft-text').textContent = tip;
+    el.classList.remove('hidden');
+    clearTimeout(this.faultTipTimer);
+    this.faultTipTimer = setTimeout(() => {
+      el.classList.add('leaving');
+      setTimeout(() => el.classList.add('hidden'), 180);
+    }, ms);
+  }
+  clearFaultTip() {
+    clearTimeout(this.faultTipTimer);
+    this.faultTipTimer = null;
+    if (this.faultTipEl) this.faultTipEl.classList.add('hidden');
+  }
+
   /** A sign card: the sign you are passing, its name and what to do about it. */
   signPop({ image, name, text }, ms = 6000) {
     const el = this.signPopEl; if (!el) return;
+    // Skip road-sign popups while a fault coaching card is already visible (keeps cognitive load low)
+    if (this.faultTipEl && !this.faultTipEl.classList.contains('hidden')) return;
     const cv = el.querySelector('.sp-img'), ctx = cv.getContext('2d');
     ctx.clearRect(0, 0, cv.width, cv.height);
     if (image && image.width) {

@@ -8,12 +8,18 @@ const BANK = [
   ['speed_20', 'Maximum speed 20 mph'], ['speed_30', 'Maximum speed 30 mph'], ['speed_40', 'Maximum speed 40 mph'], ['speed_50', 'Maximum speed 50 mph'],
   ['speed_60', 'Maximum speed 60 mph'], ['speed_nsl', 'National speed limit applies'], ['zone_20', 'Start of a 20 mph zone'],
   ['stop', 'Stop and give way'], ['give_way', 'Give way to traffic on the major road'], ['no_entry', 'No entry for vehicular traffic'], ['one_way', 'One-way traffic'],
-  ['ahead_only', 'Ahead only'], ['turn_left', 'Turn left'], ['keep_left', 'Keep left'], ['no_right_turn', 'No right turn'], ['no_left_turn', 'No left turn'],
-  ['no_u_turn', 'No U-turns'], ['mini_roundabout', 'Mini-roundabout: give way to traffic from the right'], ['roundabout_ahead', 'Roundabout ahead'],
-  ['crossroads', 'Crossroads ahead'], ['t_junction', 'T-junction ahead'], ['side_road', 'Side road ahead'], ['bend_right', 'Bend to the right'],
-  ['double_bend', 'Double bend, first to the left'], ['dual_carriageway_ends', 'Dual carriageway ends'], ['road_narrows_both', 'Road narrows on both sides'],
+  ['ahead_only', 'Ahead only'], ['turn_left', 'Turn left'], ['turn_right', 'Turn right'], ['keep_left', 'Keep left'], ['no_right_turn', 'No right turn'], ['no_left_turn', 'No left turn'],
+  ['no_u_turn', 'No U-turns'], ['no_overtaking', 'No overtaking'], ['no_stopping', 'No stopping (Clearway)'], ['no_waiting', 'No waiting'],
+  ['give_way_oncoming', 'Give way to oncoming vehicles'], ['priority_oncoming', 'Priority over oncoming vehicles'], ['height_limit', 'No vehicles over the height shown'],
+  ['mini_roundabout', 'Mini-roundabout: give way to traffic from the right'], ['roundabout_ahead', 'Roundabout ahead'],
+  ['crossroads', 'Crossroads ahead'], ['t_junction', 'T-junction ahead'], ['side_road', 'Side road ahead'], ['staggered_junction', 'Staggered junction ahead'],
+  ['bend_right', 'Bend to the right'], ['double_bend', 'Double bend, first to the left'], ['dual_carriageway_ends', 'Dual carriageway ends'],
+  ['road_narrows_both', 'Road narrows on both sides'], ['road_narrows_right', 'Road narrows on the right'],
   ['traffic_signals_ahead', 'Traffic signals ahead'], ['zebra_crossing_ahead', 'Zebra crossing ahead'], ['pedestrians_in_road', 'Pedestrians in the road ahead'],
-  ['school_children', 'Children going to or from school'], ['road_humps', 'Road humps ahead'], ['slippery_road', 'Slippery road'], ['two_way_traffic', 'Two-way traffic straight ahead'],
+  ['school_children', 'Children going to or from school'], ['cyclists', 'Cycle route ahead (cyclists crossing or joining)'], ['road_humps', 'Road humps ahead'],
+  ['slippery_road', 'Slippery road'], ['two_way_traffic', 'Two-way traffic straight ahead'], ['give_way_ahead', 'Give way ahead'],
+  ['level_crossing_barrier', 'Level crossing with barrier or gate ahead'], ['level_crossing_no_barrier', 'Level crossing without barrier ahead'],
+  ['steep_hill_down', 'Steep hill downwards'], ['steep_hill_up', 'Steep hill upwards'], ['roadworks', 'Road works ahead'],
 ];
 
 /** Crop power-of-two WebGL sign texture tightly onto a square canvas so triangles fill the box like circles. */

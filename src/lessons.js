@@ -337,7 +337,7 @@ export class LessonRun {
     this.lastExtra = null;
     const open = this.checks.find((c) => c.st !== 'ok' && c.st !== 'cut' && this.s <= c.endS + 10); // the earliest still under way: a turn being finished, not the next one just announced
     if (open) { open.st = 'bad'; open.why ||= cat; if (sev !== 'minor') open.sev = sev; }
-    if (!this.def.real) this.hooks.flash?.(`${SEV[sev]}: ${cat}`, sev); // the real test keeps it for the debrief
+    if (!this.def.real) this.hooks.flash?.(`${SEV[sev]}: ${cat}`, sev, cat); // the real test keeps it for the debrief
     this.coach?.onFault(this.faults[this.faults.length - 1]); // a lesson: say what went wrong and why
     // Only a dangerous fault ends a test, mock or real (Richard, 2 Dec 2026), as a DVSA examiner stops a
     // test for safety: a serious fault is a fail, marked on the sheet, and the drive goes on to the end.
@@ -517,8 +517,10 @@ export class LessonRun {
     const dual = here.road?.lanes === 2;
     // (a parallel park: the last stretch and the park itself are the manoeuvre, not normal driving)
     const parkPhase = this.kent ? !!(here.park || this.route.layout?.inLot(car.pos.x, car.pos.z) || (this.endEv?.kind === 'parallel' && s > this.endEv.s - 30)) : inLot(car.pos.x, car.pos.z);
-    if (this.kent) this.kentPosition(dt, car, here, nearJ, parkPhase);
-    else if (dual && !nearJ && this.dist < 12) {
+    // Deliberately parked / secured (handbrake on, Park, or engine off at rest): don't mark driving/hesitation faults while stationary
+    const parked = !!(car.drive && mph < 0.5 && (car.drive.parkingBrake || !car.drive.engineOn || car.drive.gear === 'P'));
+    if (this.kent) { if (!parked) this.kentPosition(dt, car, here, nearJ, parkPhase); }
+    else if (!parked && dual && !nearJ && this.dist < 12) {
       // dual carriageway: lane 1 is the route; lane 2 is about one lane width to the right
       const lane = this.lat < -LW / 2 ? 2 : 1;
       if (lane !== this.lane) {
@@ -530,7 +532,7 @@ export class LessonRun {
       if (this.held('lane2', lane === 2 && !this.slowAhead(car), dt, 15)) this.fault('minor', 'Positioning: lane discipline (keep left unless overtaking)', 'lanedisc', 20);
       if (this.held('kerb', this.lat > 1.05, dt, 0.2)) this.fault('minor', 'Control: steering (ran onto the edge line)', 'kerb', 8);
       if (this.held('pave', this.lat > 1.9, dt, 0.3)) this.fault('serious', 'Control: steering (left the carriageway)', 'pave', 10);
-    } else if (!nearJ && !parkPhase && this.dist < 8) {
+    } else if (!parked && !nearJ && !parkPhase && this.dist < 8) {
       this.lane = 1;
       if (this.held('wide', this.lat < -1.5, dt, 2)) this.fault('minor', 'Positioning: normal driving', 'pos', 10);
       if (this.held('wrong', this.lat < -2.6, dt, 1.5)) this.fault('serious', 'Positioning: driving on the wrong side', 'pos2', 12);
@@ -608,7 +610,7 @@ export class LessonRun {
     }
     const waitingAhead = this.events.some((e) => (this.kent ? WAIT_KENT : WAIT_WM).includes(e.kind) && s > (e.lineS ?? e.entryS ?? e.s) - 45 && s < (e.lineS ?? e.entryS ?? e.s) + 4)
       || (this.kent && (here.man || parkPhase || this.queued(car) || this.estop?.state === 'braking'));
-    if (this.held('slow', this.moved && !waitingAhead && !pullingUp && !nearJ && mph < Math.min(8, limit * 0.3), dt, 12)) this.fault('minor', 'Progress: undue hesitation', 'slow', 25);
+    if (this.held('slow', this.moved && !waitingAhead && !pullingUp && !nearJ && !parked && mph < Math.min(8, limit * 0.3), dt, 12)) this.fault('minor', 'Progress: undue hesitation', 'slow', 25);
 
     // ---- no entry: the wrong way along a one-way street (only off the route: the route itself is legal) ----
     if (this.kent && this.dist > 4 && mph > 2) {
@@ -664,7 +666,7 @@ export class LessonRun {
       }
     }
     if (this.kent) this.satnavUpdate(car);
-    if (this.kent && this.def.generated) this.watchClock(car);
+    if (this.kent && this.def.generated && !parked) this.watchClock(car);
     this.coach?.tick(car, mph);
     for (const c of this.checks) if (c.st === 'now' && this.s > c.endS + 10) c.st = 'ok'; // carried out with nothing marked
     this.hooks.hud({ text: this.text, coach: this.coachText, faults: this.counts(), mock: !!this.def.mock, real: !!this.def.real, checks: this.checks.slice(-5), title: this.independent ? 'Independent driving · follow the sat nav' : this.def.title });
@@ -1000,8 +1002,9 @@ export class LessonRun {
     }
     if (e.kind === 'stop' && !e.done) {
       // pull up on the left when asked, then move off again (an angled start from behind a parked car)
-      if (s > e.s - 30 && s < e.s + 20 && mph < 0.5 && this.moved) e.stopT = (e.stopT || 0) + dt; else e.stopT = 0;
-      if (e.stopT > 1.5) {
+      const inStopZone = e.angled ? (s > e.s - 30 && s < e.s + 20) : (e.said && s < e.s + 25);
+      if (inStopZone && mph < 0.5 && this.moved) e.stopT = (e.stopT || 0) + dt; else e.stopT = 0;
+      if (e.stopT > 1.2) {
         e.done = true;
         if (!signalled('left', e.s - 120, s + 1)) this.fault('minor', 'Signals: necessary (pulling up)');
         if (!mirrors(e.s - 130, s + 1)) this.fault('minor', 'Mirrors: signalling (pulling up)');
@@ -1018,12 +1021,18 @@ export class LessonRun {
     if (e.parkedH && e.done && Math.hypot(car.pos.x - e.parked.x, car.pos.z - e.parked.z) > 150) { this.hooks.removeParked?.(e.parkedH); e.parkedH = null; }
     if (e.kind === 'pullright') {
       // pull up on the right, reverse about two car lengths, drive on (DVSA manoeuvre)
+      // Accept stopping on the right ANYWHERE after the examiner asks (e.said) up to e.stopS + 25,
+      // not only inside a narrow invisible window around e.stopS.
+      const near = this.world.net?.nearest(car.pos.x, car.pos.z, 14);
+      const rightOff = near ? (car.pos.x - near.px) * (-Math.cos(car.heading)) + (car.pos.z - near.pz) * Math.sin(car.heading) : null;
+      const onRight = rightOff != null ? rightOff > 0.25 : true;
       if (!e.phase) {
-        if (s > e.stopS - 15 && s < e.stopS + 25 && mph < 0.5 && this.moved) e.t = (e.t || 0) + dt; else e.t = 0;
-        if (e.t > 1.5) {
+        const inZone = (e.said && s < e.stopS + 25 && onRight) || (s > e.stopS - 15 && s < e.stopS + 25);
+        if (inZone && mph < 0.5 && this.moved) e.t = (e.t || 0) + dt; else e.t = 0;
+        if (e.t > 1.2) {
           e.phase = 'stopped'; e.at = s;
-          if (!signalled('right', e.s - 100, s + 1)) this.fault('minor', 'Signals: necessary (pulling up on the right)');
-          if (!mirrors(e.s - 110, s + 1)) this.fault('minor', 'Mirrors: change direction');
+          if (!signalled('right', Math.min(e.s - 100, s - 60), s + 1)) this.fault('minor', 'Signals: necessary (pulling up on the right)');
+          if (!mirrors(Math.min(e.s - 110, s - 70), s + 1)) this.fault('minor', 'Mirrors: change direction');
           this.say(this.def.mock ? 'I would now like you to reverse for about two car lengths, keeping reasonably close to the kerb.' : 'Now reverse back about two car lengths, keeping reasonably close to the kerb.');
         } else if (s > e.stopS + 30) { e.phase = 'done'; this.fault('serious', 'Manoeuvres: control (did not pull up on the right)'); }
       } else if (e.phase === 'stopped' && car.vF < -0.3) {
@@ -1032,11 +1041,12 @@ export class LessonRun {
       } else if (e.phase === 'reversing') {
         e.minS = Math.min(e.minS, s);
         if (mph < 0.5) e.t += dt; else e.t = 0;
-        if (e.t > 1.5 || car.vF > 0.5) {
+        if (e.t > 1.2 || car.vF > 0.5) {
           e.phase = 'done';
           const back = e.at - e.minS;
           if (back < 5 || back > 14) this.fault('minor', 'Manoeuvres: control (reverse about two car lengths)');
-          if (Math.abs(this.lat) > 0.9) this.fault('minor', 'Manoeuvres: accuracy (keep close to the kerb)');
+          const kerbGap = near && rightOff != null ? Math.abs(near.way.halfW - rightOff - (car.model?.width || 1.9) / 2) : Math.abs(this.lat);
+          if (kerbGap > 1.0) this.fault('minor', 'Manoeuvres: accuracy (keep close to the kerb)');
           this.say(this.def.mock ? 'Thank you. Drive on when you are ready, please.' : "Thank you. Drive on when you're ready.");
           this.moved = false; this.afterStop = true; // mirrors before moving off; a signal only if it helps someone
         }
@@ -1075,7 +1085,8 @@ export class LessonRun {
       return;
     }
     this.lane = null;
-    if (nearJ || here.man) return;
+    const inPullRight = this.events.some((e) => e.kind === 'pullright' && e.said && (e.phase !== 'done' || this.s < e.stopS + 30));
+    if (nearJ || here.man || inPullRight) return;
     // one lane each way (or a one-lane one-way street): keep left of the centre line, off the kerb
     const k = here.lane || 1, off = w.halfW - (k - 0.5) * this.laneW(here); // lane centre from the centreline, + = left of travel
     const kerb = w.halfW - off - (here.off || 0);

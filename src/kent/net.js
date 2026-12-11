@@ -959,8 +959,8 @@ export class RoadNet {
     }
     const turn = turnOf(outArm);
     const uTurn = Math.abs(turn) > 150 && outArm === inArm;
-    const dir = uTurn ? 'right' : turn < -35 ? 'left' : turn > 35 ? 'right' : 'none';
     const pastStraight = straightN != null ? exit > straightN : turn > 35;
+    const dir = uTurn || pastStraight ? 'right' : turn < -35 ? 'left' : 'none';
     // the arm's entryLanes is the max over every way merged into that arm (a 1-lane side road next
     // to a 2-lane slip inherits 2), so clamp to the lanes the road we are actually on really has -
     // the examiner must never demand lane 2 of a one-lane street

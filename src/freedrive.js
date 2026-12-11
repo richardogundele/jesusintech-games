@@ -40,7 +40,7 @@ export class FreeExam {
     if (this.cool[coolKey] > this.t) return;
     this.cool[coolKey] = this.t + cooldown;
     this.faults.push({ sev, cat, t: this.t });
-    this.hooks.flash(`${SEV[sev]}: ${cat}`, sev);
+    this.hooks.flash(`${SEV[sev]}: ${cat}`, sev, cat);
   }
   held(key, cond, dt, secs) { this.timers[key] = cond ? (this.timers[key] || 0) + dt : 0; return this.timers[key] > secs; }
 

@@ -12,12 +12,12 @@ import * as THREE from 'three';
 export const LW = 3.65;            // standard lane
 export const LW_RING_SMALL = 3.5;  // circulating lane on rings under 12 m (widened for easier driving)
 export const PAVE_W = 2.0;         // pavement
-export const KERB_W = 0.15;
-export const KERB_H = 0.13;
+export const KERB_W = 0.18;        // crisp UK precast kerbstone width
+export const KERB_H = 0.16;        // 14 cm upstand above Y_ROAD (0.02)
 export const Y_ROAD = 0.02;
 export const Y_MARK = 0.034;
 export const Y_DECAL = 0.036;
-export const Y_PAVE = KERB_H;
+export const Y_PAVE = 0.145;       // 1.5 cm below kerb top so granite kerbs catch light cleanly
 
 export const leftOf = (dx, dz) => [dz, -dx];
 

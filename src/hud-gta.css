@@ -34,13 +34,24 @@
 #hud, #controldock { font-family: Inter, var(--font); }
 
 /* every bare-text element on the world gets the shadow instead of a panel */
-#hud #money, #hud .loc, #hud #toast, #hud #exam, #hud #lesson, #hud #trial,
-#hud #reward, #hud #satnav, #hud .dash, #hud #dt-warn {
+#hud #money, #hud .loc, #hud #exam, #hud #trial,
+#hud #reward, #hud .dash, #hud #dt-warn {
   background: none !important;
   border: none !important;
   box-shadow: none !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
+  text-shadow: var(--gta-shadow);
+}
+/* sat-nav and toasts get a subtle dark scrim so sky/sunlight never washes out driving directions */
+#hud #satnav {
+  background: rgba(10, 14, 20, 0.64) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-radius: 10px !important;
+  padding: 8px 12px !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35) !important;
+  -webkit-backdrop-filter: blur(5px) !important;
+  backdrop-filter: blur(5px) !important;
   text-shadow: var(--gta-shadow);
 }
 
@@ -127,8 +138,13 @@
   }
 }
 #toast {
-  padding: 0 !important; border-radius: 0 !important;
-  font-size: clamp(15px, 1.9vh, 21px) !important; font-weight: 500 !important;
+  padding: 7px 16px !important; border-radius: 999px !important;
+  background: rgba(10, 14, 20, 0.72) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  -webkit-backdrop-filter: blur(5px) !important;
+  backdrop-filter: blur(5px) !important;
+  text-shadow: var(--gta-shadow);
+  font-size: clamp(14px, 1.8vh, 19px) !important; font-weight: 500 !important;
   color: var(--gta-white) !important; line-height: 1.35 !important;
   /* wrap rather than overflow: a centred single line longer than its box spills off BOTH sides,
      which ate the first letter of "Serious fault: ..." */
@@ -141,19 +157,22 @@
   color: var(--gta-white) !important; border-radius: 3px !important;
 }
 
-/* ---------- the instructor, as mission text (light dark scrim so bright clouds never wash it out) ---------- */
-#lesson {
-  padding: 7px 16px 8px !important;
+/* ---------- the instructor, as mission text (frosted dark scrim so bright clouds never wash it out) ---------- */
+#hud #lesson {
+  padding: 8px 18px 9px !important;
   border-radius: 10px !important;
-  background: rgba(10, 14, 20, 0.52) !important;
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
-  -webkit-backdrop-filter: blur(4px) !important;
-  backdrop-filter: blur(4px) !important;
+  background: rgba(10, 14, 20, 0.68) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35) !important;
+  -webkit-backdrop-filter: blur(6px) !important;
+  backdrop-filter: blur(6px) !important;
+  text-shadow: var(--gta-shadow);
 }
 #lesson .l-title { color: var(--gta-yellow) !important; }
 #lesson .l-text { color: var(--gta-white) !important; }
 #lesson .l-coach { color: var(--gta-white) !important; border-top: none !important; opacity: 0.94; }
-#lesson #lesson-stop-btn { background: rgba(10, 14, 20, 0.72); color: var(--gta-white); border-color: rgba(255, 255, 255, 0.22); }
+#lesson #lesson-stop-btn { background: rgba(10, 14, 20, 0.72); color: var(--gta-white); border-color: rgba(255, 255, 255, 0.22); transition: background-color 0.18s ease, border-color 0.18s ease; }
+#lesson #lesson-stop-btn.confirm { background: rgba(196, 38, 38, 0.92) !important; border-color: rgba(255, 190, 190, 0.75) !important; color: #fff !important; font-weight: 700; }
 
 /* ---------- the dashboard: ours, kept, but flattened to match ---------- */
 .dash { padding: 0 !important; }
@@ -164,12 +183,36 @@
 #dt-warn.red { color: var(--gta-red) !important; }
 #dt-warn.amber { color: var(--gta-yellow) !important; }
 
-/* ---------- the controls dock: Richard's, kept, just quieter ---------- */
+/* ---------- the controls dock: Richard's, kept, quieter at speed and collapsible ---------- */
 #controldock {
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.82), rgba(0, 0, 0, 0.58)) !important;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.84), rgba(0, 0, 0, 0.62)) !important;
   border-top: none !important; box-shadow: none !important;
   -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  transition: opacity 0.25s ease;
 }
+#controldock.moving { opacity: 0.62; }
+#controldock.moving:hover, #controldock.moving:focus-within { opacity: 1; }
+#controldock.collapsed {
+  justify-content: flex-end !important;
+  background: transparent !important;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  pointer-events: none !important;
+  padding: 6px 14px !important;
+}
+#controldock.collapsed .dock-group { display: none; }
+.dock-toggle {
+  pointer-events: auto;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(10, 14, 20, 0.76);
+  color: rgba(240, 240, 240, 0.9);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font: 600 11px/1.2 Inter, system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  margin-left: auto;
+}
+.dock-toggle:hover { border-color: var(--gta-yellow); color: #fff; }
 .dock-title { color: var(--gta-yellow) !important; }
 .dock-group { border-right-color: rgba(255, 255, 255, 0.07) !important; }
 

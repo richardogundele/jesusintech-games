@@ -36,6 +36,15 @@ export function districtName(id, fallback = 'Driving City') {
   return DISTRICTS[id] || fallback;
 }
 
+const REAL_TOWNS_RE = /,\s*(Liverpool|Warrington|Manchester|Stoke(?:-on-Trent)?|Leeds|Coventry|Birmingham|Canterbury|London|Guildford|Milton Keynes|Herne Bay)$/i;
+/** Replace real UK town suffixes from OSM street labels with the Driving City district name */
+export function localizePlace(label, areaId) {
+  if (!label) return areaId ? districtName(areaId) : '';
+  const d = areaId ? districtName(areaId, null) : null;
+  if (d && REAL_TOWNS_RE.test(label)) return label.replace(REAL_TOWNS_RE, `, ${d}`);
+  return label;
+}
+
 // Honest road-style presets for Mock Tests (pick the driving challenge, not a fake real city)
 export const MOCK_STYLES = [
   { id: 'any', label: 'Random route (~15 min)', areas: null },

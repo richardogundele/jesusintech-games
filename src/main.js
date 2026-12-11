@@ -32,7 +32,7 @@ import { createPipeline } from './render.js';
 import { Traffic } from './traffic.js';
 import { adviceFor } from './dl25.js';
 import { nextStep } from './next-step.js';
-import { correctionFor } from './coach.js';
+import { correctionFor, whatToDoFor } from './coach.js';
 
 // ---------- renderer ----------
 const canvas = document.getElementById('game');
@@ -123,7 +123,10 @@ const audio = new EngineAudio();
 const signTeach = new SignTeacher(hud);
 // the examiner that's always on while you free-drive (route-based lessons use LessonRun instead)
 const freeExam = new FreeExam({
-  flash: (text) => { hud.toast(text, 2600); audio.sfx('spend'); },
+  flash: (text, sev = 'minor', cat = null) => {
+    hud.faultTip({ sev, cat: cat || text, tip: whatToDoFor(cat || text) }, sev === 'minor' ? 6500 : 8000);
+    audio.sfx('spend');
+  },
   tip: (text) => { hud.toast(text, 2600); },
 });
 const $ = (id) => document.getElementById(id);
@@ -211,6 +214,7 @@ document.getElementById('pause-menu')?.addEventListener('click', () => {
   document.getElementById('pausescreen')?.classList.add('hidden');
   keys.clear();
   launcherInGame = true;
+  hud.clearFaultTip();
   hud.show(false);
   launcher.show(true, { inGame: true, view: 'home' });
 });
@@ -292,17 +296,23 @@ hud.onSettings = () => {
   if (mode === 'phone') { phone.tab = 'settings'; phone.render(); return; }
   if (mode === 'foot' || mode === 'car') { phone.tab = 'settings'; togglePhone(); }
 };
-// the "stop and get my report" button on the lesson card: ends it now (asks twice on a mock/real test so one misclick never wipes a 15-min drive)
+// the "stop and get my report" button on the lesson card: ends it now (asks twice so one misclick never wipes a drive)
 let stopConfirmTimer = null;
 const resetStopBtn = () => {
   clearTimeout(stopConfirmTimer);
   stopConfirmTimer = null;
-  if (hud.lessonStopEl) hud.lessonStopEl.textContent = 'Stop and get my report';
+  if (hud.lessonStopEl) {
+    hud.lessonStopEl.textContent = 'Stop and get my report';
+    hud.lessonStopEl.classList.remove('confirm');
+  }
 };
 hud.onStopLesson = () => {
   if (!lesson || !car) return;
-  if ((lesson.def.mock || lesson.def.real) && !stopConfirmTimer) {
-    if (hud.lessonStopEl) hud.lessonStopEl.textContent = 'Click again to stop test';
+  if (!stopConfirmTimer) {
+    if (hud.lessonStopEl) {
+      hud.lessonStopEl.textContent = lesson.def.mock || lesson.def.real ? 'Click again to end test' : 'Click again to stop';
+      hud.lessonStopEl.classList.add('confirm');
+    }
     stopConfirmTimer = setTimeout(resetStopBtn, 4000);
     return;
   }
@@ -333,8 +343,25 @@ const down = (...codes) => codes.some((c) => keys.has(c));
 // the learner car's gearbox keys are one-shot presses, picked up by the next readInput()
 const press = { shift: null, ignition: false, pbrakeToggle: false };
 const learnerCar = () => mode === 'car' && car?.drive;
+let lastWasdNudge = 0;
+function trapModalTab(e, el) {
+  if (e.code !== 'Tab' || !el || el.classList.contains('hidden')) return false;
+  const focusables = [...el.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+    .filter((n) => n.offsetParent !== null);
+  if (!focusables.length) return false;
+  const first = focusables[0], last = focusables[focusables.length - 1];
+  if (e.shiftKey && (document.activeElement === first || !el.contains(document.activeElement))) { e.preventDefault(); last.focus(); return true; }
+  if (!e.shiftKey && (document.activeElement === last || !el.contains(document.activeElement))) { e.preventDefault(); first.focus(); return true; }
+  return false;
+}
 window.addEventListener('keydown', (e) => {
   if (e.target?.tagName === 'INPUT') return; // typing on the phone (your number plate): the game keys stay out of it
+  if (e.code === 'Tab') {
+    if (launcher.open && trapModalTab(e, $('launcher'))) return;
+    if (controlsOpen && trapModalTab(e, $('controls'))) return;
+    if (faultsOpen && trapModalTab(e, $('faultsscreen'))) return;
+    if (gamePaused && trapModalTab(e, $('pausescreen'))) return;
+  }
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   const tabTogglesPhone = e.code === 'Tab' && !faultsOpen && !controlsOpen && !gamePaused && !launcher.open && (mode === 'foot' || mode === 'car' || mode === 'phone');
   if (tabTogglesPhone) e.preventDefault();
@@ -381,9 +408,27 @@ window.addEventListener('keydown', (e) => {
     hud.toast(['Chase view', 'Wide view', 'Bonnet view'][camMode], 1200);
   }
   if (e.code === 'KeyM') { const m = audio.toggleMute(); hud.toast(m ? 'Sound off' : 'Sound on', 1200); }
+  // Mental-model nudge: many first-time PC players instinctively press W / S expecting WASD driving
+  if (!e.repeat && (e.code === 'KeyW' || e.code === 'KeyS') && (mode === 'car' || mode === 'foot')) {
+    const now = performance.now();
+    if (now - lastWasdNudge > 10000) {
+      lastWasdNudge = now;
+      hud.toast(mode === 'car'
+        ? 'Use ↑ (or A) for gas, ↓ (or B) for brake, and ← → to steer · press H for controls'
+        : 'Use ↑ / ↓ to walk and ← → to turn · press H for controls', 4200);
+    }
+  }
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
+// Auto-pause when the player switches tabs or minimizes the browser so the clock & faults don't keep running while away
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  keys.clear();
+  if (!gamePaused && !controlsOpen && !launcher.open && !faultsOpen && (mode === 'car' || mode === 'foot')) {
+    togglePause();
+  }
+});
 
 function readInput() {
   const learner = learnerCar();
@@ -466,6 +511,7 @@ function interact() {
     car = null;
     mode = 'foot';
     snapCamera();
+    hud.clearFaultTip();
     hud.exam(null, false);
     if (drove) showDriveResult(freeExam.result()); // every drive gets its result
     return;
@@ -1220,12 +1266,17 @@ const lessonHooks = {
     return { m, box: world.colliders.obb(p.x, p.z, 1.9, 4.5, p.heading) };
   },
   removeParked(h) { h.m.root.parent?.remove(h.m.root); world.colliders.remove(h.box); },
-  flash(text) { hud.toast(text, 2600); audio.sfx('spend'); },
+  flash(text, sev = 'minor', cat = null) {
+    if (lesson?.def?.real) return; // main exam stays silent until debrief
+    hud.faultTip({ sev, cat: cat || text, tip: whatToDoFor(cat || text) }, sev === 'minor' ? 6500 : 8000);
+    audio.sfx('spend');
+  },
   cancelled(why) {
     clearTimeout(lessonClearTimer);
     resetStopBtn();
     lesson = null;
     freeExam.reset();
+    hud.clearFaultTip();
     hud.exam(null, false);
     hud.lesson(null);
     hud.satnav(null);
@@ -1237,6 +1288,7 @@ const lessonHooks = {
     const run = lesson;
     lesson = null;
     freeExam.reset();
+    hud.clearFaultTip();
     hud.exam(null, false);
     clearTimeout(lessonClearTimer);
     hud.lesson(null);
@@ -1489,6 +1541,7 @@ async function setUpLesson(id) {
   const tiled = where !== 'uk'; // Kent and the cities stream tiles: warm them behind a fade
   clearTimeout(lessonClearTimer);
   resetStopBtn();
+  hud.clearFaultTip();
   if (lesson) lesson.cancel();
   hud.exam(null, false); // a set lesson marks its own route; hide the free-drive tally
   const prevSnap = { car, mode, px: player.pos.x, pz: player.pos.z, ph: player.heading };
@@ -1996,7 +2049,19 @@ if (isPhoneVisitor()) {
   });
 }
 
-await download('The game', () => loadAll(renderer, (p) => { startBtn.textContent = `Loading ${Math.round(p * 100)}%`; }));
+const loadBar = $('load-bar');
+const setLoadProgress = (pct, indeterminate = false) => {
+  if (!loadBar) return;
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  loadBar.setAttribute('aria-valuenow', String(clamped));
+  loadBar.classList.toggle('indeterminate', indeterminate);
+  if (loadBar.firstElementChild) loadBar.firstElementChild.style.width = `${Math.max(6, clamped)}%`;
+};
+await download('The game', () => loadAll(renderer, (p) => {
+  const pct = Math.round(p * 100);
+  startBtn.textContent = `Loading ${pct}%`;
+  setLoadProgress(p * 72);
+}));
 player.mesh = buildPlayer(state.look);
 const houseHooks = {
   toast: (t, ms) => hud.toast(t, ms),
@@ -2008,10 +2073,13 @@ setCityHooks(houseHooks);
 // Driving City (Nov 2026): home moved from Herne Bay into the city, and the cars bought there went with it
 if (!HOMES.includes(state.world)) state.world = 'city';
 for (const c of state.owned.cars) if (c.world === 'kent') c.world = 'city';
-startBtn.textContent = 'Loading the city'; // (the map is the biggest download: say so, not a stuck 100%)
+startBtn.textContent = 'Loading the city…'; // (the map is the biggest download: say so, not a stuck 100%)
+setLoadProgress(84, true);
 await download('The city map', () => loadRegion('city'));
 world = getWorld('city'); // home first; the other worlds build on demand
 renderer.compile(world.scene, camera);
+setLoadProgress(100, false);
+loadBar?.classList.add('done');
 booted = true; // from here the button really is Start
 startBtn.disabled = false;
 startBtn.textContent = 'Start';

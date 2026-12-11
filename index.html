@@ -25,6 +25,7 @@
         <p class="sub">Practice UK driving rules, signs &amp; mock tests.</p>
         <div id="title-actions">
           <button id="start" class="btn-primary" disabled>Loading…</button>
+          <div id="load-bar" class="load-bar" role="progressbar" aria-label="Loading Driving City" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
         </div>
         <div id="mobile-guard" class="mobile-guard hidden">
           <p class="mg-title">Best on a laptop or desktop</p>
@@ -65,6 +66,7 @@
         <div id="trial" class="hidden"></div>
         <div id="lesson" class="hidden"><div class="l-title"></div><div class="l-text"></div><div class="l-coach"></div><button id="lesson-stop-btn" type="button">Stop and get my report</button></div>
         <div id="sign-pop" class="hidden" role="status" aria-live="polite"><canvas class="sp-img" width="96" height="96"></canvas><div class="sp-body"><div class="sp-name"></div><div class="sp-text"></div></div></div>
+        <div id="fault-tip" class="hidden" role="status" aria-live="polite"><div class="ft-head"><span class="ft-sev"></span><span class="ft-cat"></span></div><div class="ft-do"><b>What you could have done:</b> <span class="ft-text"></span></div></div>
       </div>
 
       <!-- top right: test instruction checklist and licence announcements -->

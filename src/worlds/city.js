@@ -25,7 +25,7 @@ import { buildSeaShips } from '../kent/ships.js';
 import { SignalSystem } from '../kent/signals.js';
 import { KentTraffic } from '../kent/traffic.js';
 import { testCentreLayout } from '../kent/lesson-routes.js';
-import { districtName } from '../site-config.js';
+import { districtName, localizePlace } from '../site-config.js';
 
 // main.js hands the house its hooks (toasts, the phone, quizzes) before the world is built
 let hooks = {};
@@ -131,7 +131,9 @@ export function buildCity(renderer, { data }) {
       if (h) return h;
       const c = centres.find((k) => Math.hypot(x - k.tc.x, z - k.tc.z) < 60);
       if (c) return `${centreName(c.tc)} test centre`;
-      return net.placeAt(x, z) || areaAt(x, z)?.name;
+      const a = areaAt(x, z);
+      const raw = net.placeAt(x, z);
+      return raw ? localizePlace(raw, a?.id) : a?.name;
     },
     nearSea: (x, z, d = 380) => scenery.inSea(x, z) || scenery.inSea(x + d, z) || scenery.inSea(x - d, z) || scenery.inSea(x, z + d) || scenery.inSea(x, z - d),
     addressAt: (x, z) => net.addressAt?.(x, z),

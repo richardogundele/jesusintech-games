@@ -347,6 +347,53 @@ function pictSkid(ctx, ink, bg) {
   ctx.beginPath(); ctx.moveTo(-82, 118); ctx.bezierCurveTo(-60, 70, -10, 60, 20, 40); ctx.bezierCurveTo(50, 20, 60, 10, 70, 2); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(72, 118); ctx.bezierCurveTo(50, 80, 10, 70, -20, 46); ctx.bezierCurveTo(-50, 24, -62, 12, -76, 2); ctx.stroke();
 }
+// 632: two cars side by side (black on the left, red overtaking on the right)
+function pictOvertaking(ctx, ink, bg) {
+  const car = (cx, col) => {
+    rrectPath(ctx, cx - 72, 24, 144, 72, 18); ctx.fillStyle = col; ctx.fill();
+    rrectPath(ctx, cx - 50, 86, 100, 56, 16); ctx.fill();
+    rrectPath(ctx, cx - 38, 94, 76, 36, 8); ctx.fillStyle = bg; ctx.fill();
+    ctx.fillStyle = col;
+    ctx.fillRect(cx - 64, 0, 28, 30); ctx.fillRect(cx + 36, 0, 28, 30);
+  };
+  car(-88, ink);
+  car(88, PALETTE.red);
+}
+// 770: railway level crossing gate/fence
+function pictGate(ctx, ink) {
+  ctx.fillStyle = ink;
+  ctx.fillRect(-155, 22, 310, 22);
+  ctx.fillRect(-155, 112, 310, 22);
+  for (let i = 0; i < 6; i++) {
+    const x = -140 + i * 52;
+    ctx.fillRect(x, 0, 20, 152);
+    fillPoly(ctx, [[x, 152], [x + 20, 152], [x + 10, 174]], ink);
+  }
+}
+// 771: steam locomotive silhouette for unbarriered level crossing
+function pictTrain(ctx, ink) {
+  ctx.fillStyle = ink;
+  ctx.fillRect(-130, 36, 240, 24); // chassis
+  rrectPath(ctx, -110, 58, 130, 72, 10); ctx.fill(); // boiler
+  ctx.fillRect(16, 58, 84, 114); // cab
+  ctx.fillRect(6, 168, 104, 14); // cab roof
+  ctx.fillRect(-94, 126, 28, 52); // funnel
+  ctx.fillRect(-36, 126, 36, 24); // dome
+  for (const x of [-84, -36, 16, 68]) dot(ctx, x, 24, 24, ink); // wheels
+  // steam puffs
+  for (const [cx, cy, r] of [[-78, 200, 18], [-44, 214, 22], [0, 222, 26], [48, 224, 24]]) dot(ctx, cx, cy, r, ink);
+}
+// 7001: person digging a mound (road works ahead)
+function pictRoadworks(ctx, ink) {
+  dot(ctx, 24, 224, 24, ink); // head
+  fillPoly(ctx, [[-6, 198], [40, 186], [24, 108], [-22, 122]], ink); // torso
+  limb(ctx, [[-10, 188], [-46, 146], [-72, 118]], 20, ink); // arms holding shovel
+  limb(ctx, [[22, 114], [52, 62], [44, 10]], 24, ink); // back leg
+  limb(ctx, [[-12, 118], [-26, 60], [-36, 10]], 24, ink); // front leg
+  limb(ctx, [[22, 154], [-108, 42]], 14, ink); // shovel handle
+  fillPoly(ctx, [[-126, 52], [-94, 24], [-136, 4]], ink); // shovel blade
+  fillPoly(ctx, [[-155, 0], [-60, 0], [-102, 54], [-132, 42]], ink); // mound of earth
+}
 // tourist symbols (white on brown), drawn in a unit box 0..1, y up; openings painted in `bg`
 function pictCathedral(ctx, ink, bg) {
   ctx.fillStyle = ink;
@@ -545,6 +592,10 @@ function drawPrims(ctx, prims, sign, flip) {
         else if (p.name.startsWith('adult')) pictPedestrians(ctx, fill);
         else if (p.name.startsWith('bicycle')) pictBicycle(ctx, fill, sign.bg);
         else if (p.name.startsWith('pedestrian')) pictZebraWalker(ctx, fill, sign.bg);
+        else if (p.name.startsWith('no overtaking')) pictOvertaking(ctx, fill, sign.bg);
+        else if (p.name.startsWith('level crossing gate')) pictGate(ctx, fill);
+        else if (p.name.startsWith('level crossing train')) pictTrain(ctx, fill);
+        else if (p.name.startsWith('roadworks')) pictRoadworks(ctx, fill);
         else pictSkid(ctx, fill, sign.bg);
         ctx.restore();
         break;
@@ -657,7 +708,7 @@ function drawOctagon(entry, opts, detail) {
 
 // rect-frame signs with fixed mm geometry: 20 zone, one way, countdown markers, chevron board
 function drawRectPrims(entry, opts, detail) {
-  let W, H, prims = entry.symbol.prims, sign = { bg: colour(entry.bg), border: PALETTE.black }, radius = 0;
+  let W, H, prims = entry.symbol.prims, sign = { bg: colour(entry.bg), border: colour(entry.border?.colour || 'black') }, radius = 0;
   if (entry.symbol.overall) { [W, H] = entry.symbol.overall; radius = entry.border?.cornerRadius || 15; }
   else if (entry.id === 'zone_20') { W = 600; H = 780; radius = 30; }
   else if (entry.id === 'one_way') { W = 300; H = 450; radius = 12; sign.border = PALETTE.white; }
@@ -671,7 +722,7 @@ function drawRectPrims(entry, opts, detail) {
   }
   const cv = newCanvas(W, H, detail);
   const { ctx, k, ox, oy } = cv;
-  ctx.fillStyle = sign.border; ctx.fillRect(0, 0, cv.W, cv.H);
+  if (!opts.cutout) { ctx.fillStyle = sign.border; ctx.fillRect(0, 0, cv.W, cv.H); }
   ctx.setTransform(k, 0, 0, k, ox, oy);
   const refMm = H; // these are sized by height in the catalogue
   let gap = null;

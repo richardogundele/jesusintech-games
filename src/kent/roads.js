@@ -1479,15 +1479,14 @@ export function makeRoadMaterials({ pbr, decal = null, planting = null } = {}) {
     settsTop: tex('rectangular_paving', 0x8d8075), // setts and cobbles
     gravelTop: tex('concrete_floor_02', 0x9e927d, { roughness: 0.96 }), // gravel and unsurfaced tracks: mineral grain, not grass
     concreteTop: tex('concrete_floor_02', 0xc4c2bc), // concrete carriageway and speed humps: real pale slabs
-    // a UK footway is grey tarmac or grey slabs. The paving set is brown brick, which made every
-    // pavement in Kent look like a muddy driveway.
-    paving: tex('clean_asphalt', 0xb4b0a8),
+    // a UK footway is grey tarmac or grey slabs, kept slightly darker than the pale granite kerb so kerbs read crisply
+    paving: tex('clean_asphalt', 0x9a968e),
     // a street dressed as a high street gets block paving footways, not grey tarmac
-    pavingBlock: tex('rectangular_paving', 0xd6cbb8),
+    pavingBlock: tex('rectangular_paving', 0xc9bea9),
     grass: tex('leafy_grass', 0x769856),
     white: flat(0xdcdcd6, { roughness: 0.82 }), // calm off-white thermoplastic so markings don't bloom like neon
     yellow: flat(0xdcb432, { roughness: 0.8 }),
-    kerb: tex('concrete_floor_02', 0xa6a299, { roughness: 0.92 }),
+    kerb: tex('concrete_floor_02', 0xe4e0d8, { roughness: 0.78 }), // bright pale UK granite/precast kerbstone
     barrier: new THREE.MeshStandardMaterial({ color: 0x8c9196, metalness: 0.25, roughness: 0.6 }), // dull galvanised, not glaring chrome-white
     concrete: tex('concrete_floor_02', 0xb6b2aa, { roughness: 0.88 }),
     decal, planting,
@@ -1499,7 +1498,7 @@ export function flatRoadMaterials() {
   const m = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, ...extra });
   return { asphalt: m(0x555555), asphaltDark: m(0x444444),
     trunkTop: m(0x767778), streetTop: m(0x55544f), laneTop: m(0x474338), settsTop: m(0x5e564d), gravelTop: m(0x79705c), concreteTop: m(0x8a8882),
-    paving: m(0xbbb6ad), pavingBlock: m(0xb9ab98), grass: m(0x6f9a52), white: m(0xf2f2ee), yellow: m(0xe8c23a), kerb: m(0xa9a59c), barrier: m(0xc4c8cc), concrete: m(0xb9b5ad), decal: null, planting: null };
+    paving: m(0x9e9a92), pavingBlock: m(0xb9ab98), grass: m(0x6f9a52), white: m(0xf2f2ee), yellow: m(0xe8c23a), kerb: m(0xe2ded6), barrier: m(0xc4c8cc), concrete: m(0xb9b5ad), decal: null, planting: null };
 }
 
 /**
@@ -1578,7 +1577,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       i = j;
     }
   };
-  /** kerb L-profile over exact runs at lateral offset e on side `side` (+1 left): vertical face toward the road and a 0.15 top */
+  /** kerb profile over exact runs at lateral offset e on side `side` (+1 left): vertical road face, pale stone top, and sealed back lip */
   const kerbRuns = (frames, e, side, runs, kw = null) => {
     const K = batch('kerb');
     const o0 = (f) => (typeof e === 'function' ? e(f) : e) * side, o1 = (f) => ((typeof e === 'function' ? e(f) : e) + (kw ? kw(f) : KERB_W)) * side;
@@ -1588,6 +1587,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       for (let i = 0; i < S.length - 1; i++) {
         if (!inBox(S[i].x, S[i].z) && !inBox(S[i + 1].x, S[i + 1].z)) continue;
         K.wall([offsetPt(S[i], o0(S[i])), offsetPt(S[i + 1], o0(S[i + 1]))], Y_ROAD, KERB_H, -side);
+        if (KERB_H > Y_PAVE) K.wall([offsetPt(S[i], o1(S[i])), offsetPt(S[i + 1], o1(S[i + 1]))], Y_PAVE, KERB_H, side);
       }
     }
   };
@@ -1933,9 +1933,12 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
         // corner beside a third road was simply laid across that. (The arc's own ends are on the
         // two edges it joins, so it is the points between them that are asked.)
         if (arc.slice(1, -1).some(([x, z]) => onCarriageway(x, z, 0.6))) continue;
-        // kerb round the bell mouth and the pavement behind it
+        // kerb round the bell mouth (always offset outward toward the corner centre f.O, never into the road) and pavement behind it
         const K = batch('kerb');
-        strokeTop(K, arc, KERB_W, KERB_H, 1);
+        const mid = arc[arc.length >> 1], nxt = arc[(arc.length >> 1) + 1] || arc[(arc.length >> 1) - 1];
+        const adx = nxt[0] - mid[0], adz = nxt[1] - mid[1];
+        const toO = adz * (f.O[0] - mid[0]) - adx * (f.O[1] - mid[1]); // >0: corner centre O is to the left of arc (+1 side)
+        strokeTop(K, arc, KERB_W, KERB_H, toO > 0 ? 1 : -1);
         K.wall(arc, Y_ROAD, KERB_H, -1);
         K.wall(arc.slice().reverse(), Y_ROAD, KERB_H, -1);
         if (f.rf > 2.6) {
@@ -3177,13 +3180,13 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
       const Lf = (t) => offsetPt(frameAt(p.frames, s0 + dir * t * Ls), wH(t)), Rf = (t) => offsetPt(frameAt(p.frames, s0 + dir * t * Ls), -wH(t));
       hatch(W, Lf, Rf, Ls, Y_MARK, { spacing: 2.0, w: 0.15, boundary: { w: 0.15, solid: true }, steps: 24 });
       if (a.splitter) {
-        const Kb = batch('kerb'), Pb = batch('paving');
+        const Kb = batch('kerb');
         const outline = [];
         const n = 12;
         const sk = (k) => 0.4 + ((Ls * 0.72 - 0.4) * k) / n;
         for (let k = 0; k <= n; k++) outline.push(offsetPt(frameAt(p.frames, s0 + dir * sk(k)), Math.max(0.05, wH(sk(k) / Ls) - 0.45)));
         for (let k = n; k >= 0; k--) outline.push(offsetPt(frameAt(p.frames, s0 + dir * sk(k)), -Math.max(0.05, wH(sk(k) / Ls) - 0.45)));
-        Pb.poly(outline, KERB_H + 0.01, uvWorld);
+        Kb.poly(outline, KERB_H + 0.01, uvWorld);
         const loop = [...outline, outline[0]];
         Kb.wall(loop, Y_ROAD, KERB_H + 0.01, 1);
         Kb.wall(loop.slice().reverse(), Y_ROAD, KERB_H + 0.01, 1);
