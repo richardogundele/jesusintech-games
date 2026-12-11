@@ -384,8 +384,14 @@ export class LessonRun {
     this.dist = Math.sqrt(bd);
   }
 
+  // A roundabout counts from 28 m before its give-way line until 110 m past it, and never ends
+  // sooner than 40 m past the exit: on a big ring the way round alone can use up the 110 m, and the
+  // kerb check came back on in the exit's bell mouth, as little as 14 m past the exit and 8 m off the
+  // ring, while the car was still straightening up (onto Pickards Way and the Bedworth Bypass in
+  // Coventry, V7 Saxon Street in Milton Keynes).
   nearJunction(margin = 28) {
-    return this.events.some((e) => (this.kent ? NEAR_KENT : NEAR_WM).includes(e.kind) && this.s > e.s - margin && this.s < e.s + (e.kind === 'rb' ? 110 : margin))
+    return this.events.some((e) => (this.kent ? NEAR_KENT : NEAR_WM).includes(e.kind) && this.s > e.s - margin
+      && this.s < (e.kind === 'rb' ? Math.max(e.s + 110, (e.exitS ?? e.s) + 40) : e.s + margin))
       || this.world.rbs.some((rb) => Math.hypot(this.carPos.x - rb.x, this.carPos.z - rb.z) < rb.outer + 8);
   }
 
