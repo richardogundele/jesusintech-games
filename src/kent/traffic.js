@@ -1016,7 +1016,11 @@ export class KentTraffic {
       m.visible = near;
       if (!near) continue;
       const out = this.#pushOut(p.x, p.z), px = out ? out.x : p.x, pz = out ? out.z : p.z;
-      m.position.set(px, (this.groundY ? this.groundY(px, pz, m.position.y) : 0) + (p.inRoad ? 0.02 : Y_PAVE), pz);
+      // Compute exact surface height directly from terrain + this pedestrian's own road deck
+      // (feeding m.position.y + Y_PAVE back into deckNear ratcheted pavement pedestrians into the sky)
+      const baseY = this.groundY ? this.groundY(px, pz, null) : 0;
+      const deckY = p.way?.hasDeck ? this.net.deckAt(p.way, p.s) : 0;
+      m.position.set(px, baseY + deckY + (p.inRoad ? 0.02 : Y_PAVE), pz);
       m.rotation.y = p.heading;
       m.userData.animate?.(p.speed, dt);
     }
@@ -1174,6 +1178,7 @@ export class KentTraffic {
       A.v = Math.min(A.vcap[0] * 0.9, Math.sqrt(2 * STOP_BRAKE * Math.max(0, first - 3))); A.stun = 0; A.stopT = 0; A.extTried = false; A.lastGroup = null; A.lastGroupS = -1e9;
       A.held = false; A.freeD = Infinity; A.minorNode = 0; A.minorNode2 = 0; A.nudge = 0; A.nudgeT = 0; A.blockId = 0; A.bumpId = 0; A.blockedByMe = false; A.backUp = 0; A.noRoom = false; A.ghost = 0; A.drop = false; A.passT = 0; A.passOff = 0;
       this.#move(A, 0);
+      if (A.mesh) A.mesh.position.set(A.x, (this.groundY ? this.groundY(A.x, A.z, null) : 0) + (w.hasDeck ? net.deckAt(w, s) : 0), A.z);
       this.cars.push(A);
       this.stats.spawned++;
       if (this.onEvent) this.onEvent('spawn', A, dp);
@@ -1661,6 +1666,11 @@ export class KentTraffic {
       const f = wayFrame(w, p.s, p.i);
       p.x = f.x + f.dz * p.side * p.off; p.z = f.z - f.dx * p.side * p.off;
       p.heading = Math.atan2(f.dx * p.dir, f.dz * p.dir); p.speed = p.v;
+      if (p.mesh) {
+        const baseY = this.groundY ? this.groundY(p.x, p.z, null) : 0;
+        const deckY = w.hasDeck ? this.net.deckAt(w, p.s) : 0;
+        p.mesh.position.set(p.x, baseY + deckY + Y_PAVE, p.z);
+      }
       this.peds.push(p);
       return true;
     }

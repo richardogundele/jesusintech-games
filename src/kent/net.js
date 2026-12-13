@@ -741,7 +741,8 @@ export class RoadNet {
     // traffic.js only places a car's mesh while it is on screen and feeds that mesh's own y back in
     // here, so a car returning to view carries a height from wherever it last was. Holding that
     // unbounded would float it; holding at most a real deck cannot lift anything above a bridge.
-    if (bestScore === Infinity) return Math.min(this.maxDeck || 0, Math.max(0, prevY - terrainY));
+    // Only hold height across a coverage gap when a raised deck is actually nearby; on flat ground always stay at 0
+    if (bestScore === Infinity) return raised ? Math.min(this.maxDeck || 0, Math.max(0, prevY - terrainY)) : 0;
     // ...but if a road IS here and none of it is decked, best stays 0. The road the point is on has
     // been chosen; the height is the surface's there, which is that road's own along its own line
     // and shared with its neighbours where they run together (deckBlend).
