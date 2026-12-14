@@ -77,6 +77,9 @@ const ICON = {
   brake: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.6"/><path d="M2.4 3.8a7 7 0 0 0 0 8.4M13.6 3.8a7 7 0 0 1 0 8.4"/></svg>',
 };
 
+// minimap road tiers, by OSM class: main roads drawn over the rest, side streets and service roads faint
+const MAP_MAJOR = /^(motorway|trunk|primary|secondary|tertiary)(_link)?$/;
+const MAP_MINOR = /^(service|living_street|track|pedestrian|unclassified)$/;
 export class Hud {
   constructor() {
     this.el = $('hud');
@@ -677,24 +680,29 @@ export class Hud {
     const rx = -Math.cos(heading), rz = Math.sin(heading);
     const tx = (wx, wz) => cx + ((wx - x) * rx + (wz - z) * rz) * scale;
     const ty = (wx, wz) => cy - ((wx - x) * fx + (wz - z) * fz) * scale;
-    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    for (const r of world.roads) {
-      const pts = r.points;
-      if (!pts.length) continue;
-      ctx.lineWidth = Math.max(1.25, r.width * scale * 0.42);
-      ctx.beginPath();
-      pts.forEach((p, i) => (i ? ctx.lineTo(tx(p.x, p.z), ty(p.x, p.z)) : ctx.moveTo(tx(p.x, p.z), ty(p.x, p.z))));
-      if (r.closed) ctx.closePath();
-      ctx.stroke();
+    // Side streets faint and thin, main roads (B roads and up) on top, brighter and wider: every road
+    // drawn alike was a tangle of equal grey lines in which the road you were on did not stand out.
+    // (a road with no class -- the worlds that are not the city -- is drawn as before)
+    const line = (pts, closed) => { ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(tx(p.x, p.z), ty(p.x, p.z)) : ctx.moveTo(tx(p.x, p.z), ty(p.x, p.z)))); if (closed) ctx.closePath(); ctx.stroke(); };
+    const tier = (r) => (r.cls == null ? 1 : MAP_MAJOR.test(r.cls) ? 2 : MAP_MINOR.test(r.cls) ? 0 : 1);
+    for (const t of [0, 1, 2]) {
+      ctx.strokeStyle = t === 2 ? 'rgba(255,255,255,0.72)' : t === 1 ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.22)';
+      for (const r of world.roads) {
+        if (r.points.length < 2 || tier(r) !== t) continue;
+        ctx.lineWidth = t === 0 ? 1 : Math.max(t === 2 ? 2.2 : 1.25, r.width * scale * 0.42);
+        line(r.points, r.closed);
+      }
     }
+    // the way ahead: a dark edge under it so it reads against the roads it runs along
     if (path?.length > 1) {
-      ctx.strokeStyle = 'rgba(53,174,226,0.95)';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      path.forEach((p, i) => (i ? ctx.lineTo(tx(p.x, p.z), ty(p.x, p.z)) : ctx.moveTo(tx(p.x, p.z), ty(p.x, p.z))));
-      ctx.stroke();
+      ctx.strokeStyle = 'rgba(10,12,16,0.85)';
+      ctx.lineWidth = 6;
+      line(path);
+      ctx.strokeStyle = 'rgba(53,174,226,1)';
+      ctx.lineWidth = 3.5;
+      line(path);
     }
     for (const c of cars) {
       ctx.fillStyle = '#' + c.spec.color.toString(16).padStart(6, '0');
@@ -708,9 +716,13 @@ export class Hud {
     ctx.font = `600 10px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif`;
     ctx.textBaseline = 'middle';
     for (const l of [...world.landmarks, ...marks]) {
-      // clamp the blip inside the rectangle's edges rather than a circle's rim
-      let px = Math.max(9, Math.min(W - 9, tx(l.x, l.z)));
-      let py = Math.max(9, Math.min(H - 9, ty(l.x, l.z)));
+      // A target off the map is pinned inside the edge, pointing the way to it. A landmark off the map
+      // is not drawn at all: pinned too, the far ones piled up in the corners as white dots that
+      // meant nothing.
+      const ox = tx(l.x, l.z), oy = ty(l.x, l.z);
+      if (!marks.includes(l) && (ox < 0 || ox > W || oy < 0 || oy > H)) continue;
+      let px = Math.max(9, Math.min(W - 9, ox));
+      let py = Math.max(9, Math.min(H - 9, oy));
       ctx.fillStyle = l.color;
       ctx.strokeStyle = 'rgba(10,12,16,0.7)';
       ctx.lineWidth = 1.5;

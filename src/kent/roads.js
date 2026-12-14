@@ -1660,7 +1660,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
     // within 0.5 m, median 0.02 m; the rest are real road ends that happen to sit near the seam.
     // Frames are at most 6 m apart, so the overlap this adds is small.
     let run = [], last = -99;
-    const flush = () => { if (run.length > 1) roads.push({ points: run, width: d.width, closed: false }); run = []; };
+    const flush = () => { if (run.length > 1) roads.push({ points: run, width: d.width, cls: way.cls, closed: false }); run = []; }; // (cls: the minimap draws main roads above side streets)
     const pt = (f) => new THREE.Vector3(f.x, 0, f.z);
     for (let i = 0; i < frames.length; i++) {
       const f = frames[i];

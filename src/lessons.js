@@ -1481,10 +1481,14 @@ export class LessonRun {
     if (this.kent) this.hooks.satnav?.(null);
   }
 
-  /** route as a few points for the minimap */
-  path(step = 6) {
-    const out = [];
-    for (let i = this.idx; i < this.route.pts.length; i += step) out.push(this.route.pts[i]);
+  /**
+   * The route as a few points for the minimap: the next `ahead` metres of it, as a sat nav shows it.
+   * All of what was left, a test route that wound back through the same streets later lay across the
+   * map four and five times over, and which blue road was the one to take next could not be told.
+   */
+  path(step = 6, ahead = 600) {
+    const out = [], pts = this.route.pts, end = this.s + ahead;
+    for (let i = this.idx; i < pts.length && pts[i].s <= end; i += step) out.push(pts[i]);
     return out;
   }
 }
