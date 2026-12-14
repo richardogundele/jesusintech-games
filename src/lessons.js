@@ -11,7 +11,7 @@
 // (kentEvent, kentPosition and the Kent careful driver, carefulKent).
 import * as THREE from 'three';
 import { buildRoute, MPH, LANE, LW, LOT, BAYS, inLot } from './worlds/uk.js';
-import { buildKentRoute, KENT_ROUTES, idxAtS, shiftSpec, CENTRES } from './kent/lesson-routes.js';
+import { buildKentRoute, KENT_ROUTES, idxAtS, shiftSpec, CENTRES, PARK_R, PARK_END } from './kent/lesson-routes.js';
 import { pedalsManual, pedalsAuto, gearFor } from './pedals.js';
 import { seeded, estimateMinutes, longerWay, sameLine, signsOnRoute } from './kent/test-routes.js';
 import { scoreSheet, debrief } from './dl25.js';
@@ -1734,7 +1734,7 @@ function carefulKent(run, car, st, bad) {
   const plan = st.plan;
   let want = plan[Math.min(pts.length - 1, run.idx + 1)];
   if (bad.speed) want = Math.max(want, plan[run.idx]); // the over-speeder doesn't plan ahead either
-  let reverse = false, revInto = false, legSeen = false;
+  let reverse = false, revInto = false, legSeen = false, parIn = null;
   // on the last leg of a car park course (every leg boundary passed, and that leg is a reversing one)
   const lastLeg = run.route.pts[run.idx]?.rev && !run.events.some((q) => q.kind === 'leg' && !q.passed);
   // let go of a lane hold (laneGap): one more look in the mirror as the car moves across
@@ -1750,6 +1750,10 @@ function carefulKent(run, car, st, bad) {
     // signals: the window each manoeuvre wants
     const sig = signalFor(e, s);
     if (sig && !out.indicator) out.indicator = sig;
+    // pulling up alongside the car in front of a parking space, and waiting there to back in: signal left
+    // (until it does move back: the leg counts as passed at the first creep in reverse, and with a car
+    // close behind the autopilot waits there for it to go round, which it does for a learner signalling)
+    if (e.kind === 'parallel' && e.legs && !e.pp?.moved && ahead < 80 && !out.indicator) out.indicator = 'left';
     switch (e.kind) {
       case 'emerge': case 'cross': {
         // creep to the line slow enough to look properly, then wait for a gap
@@ -1925,8 +1929,9 @@ function carefulKent(run, car, st, bad) {
         break;
       }
       case 'parallel':
+        if (e.legs) { if (lastLeg) { if (e.pp?.phase !== 'done') parIn = e; else want = 0; } break; } // the parking practice on the road: back into the space (parallelKent)
         if (e.course) { if (lastLeg) { if (s < e.s - 0.4) revInto = true; else want = 0; } break; } // the last leg of the car park course: back into the space
-      // falls through: the parking practice on the road pulls up alongside; the bot does not reverse park there
+      // falls through: a parallel end with no reversing leg is pulled up at like a pull-up
       case 'pullup': if (ahead < 45) want = Math.min(want, Math.max(0, ahead - 12) * 0.35); break;
       case 'baypark':
         if (!e.reverse) { if (e.s - s < 30) want = Math.min(want, stopIn(e.s - 0.25 - s)); break; }
@@ -1947,6 +1952,18 @@ function carefulKent(run, car, st, bad) {
         break;
       }
     }
+  }
+  // backing into the space: not with a car close behind (traffic follows the learner into the street
+  // and stops behind it; reversing then backed into one, Manchester seed 15). Wait for it to go round.
+  // Before setting off back, nobody within 20 m behind (one standing there goes round a learner
+  // signalling left; one coming up stops well short of one reversing, traffic.js MANOEUVRE_GAP); once
+  // going, only someone in the way stops it. And a look round just before it moves.
+  if (parIn) {
+    const pp = parIn.pp || (parIn.pp = { phase: 'back' });
+    if (pp.phase !== 'done' && !clearBehind(run, car, pp.moved ? 3 : 15)) { want = 0; pp.lookT = null; }
+    else if (!pp.moved && pp.lookT == null) { pp.lookT = st.t; out.mirror = true; want = 0; }
+    else if (!pp.moved && st.t - pp.lookT < 0.8) want = 0;
+    else { parallelKent(car, out, parIn); if (pp.phase !== 'done') return out; want = 0; }
   }
   if (reverse) return reverseKent(run, car, out);
   if (revInto) return reverseKent(run, car, out, 2.6); // backing along the path ahead of us in s: the reversing leg into the bay
@@ -2158,6 +2175,43 @@ function reverseKent(run, car, out, ds = -4.5) {
   }
   if (car.vF > -1.1) out.input.down = true;
   out.reverse = true; out.want = 1.1; // for the learner gearbox: back at about 2.5 mph in R
+  return out;
+}
+/**
+ * Backing into a parallel parking space on the road (the parking practice), steered by where the car
+ * is in the space's frame rather than by following the drawn leg: the car turns about its centre
+ * (vehicle.js), so these are the centre's numbers, the same arcs of PARK_R that addRoadParallel draws.
+ * Straight back until two arcs from here would finish at PARK_END; in towards the kerb until an arc
+ * the other way would bring it out straight on the space's line; then that arc, its radius worked out
+ * afresh each step so the car comes straight where it should, whatever the lag of the wheel did to the
+ * first one; then straight back to PARK_END and stop. e.pp keeps the phase.
+ */
+function parallelKent(car, out, e) {
+  const sp = e.space, fx = Math.sin(sp.yaw), fz = Math.cos(sp.yaw), dx = car.pos.x - sp.x, dz = car.pos.z - sp.z;
+  const X = dx * fx + dz * fz, Y = dx * fz - dz * fx;
+  let a = car.heading - sp.yaw; a = Math.atan2(Math.sin(a), Math.cos(a)); // the car's nose from the space's line, + = towards the kerb
+  const wb = car.wheelbase || 2.72, lock = car.spec.steer, pp = e.pp || (e.pp = { phase: 'back' });
+  // (reversing, + steer turns the nose to the left: a grows)
+  const steerFor = (R) => Math.atan(wb / R) / lock, hold = () => THREE.MathUtils.clamp(-3 * a, -0.4, 0.4);
+  const Ye = PARK_END.Y, Xe = PARK_END.X;
+  if (pp.phase === 'back') {
+    const A = Math.max(0, Ye - Y), phi = Math.acos(Math.max(-1, 1 - A / (2 * PARK_R)));
+    if (A < 0.15 || X <= Xe + 2 * PARK_R * Math.sin(phi) + 0.2) pp.phase = A < 0.15 ? 'straight' : 'in';
+  }
+  if (pp.phase === 'in' && Y + PARK_R * (1 - Math.cos(a)) >= Ye - 0.1) pp.phase = 'out';
+  if (pp.phase === 'out' && a >= -0.02) pp.phase = 'straight';
+  if (pp.phase === 'straight' && X <= Xe + 0.15) pp.phase = 'done';
+  if (car.vF < -0.3) pp.moved = true;
+  if (pp.phase === 'done') { out.input.steer = 0; return out; }
+  let steer;
+  if (pp.phase === 'in') steer = -steerFor(PARK_R);
+  else if (pp.phase === 'out') {
+    const room = Ye - Y, c = 1 - Math.cos(a);
+    steer = room > 0.02 && c > 1e-3 ? steerFor(Math.max(wb / Math.tan(lock), room / c)) : 1;
+  } else steer = hold();
+  out.input.steer = THREE.MathUtils.clamp(steer, -1, 1);
+  if (car.vF > -1.1) out.input.down = true;
+  out.reverse = true; out.want = 1.1;
   return out;
 }
 /** oncoming traffic (heading towards me) within `secs` s or `r` m of the junction or point */

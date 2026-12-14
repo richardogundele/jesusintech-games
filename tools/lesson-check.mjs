@@ -75,7 +75,7 @@ export { makeSceneryBuilder } from './src/kent/scenery.js';
 export { makeRoadBuilder, makeRoadMaterials } from './src/kent/roads.js';
 export { makeSignBuilder } from './src/kent/signs-place.js';
 export * as uk from './src/worlds/uk.js';
-export { CENTRES, centreOf, testCentreLayout, KENT_AREAS } from './src/kent/lesson-routes.js';
+export { CENTRES, centreOf, testCentreLayout, KENT_AREAS, parkPracticeSpec } from './src/kent/lesson-routes.js';
 export * as THREE from 'three';
 export * as testRoutes from './src/kent/test-routes.js';
 export { autoPool, wholeCityPool } from './src/kent/auto-pool.js';
@@ -334,6 +334,12 @@ async function runLesson(def, s0, bad = null, maxSec = 3600) {
     ...(flag('clock') ? { clock: (c) => console.log(`   clock ${(c.t / 60).toFixed(2)} min, s ${Math.round(c.s)}: to end at ${c.end.toFixed(2)}`) } : {}),
   };
   const t0 = Date.now();
+  if (def.park) {
+    const tcs = world.net.testCentres || [], tc = tcs[(s0 - 1) % Math.max(1, tcs.length)], h = tc && world.net.nearest(tc.x, tc.z, 300);
+    const spec = h && G.parkPracticeSpec(world.net, { x: h.px, z: h.pz });
+    if (!spec) return { id: def.id, trans: trans || 'arcade', bad: null, done: false, passed: false, cancelled: 'no marked space near the start', counts: { minor: 0, serious: 0, dangerous: 0 }, faults: [], said: [], waits: [] };
+    def = { ...def, spec };
+  }
   const run = new LessonRun(world, def, hooks);
   if (kent && flag('colliders')) addWorldColliders(world, run.route.pts);
   if (bad?.runReds && kent) {
@@ -470,11 +476,12 @@ for (const id of ids.length ? ids : ['all']) {
 }
 // a lesson for the other gearbox (clutch control in an automatic) is skipped
 if (TRANS !== 'none') list = list.filter((l) => !l.trans || l.trans === TRANS);
-// Parking practice has no fixed route: the game resolves a space near the car and writes the spec at
-// the time (main.js), so there is nothing here to drive. It used to throw partway through a run of
-// everything, which took the lessons after it with it.
-if (list.some((l) => l.park)) {
-  if (ids.includes('park')) console.log('skip park: parking practice has no fixed route (the game writes its spec from the space nearest the car), so there is nothing for this tool to drive');
+// Parking practice has no fixed route: the game takes the marked space nearest the car and writes
+// the spec at the time (main.js, lesson-routes.js parkPracticeSpec). Here each seed starts on the road
+// nearest one of the city's test centres, in turn, and drives to the space nearest that. It needs
+// the city (--city): the parked cars are on its streets.
+if (list.some((l) => l.park) && !flag('city')) {
+  if (ids.includes('park')) console.log('skip park: parking practice needs --city (the parked cars, and the marked spaces between them, are on its streets)');
   list = list.filter((l) => !l.park);
 }
 const range = (t) => t.split(',').flatMap((x) => { const [a, b] = x.split('-').map(Number); return b ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : [a]; });

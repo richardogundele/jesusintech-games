@@ -107,12 +107,10 @@ export function buildKentRoute(net, spec, { rnd = Math.random, legs = null } = {
   fixLines(net, pts, events);
   events = dedupe(events);
   const viaXZ = (spec.vias || []).map((v) => (typeof v === 'number' ? { x: net.nodes.get(v).x, z: net.nodes.get(v).z } : v));
-  // parking practice: the pull-up at the end becomes the parallel park into the space the spec names
-  if (spec.end === 'parallel' && spec.space) {
-    const pu = events.find((e) => e.kind === 'pullup');
-    if (pu) Object.assign(pu, { kind: 'parallel', space: spec.space, text: 'Pull up alongside the car in front of the marked space, about a metre out from it, then reverse into the space behind it. Finish parallel to the kerb and inside the lines.' });
-  }
   const out = { pts, events, length: lp.length, start: lp.start, layout, route, tc, viaXZ, spec, net }; // spec as resolved (the manoeuvre picked)
+  // parking practice: the pull-up at the end becomes the stop alongside the car in front of the
+  // space, and a reversing leg from there into it
+  if (spec.end === 'parallel' && spec.space) addRoadParallel(out, spec.space);
   if (spec.end === 'baypark' && layout.lot) addBayPark(out, layout, rnd, !!spec.reverse);
   if (spec.end === 'course' && layout.lot) addCarParkCourse(out, layout);
   // part-way pull-ups and the pull up on the right: on quiet, straight stretches of town road
@@ -397,6 +395,87 @@ function addCarParkCourse(out, layout) {
   out.length = s;
   out.parkedCars = P.cars;
   out.bay = B;
+}
+/**
+ * The parking practice's space, at the kerb of a street parked up (parked.js marks one now and then:
+ * a car and a half of kerb between two parked cars). The route ends alongside the car in front of it,
+ * where the pull-up was; from there a reversing leg runs back into the space, as the car park
+ * course's does (addCarParkCourse): straight back, then two arcs of PARK_R, in towards the kerb and
+ * straight again, timed to finish at PARK_END (a little behind the middle of the space, which leaves
+ * room in front). The examiner tracks the car on the leg it is on and says when to reverse; the
+ * autopilot backs in with parallelKent (lessons.js), steering by the same numbers. The two parked
+ * cars either side are the ones the examiner minds being touched.
+ *
+ * The numbers: a learner car 4.53 x 1.94 stopped about 0.7 m out from the front car, a space of
+ * SPACE_L 7.4 with 4.7 m cars 0.4 m past each end. Swept against both cars, arcs of 4 m (the car
+ * turns 3.5 m at full lock) finishing 1.1 m behind the middle keep 0.6 m off each; arcs of 5.2 m
+ * starting with the tail just past the front car's (what this was) went 0.24 m into the front car.
+ */
+export const PARK_R = 4.0; // the arcs into the space (the car's centre): nine tenths of full lock
+export const PARK_END = { X: -1.1, Y: -0.2 }; // where the car's centre finishes, in the space's frame (X along it, Y towards the kerb)
+function addRoadParallel(out, sp) {
+  const { pts, events, net } = out;
+  const pu = events.find((e) => e.kind === 'pullup');
+  if (!pu || pts.length < 2) return;
+  pu.kind = 'leg'; pu.rev = false; pu.nextRev = true; delete pu.text; // the stop alongside: the forward leg ends here
+  const fx = Math.sin(sp.yaw), fz = Math.cos(sp.yaw), lx = fz, lz = -fx; // along the space (the way the car faces in it), and its left: the kerb
+  const last = pts[pts.length - 1], X0 = (last.x - sp.x) * fx + (last.z - sp.z) * fz, Y0 = (last.x - sp.x) * lx + (last.z - sp.z) * lz;
+  const A = Math.max(0.3, PARK_END.Y - Y0), phi = Math.acos(Math.max(-1, 1 - A / (2 * PARK_R))), long = 2 * PARK_R * Math.sin(phi);
+  const X1 = Math.min(X0, PARK_END.X + long), Xe = X1 - long;
+  const P = (X, Y) => ({ x: sp.x + fx * X + lx * Y, z: sp.z + fz * X + lz * Y });
+  const line = [];
+  for (let X = X0; X > X1 + 0.25; X -= 0.5) line.push(P(X, Y0));
+  for (let k = 0; k <= 12; k++) { const t = (phi * k) / 12; line.push(P(X1 - PARK_R * Math.sin(t), Y0 + PARK_R * (1 - Math.cos(t)))); }
+  for (let k = 11; k >= 0; k--) { const u = (phi * k) / 12; line.push(P(Xe + PARK_R * Math.sin(u), Y0 + A - PARK_R * (1 - Math.cos(u)))); }
+  const meta = { way: last.way, lane: 1, rb: null, dir: last.dir, road: { ...(last.road || {}), limit: 10 }, park: true, rev: true };
+  let s = last.s, prev = last;
+  const sStop = s;
+  for (const q of line.slice(1)) { const d = hyp(q.x - prev.x, q.z - prev.z); if (d < 0.05) continue; s += d; prev = { ...q, s, ...meta }; pts.push(prev); }
+  events.push({ kind: 'park', s: sStop, sayS: sStop - 2, text: 'Now reverse into the space behind it, please. Look all round first, and finish parallel to the kerb and inside the lines.' });
+  events.push({ kind: 'parallel', s, space: sp, legs: true, text: 'Pull up alongside the car in front of the marked space, about a metre out from it, then reverse into the space behind it. Finish parallel to the kerb and inside the lines.', sayS: sStop - 90 });
+  out.length = s;
+  // the cars either side of the space
+  const way = net.ways.get(sp.way);
+  out.parkedCars = (way && net.parked ? net.parked.on(way) : []).filter((c) => c.side === sp.side && Math.abs(c.s - sp.s) < sp.len / 2 + 4).map((c) => ({ x: c.x, z: c.z, heading: c.yaw }));
+}
+/**
+ * The parking practice from where the car is: the nearest marked space within r m that a route can
+ * reach travelling the way its side's traffic flows, the route ending alongside the car in front of
+ * it. null when there is none. (main.js; lesson-check)
+ *
+ * The via is the junction the street's traffic on that side comes from, at least PARK_RUN_IN m before
+ * the space, so there is room to line up. A point in the street there (what this was) let the route
+ * arrive at it driving the other way and turn round on the spot, a U-turn 70 m before the space and
+ * up the kerb (Manchester, Ashwood Avenue); a junction holds the route to noUturn's rules. A space
+ * with no such junction (a cul-de-sac's), or no route that way, gives way to the next nearest.
+ */
+const PARK_RUN_IN = 35;
+export function parkPracticeSpec(net, from, r = 3000) {
+  const start = { x: from.x, z: from.z, ...(from.fx != null ? { fx: from.fx, fz: from.fz } : {}) };
+  for (const sp of net.parked?.spacesNear(from.x, from.z, r, 8) || []) {
+    const w = net.ways.get(sp.way), k = sp.side > 0 ? 1 : -1;
+    if (!w?.links?.length || (w.oneway && k < 0)) continue; // (a one-way street's right-hand kerb: the space faces the wrong way)
+    // back along the way against its flow from the space to the first junction PARK_RUN_IN m or more away
+    let li = w.links.findIndex((l) => sp.s >= w.cum[l.i0] && sp.s < w.cum[l.i1]);
+    if (li < 0) continue;
+    let node = null;
+    for (; li >= 0 && li < w.links.length; li -= k) {
+      const l = w.links[li], n = k > 0 ? l.a : l.b, ns = k > 0 ? w.cum[l.i0] : w.cum[l.i1];
+      if (!n) break; // the way's dead end
+      if (Math.abs(sp.s - ns) >= PARK_RUN_IN) { node = n; break; }
+    }
+    if (node == null) continue;
+    const at = (s) => net.laneCentre(w, k, Math.max(0, Math.min(w.len, s))), to = at(sp.s + k * (sp.len / 2 + 2.4 + 1.2));
+    const spec = { centre: 'herne', start, vias: [node], to: { x: to.x, z: to.z }, end: 'parallel', space: sp, noUturn: true };
+    let ok = null;
+    try { ok = net.route({ x: start.x, z: start.z, maxD: 30, ...(start.fx != null ? { fx: start.fx, fz: start.fz } : {}) }, spec.to, { via: spec.vias, noUturn: true, avoid: outerWays(net) }); } catch { ok = null; }
+    // and it comes along the street the way that side's traffic goes: from the junction the route may
+    // not turn straight back (it came out of this street), and round the block it can come at the
+    // space from the far end, which leaves it on the learner's right (Coventry, Hawkhurst Road)
+    const lastWay = ok?.ways[ok.ways.length - 1];
+    if (lastWay && lastWay.way === w && lastWay.dir === k) return spec;
+  }
+  return null;
 }
 /** a polyline with each inner corner replaced by a quadratic curve of the given radius */
 function roundCorners(P, R) {

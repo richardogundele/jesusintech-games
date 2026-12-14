@@ -28,10 +28,9 @@ export const SPACE_L = 7.4; // a marked parallel-parking space: a car and a half
 // and to break a gridlock out of sight. NO_PARKED=1 takes them away in a headless run, to tell
 // their effect from everything else's.
 export const PARKED_ON = !(typeof process !== 'undefined' && process.env?.NO_PARKED);
-// The parallel-park lesson (main.js picks a marked space near the car) is a separate matter: it has
-// not been tried with the streets parked up, and lesson-check cannot drive it, so it stays off the
-// menus until it has been. PARKED=1 shows it, to work on it.
-export const PARK_PRACTICE_ON = typeof process !== 'undefined' && !!process.env?.PARKED;
+// The parallel-park lesson (main.js picks a marked space near the car) needs the marked spaces, so
+// it is on the menus when the parked cars are. lesson-check drives it (park --city).
+export const PARK_PRACTICE_ON = PARKED_ON;
 
 export class ParkedCatalogue {
   constructor(net) { this.net = net; this.cache = new Map(); this.spaces = new Map(); this.enabled = PARKED_ON; }
@@ -153,20 +152,25 @@ export class ParkedCatalogue {
   spacesOn(way) { this.on(way); return this.spaces.get(way.id) || []; }
 
   /** the nearest marked space within r m of a point, or null */
-  nearestSpace(x, z, r) {
-    const net = this.net, seen = new Set();
-    let best = null, bd = r;
+  nearestSpace(x, z, r) { return this.spacesNear(x, z, r, 1)[0] || null; }
+
+  /** the n nearest marked spaces within r m of a point, nearest first */
+  spacesNear(x, z, r, n = 8) {
+    const net = this.net, seen = new Set(), list = [];
     const rings = Math.ceil((r + 6) / net.grid.cell);
     for (let k = 0; k <= rings; k++) {
       net.grid.ring(x, z, k, (items) => {
         for (const { way } of items) {
           if (seen.has(way.id)) continue;
           seen.add(way.id);
-          for (const sp of this.spacesOn(way)) { const d = hypot(sp.x - x, sp.z - z); if (d < bd) { bd = d; best = sp; } }
+          for (const sp of this.spacesOn(way)) { const d = hypot(sp.x - x, sp.z - z); if (d < r) list.push({ sp, d }); }
         }
       });
+      list.sort((a, b) => a.d - b.d);
+      // a ring k cells out holds nothing nearer than (k - 1) cells (and a way's points can sit a cell from its space)
+      if (list.length >= n && (k - 2) * net.grid.cell > list[n - 1].d) break;
     }
-    return best;
+    return list.slice(0, n).map((q) => q.sp);
   }
 
   /** the cars a vehicle travelling `dir` along the way passes on its left, in travel order */

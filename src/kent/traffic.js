@@ -50,6 +50,7 @@ const STOP_BRAKE = 3.5;   // m/s2 to stop at a line
 const FOLLOW_BRAKE = 5;   // m/s2 at most behind a car
 const ACCEL = 2.4, MAX_BRAKE = 9;
 const GAP = 1.6;          // bumper to bumper in a queue (m)
+const MANOEUVRE_GAP = 7; // extra room left behind a learner reversing into a parking space (m)
 const EXIT_CLEAR = false;  // traffic waits at a junction line unless there is room to come out the other side (see #exitBlocked)
 const GIVE_WAY_AT_PARKED = true; // traffic waits short of a run of parked cars for oncoming traffic (see #plan)
 const QUEUE_V = 2;       // slower than this beside a run of parked cars is a queue shuffling forward, not a car coming through (m/s)
@@ -159,6 +160,8 @@ export class KentTraffic {
       me.v += (v - me.v) * Math.min(1, dt * 10);
       if (v > 0.3) { me.fx = vx / v; me.fz = vz / v; }
       me.stillT = me.v < 0.3 ? (me.stillT || 0) + dt : 0; // how long the player has stood: parked, not waiting at a junction
+      // and how long since it last moved backwards (reversing into a parking space: give it room)
+      me.revT = v > 0.3 && obstacle.heading != null && vx * Math.sin(obstacle.heading) + vz * Math.cos(obstacle.heading) < 0 ? 0 : (me.revT ?? 99) + dt;
     } else if (!obstacle) me.v = 0;
     me.x = obstacle ? obstacle.x : null; me.z = obstacle ? obstacle.z : null;
     me.ind = obstacle?.indicator ?? null; // what the player is signalling (read on a roundabout: leaving at the next exit)
@@ -476,7 +479,12 @@ export class KentTraffic {
           // learner was waiting for, and nobody moved again (Moving off, the automatic, seed 2).
           const sameWay = box && A.fx * ofx + A.fz * ofz > 0.85 && al > (A.L + obstacle.L) / 2 - 1 && (this.me.stillT || 0) > 5 && this.me.ind !== 'right' && this.#roomToPass();
           const lat = (headOn || sameWay) && this.me.v < 0.3 && (this.me.stillT || 0) > 3 && clearAhead && d2 < 400 ? this.#pathLat(A, obstacle.x, obstacle.z, s, 25) : 0;
-          const start = lat > (sameWay ? 0.5 : 0.3) && lat < room && !this.#queueAhead(A, 15) && this.#oppositeClear(A, 55);
+          // A learner stopped alongside parked cars and signalling left -- about to reverse into a space
+          // between them (the parking practice) -- is on my line, not pulled in: it has nowhere to pull in
+          // to. Go round it as round the parked cars; queued behind it, it could not back in, and it waited
+          // for me while I waited for it (Manchester seed 15).
+          const beside = sameWay && this.me.ind === 'left' && this.#parkedAround(A, s, al);
+          const start = lat > (sameWay ? (beside ? -0.6 : 0.5) : 0.3) && lat < room && !this.#queueAhead(A, 15) && this.#oppositeClear(A, 55);
           // The move out is decided once, at the start, and held: recomputed from the live offset as
           // the cars moved, it ran away to three metres and more.
           if (start && !(A.passT > 0)) A.passOff = Math.max(-2.8, -(room - lat));
@@ -501,7 +509,11 @@ export class KentTraffic {
           // downstream could tell the difference -- not #gridlocked, which walks blockId, nor the
           // watchdog, which cannot fire anyway because the stuck despawn needs d > UNSEEN and the
           // player's closeness is the very cause of the stop. Diagnostic only; no behaviour reads it.
-          const g = arc - s - A.L / 2 - (box ? this.ext : obstacle.r) - GAP, wasMe = want;
+          // Behind a learner backing into a parking space (it reversed in the last 20 s, facing my way):
+          // stop a few car lengths short, as a driver would, not at the queue gap. At the queue gap the
+          // swing of its nose and tail took it into my front, so it waited for me, and I for it.
+          const manoeuvring = box && (this.me.revT ?? 99) < 20 && A.fx * ofx + A.fz * ofz > 0.5;
+          const g = arc - s - A.L / 2 - (box ? this.ext : obstacle.r) - GAP - (manoeuvring ? MANOEUVRE_GAP : 0), wasMe = want;
           want = follow(want, g, 0, v); if (want < wasMe) byMe = true; if (g < freeD) freeD = g; if (g < gMe) gMe = g;
           // nose to nose with the player's stopped car (it's pulling out, or we've met in a narrow
           // place): after a few seconds back off a couple of metres to give it room, as a driver would
@@ -1146,6 +1158,12 @@ export class KentTraffic {
     let fx = this.P.x - c.x, fz = this.P.z - c.z, f = len(fx, fz);
     if (f < 1) { if (this.me.hx == null) return false; fx = this.me.hx; fz = this.me.hz; f = 1; }
     return (dx * fx + dz * fz) / f < d * 0.34;
+  }
+  /** my path is out round parked cars within 3 m of the point al m ahead of me */
+  #parkedAround(A, s, al) {
+    if (!A.park) return false;
+    for (let j = A.idx; j < A.n && A.ps[j] - s < al + 3; j++) if (A.ps[j] - s > al - 3 && A.park[j]) return true;
+    return false;
   }
   /** the player stands on a road with a lane to overtake in: two-way, or one-way with two lanes or more; not a roundabout */
   #roomToPass() {
