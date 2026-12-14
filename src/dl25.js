@@ -75,6 +75,7 @@ export function rowOf(cat, man = null) {
   if (c.startsWith('positioning: too far from the kerb')) return r('stops');
   if (c.startsWith('positioning: lane discipline')) return r('positioning', 'lane discipline');
   if (c.startsWith('positioning')) return r('positioning', 'normal driving');
+  if (c.startsWith('judgement')) return r('judgement', /overtak/.test(c) ? 'overtaking' : /cross/.test(c) ? 'crossing' : 'meeting');
   if (c.startsWith('pedestrian crossings')) return r('pedestrian');
   if (c.startsWith('pedestrian put at risk')) return r('awareness');
   return r('awareness');

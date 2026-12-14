@@ -14,13 +14,13 @@
 // that did not. A real test taken in between does not break it (it is not practice), nor does it count.
 
 import { LESSONS } from './lessons.js';
-import { PARKED_ON } from './kent/parked.js';
+import { PARK_PRACTICE_ON } from './kent/parked.js';
 
 export const READY_STREAK = 3;
 
 /** the lessons the menus offer for this gearbox, in their order (launcher.js and phone.js filter the same way) */
 export function menuLessons(trans) {
-  return LESSONS.filter((l) => l.world === 'kent' && !l.mock && (!l.trans || l.trans === trans) && (!l.park || PARKED_ON));
+  return LESSONS.filter((l) => l.world === 'kent' && !l.mock && (!l.trans || l.trans === trans) && (!l.park || PARK_PRACTICE_ON));
 }
 
 /** mock passes in a row, newest first, from the test history (the test just driven is already in it) */

@@ -5,7 +5,7 @@ import { state } from './state.js';
 import { LESSONS } from './lessons.js';
 import { GUIDES } from './guides.js';
 import { DL25_ROWS } from './dl25.js';
-import { PARKED_ON } from './kent/parked.js';
+import { PARK_PRACTICE_ON } from './kent/parked.js';
 import { CARS, LEARNER, HOME_FLEET } from './catalog.js';
 import { SITE, MOCK_STYLES } from './site-config.js';
 
@@ -185,7 +185,7 @@ export class Launcher {
   }
 
   lessonsFor(trans) {
-    return LESSONS.filter((l) => l.world === 'kent' && !l.mock && (!l.trans || l.trans === trans) && (!l.park || PARKED_ON));
+    return LESSONS.filter((l) => l.world === 'kent' && !l.mock && (!l.trans || l.trans === trans) && (!l.park || PARK_PRACTICE_ON));
   }
 
   /** Most common DL25 fault row across recent tests */

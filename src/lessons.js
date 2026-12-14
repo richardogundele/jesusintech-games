@@ -111,7 +111,7 @@ const KENT = [
     intro: 'Seven roundabouts ahead, starting in 50 metres. Give way to traffic from your right. Signal left for the first exit, none for straight on, right lane and right signal for exits to the right, and always signal left to leave.',
   },
   {
-    id: 'crossings', world: 'kent', route: 'crossings', title: 'Crossings and lights', blurb: 'Starts right on King\'s Road: 4 zebra crossings and 9 sets of traffic lights through Station Road, High Street and Central Parade.',
+    id: 'crossings', world: 'kent', route: 'crossings', title: 'Crossings and lights', blurb: 'Starts right on King\'s Road: 5 zebra crossings and 5 sets of crossing lights, along Station Road, the High Street and back down Central Parade.',
     intro: "Pedestrian crossings and traffic lights right ahead in 20 mph town streets. Stop for anyone on or waiting at a zebra, and stop behind the white line at red lights.",
   },
   {
@@ -418,6 +418,8 @@ export class LessonRun {
       this.coach?.movingOff();
       this.moved = true; this.movedT = this.t;
       if (!this.mirror.some((m) => this.t - m.t < 10)) this.fault('minor', 'Move off: safety (mirrors)');
+      // out into the path of a car coming up behind, less than two seconds away: it has to brake for us
+      if (this.kent && this.comingUpBehind(car)) this.fault('serious', 'Move off: safety (pulled out in front of traffic)');
       // after an emergency stop you're already in the lane: mirrors yes, signal only if needed
       if (!this.afterStop && !this.sig.some((x) => x.dir === 'right' && this.t - x.t < 10)) this.fault('minor', 'Signals: necessary (moving off)');
     }
@@ -552,6 +554,7 @@ export class LessonRun {
         else if (gap < 0.35) this.fault('minor', 'Clearance: passing parked cars', 'clear', 10);
       }
     }
+    if (this.kent && !parkPhase) this.meeting(dt, car, mph);
     // manoeuvre: count changes of direction and look before reversing
     if (parkPhase) {
       const d = car.vF > 0.3 ? 1 : car.vF < -0.3 ? -1 : 0;
@@ -609,7 +612,7 @@ export class LessonRun {
       if (this.kent ? (p.inRoad && dp < 1.6 && mph > 3) || (touching(car, p) && mph > 8) : dp < 1.6 && mph > 3) { this.lastExtra = { ped: [+p.x.toFixed(1), +p.z.toFixed(1)], kind: p.kind }; this.fault('dangerous', 'Pedestrian put at risk', 'ped', 6); }
     }
     const waitingAhead = this.events.some((e) => (this.kent ? WAIT_KENT : WAIT_WM).includes(e.kind) && s > (e.lineS ?? e.entryS ?? e.s) - 45 && s < (e.lineS ?? e.entryS ?? e.s) + 4)
-      || (this.kent && (here.man || parkPhase || this.queued(car) || this.estop?.state === 'braking'));
+      || (this.kent && (here.man || parkPhase || this.meetWait || this.queued(car) || this.estop?.state === 'braking'));
     if (this.held('slow', this.moved && !waitingAhead && !pullingUp && !nearJ && !parked && mph < Math.min(8, limit * 0.3), dt, 12)) this.fault('minor', 'Progress: undue hesitation', 'slow', 25);
 
     // ---- no entry: the wrong way along a one-way street (only off the route: the route itself is legal) ----
@@ -674,14 +677,17 @@ export class LessonRun {
   /**
    * The examiner keeps an eye on the clock. A route is planned to about a quarter of an hour, but what
    * it takes on the day moves a minute or more either way with the lights and the queues, and nothing
-   * else can pull a slow drive back or fill out a quick one. So, once, with every pull-up and the
-   * manoeuvre done and the car on the route:
+   * else can pull a slow drive back or fill out a quick one. So, once, with the car on the route and
+   * no pull-up or manoeuvre under way or about to be asked for:
    * - running late (what is left would end the test after LATE minutes), it is brought back by a
    *   shorter way: the stretches still to come are dropped and the route goes straight to where it
    *   ends, when that saves half a minute or more and still ends the test after EARLY, on a stretch
-   *   with nothing just said and nothing about to be;
+   *   with nothing just said and nothing about to be. An ordinary pull-up not yet done is asked for
+   *   on the short way, which has to have a place for it (the angled start and the pull up on the
+   *   right have to be done first);
    * - running early (it would end before SOON), it is taken a longer way round: one more estate
-   *   junction to go round before the route carries on (test-routes.js longerWay), to end as near MID
+   *   junction to go round before the route carries on (test-routes.js longerWay), and only with every
+   *   pull-up and the manoeuvre done, to end as near MID
    *   as the streets allow, no sooner than EARLY and a bit and no later than ROOM. Only in the last
    *   LAST minutes, and the more of them are left the earlier it has to be running: the stretch added comes
    *   on top of whatever the test would have taken, so the clock has to be right about that first.
@@ -697,18 +703,34 @@ export class LessonRun {
     this.clockT = this.t + 3;
     const s = this.s, K = g.timeK || 1, LATE = 16.4, EARLY = 14, SOON = 14, MID = 14.7, ROOM = 15.5, LAST = 5;
     if (this.dist > 6 || this.estop?.state === 'braking') return;
-    if (this.events.some((e) => (e.kind === 'stop' || e.kind === 'pullright') && endOf(e) > s)) return;
+    // The pull-ups and the manoeuvre still to come. One under way, or about to be asked for: not now.
+    // An ordinary pull-up further on does not stop a late test being brought back -- it is asked for
+    // on the short way instead (below) -- where waiting for the last of them left nothing to drop: a
+    // second pull-up nine tenths of the way round, reached two minutes behind, and the test ran to
+    // 17.3 (Stoke seed 2).
+    const todo = this.events.filter((e) => (e.kind === 'stop' || e.kind === 'pullright') && endOf(e) > s);
+    if (todo.some((e) => e.s < s + 150)) return;
     const left = estimateMinutes(this.route, s) * K, end = this.t / 60 + left;
     this.hooks.clock?.({ t: this.t, s, end });
     if (this.cut) return;
-    if (end < SOON) { if (left <= LAST && end < SOON - 0.3 * Math.max(0, left - 2)) this.goLonger(car, s, K, end, [EARLY + 0.2 - end, MID - end, ROOM - end]); return; }
-    if (end <= LATE || !(this.spec.vias || []).some((v, i) => this.viaS[i] > s + 10)) return;
+    if (end < SOON) { if (!todo.length && left <= LAST && end < SOON - 0.3 * Math.max(0, left - 2)) this.goLonger(car, s, K, end, [EARLY + 0.2 - end, MID - end, ROOM - end]); return; }
+    // (with more than five minutes to go the clock is less sure of the end, so it has to say later still)
+    if (end <= LATE + (todo.length ? 0.15 * Math.max(0, left - 5) : 0) || !(this.spec.vias || []).some((v, i) => this.viaS[i] > s + 10)) return;
+    // Only an ordinary pull-up is moved. The angled start's parked car is already standing where it
+    // was planned; and the pull up on the right was planned on a quiet street, which the way back
+    // seldom has: moved to a busier road on a Guildford test it took six minutes over 600 m, and the
+    // test brought back to end at 16.3 took 22.
+    if (todo.some((e) => e.angled || e.kind === 'pullright')) return;
+    if (todo.some((e) => e === this.events.find((q) => q.kind === 'stop'))) return; // (nor before the first pull-up, where the independent driving is briefed)
+    const keep = { stops: todo.length, pullRight: false };
     if (this.events.some((e) => (e.exitS ?? e.s) > s - 20 && (e.entryS ?? e.s) < s + 90)) return;
     this.clockT = this.t + 12; // it is late; trying the short way costs a route search, so not every look
     let r = null;
     // (from where the car is, facing the way it faces: the short way may not begin by turning round)
-    try { r = buildKentRoute(this.world.net, { ...this.spec, start: { x: car.pos.x, z: car.pos.z, fx: Math.sin(car.heading), fz: Math.cos(car.heading) }, vias: [], stops: 0, angled: false, pullRight: false }, { rnd: seeded((this.def.seed ?? 1) + 7) }); } catch { r = null; }
+    try { r = buildKentRoute(this.world.net, { ...this.spec, start: { x: car.pos.x, z: car.pos.z, fx: Math.sin(car.heading), fz: Math.cos(car.heading) }, vias: [], stops: keep.stops, angled: false, pullRight: keep.pullRight }, { rnd: seeded((this.def.seed ?? 1) + 7) }); } catch { r = null; }
     if (!r || r.pts.length < 4) return;
+    // every one of them has to have a place on the short way: a test keeps its manoeuvre and its pull-ups
+    if (r.events.filter((e) => e.kind === 'stop').length !== keep.stops || r.events.some((e) => e.kind === 'pullright') !== keep.pullRight) return;
     // (the car is already moving where the short way starts, as it is in `left`: counted as a route
     // from rest it came out 0.19 min long, and a test brought back to "14" ended at 13.7 and 13.8)
     const short = estimateMinutes(r, 0, true) * K;
@@ -719,7 +741,7 @@ export class LessonRun {
     // went over the kerb doing it). Not now, then: the next look may be from a better place.
     if (!sameLine(this.route.pts, s, r)) return;
     this.cut = { t: this.t, s, saved: +(left - short).toFixed(1), end: +(this.t / 60 + short).toFixed(1) };
-    this.reroute(car, true);
+    this.reroute(car, true, keep);
   }
   /**
    * Running early (watchClock): look for the longer way and take it. It begins at a point 80 m or
@@ -897,6 +919,19 @@ export class LessonRun {
     return list;
   }
 
+  /**
+   * A car coming up behind in our lane that will be on us in under two seconds (within 25 m, at
+   * 7 mph or more): moving off now is pulling out in front of it. The autopilot waits for anything
+   * moving within 45 m or six seconds behind, so it is never marked.
+   */
+  comingUpBehind(car) {
+    const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
+    return (this.world.traffic?.cars || []).some((c) => {
+      const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz, lat = dx * fz - dz * fx;
+      return c.v > 3 && !c.blockedByMe && c.fx * fx + c.fz * fz > 0.7 && al < -3 && al > -25 && Math.abs(lat) < 3 && (-al - 4) / c.v < 2; // (not one already slowing to stop behind us)
+    });
+  }
+
   /** a slower vehicle ahead in lane 1 (a reason to be in lane 2) */
   slowAhead(car) {
     const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
@@ -904,6 +939,62 @@ export class LessonRun {
       const dx = c.x - car.pos.x, dz = c.z - car.pos.z, along = dx * fx + dz * fz, lat = dx * fz - dz * fx;
       return along > 0 && along < 160 && Math.abs(lat - LW) < 2.2;
     });
+  }
+
+  /**
+   * Cars parked on our side within `range` m ahead, where the route moves out round them: null, or
+   * { startS, dStart, dEnd, coming }. `coming` is anyone coming the other way who is in the run or
+   * will reach it before we are through (our time to clear it against its time to reach the far
+   * end). Moving cars only: one standing in its own lane beside the run is no reason to wait.
+   */
+  parkedAhead(car, range = PARK_LOOK) {
+    const pts = this.route.pts, s = this.s;
+    if (!pts[this.idx] || pts[this.idx].parked) return null;
+    let j = this.idx + 1;
+    while (j < pts.length && pts[j].s - s < range && !pts[j].parked) j++;
+    if (!(j < pts.length && pts[j].parked && pts[j].s - s < range)) return null;
+    let k = j;
+    while (k < pts.length && pts[k].parked) k++;
+    const dStart = pts[j].s - s, dEnd = pts[Math.min(k, pts.length - 1)].s - s;
+    const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
+    const mine = (dEnd + 8) / Math.max(car.vF, 4) + 1.5;
+    const coming = (this.world.traffic?.cars || []).some((c) => {
+      if (c.fx * fx + c.fz * fz > -0.5) return false;
+      const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz, lat = Math.abs(dx * fz - dz * fx);
+      return c.v > 0.5 && lat < 4.5 && al > dStart - 6 && (al < dEnd + 8 ? c.v >= 2 : (al - dEnd) / c.v < mine); // (slower than 2 m/s beside the run is a queue shuffling forward: passed like one standing, as the traffic does)
+    });
+    return { startS: pts[j].s, dStart, dEnd, coming };
+  }
+
+  /**
+   * Meeting traffic at cars parked on our side: the side with the obstruction gives way (Highway
+   * Code 155). The instructor says so as a run comes up; driving into one with a car coming the
+   * other way is a fault, if there was room to stop when it came into the reckoning (the room the
+   * autopilot brakes in, and two metres: it looks as far ahead as this does, so it is never marked).
+   * Waiting for the car is not hesitation.
+   */
+  meeting(dt, car, mph) {
+    const here = this.route.pts[this.idx];
+    if (!here || this.dist > 6) { this.meetT = 0; this.meetWait = false; return; }
+    if (here.parked) {
+      if (!this.inRun && this.meetT > 1 && this.meetRoom && mph > 3) this.fault('minor', 'Judgement: meeting (oncoming traffic at parked cars)', 'meet', 20);
+      this.inRun = true; this.meetT = 0; this.meetWait = false;
+      return;
+    }
+    this.inRun = false;
+    const near = this.parkedAhead(car);
+    if (near?.coming && !this.meetT) this.meetRoom = near.dStart - car.model.length / 2 - 1.5 >= car.vF * car.vF / (2 * BRAKE) + 2;
+    this.meetT = near?.coming ? (this.meetT || 0) + dt : 0;
+    this.meetWait = !!near?.coming;
+    if (!this.coach || !this.moved) return;
+    const far = this.parkedAhead(car, 45);
+    if (!far || this.meetSaidS === far.startS) return;
+    const first = this.meetSaidS == null;
+    if (!first && (!far.coming || this.t - this.meetSaidT < 30)) return; // after the first: only with someone coming, and not at every run
+    this.meetSaidS = far.startS; this.meetSaidT = this.t;
+    this.coach.speak(this.coach.hints ? 'Hint: parked cars on our side: give way to anyone coming.'
+      : far.coming ? 'Parked cars on our side, and a car coming: hold back and let it through, then mirrors and move out round them.'
+        : first ? 'Parked cars ahead on our side. Mirrors, then move out early and leave a door\'s width. If anyone is coming the other way, hold back and let them through first: the obstruction is on our side.' : '');
   }
 
   rbConflict(car, range = 18, name = null) {
@@ -1183,13 +1274,13 @@ export class LessonRun {
    * end. Its arc lengths carry on from where we are, so the signal and mirror history still lines up;
    * events already passed are gone with the old path and never marked again.
    */
-  reroute(car, home = false) { // home: straight to the end, the stretches still to come dropped (watchClock)
+  reroute(car, home = false, keep = null) { // home: straight to the end, the stretches still to come dropped (watchClock); keep: the pull-ups and the manoeuvre not yet done, asked for on the way
     if (!home) for (const c of this.checks) if (c.st === 'now') { c.st = 'bad'; c.why ||= 'went a different way'; }
     const sNow = this.goodS ?? this.s, net = this.world.net, oldLen = this.route.length;
     const vias = home ? [] : (this.spec.vias || []).filter((v, i) => this.viaS[i] > sNow + 10);
     let r = null;
     // (the seed: a bay park picks its bay with it, and the same test has to come out the same every time)
-    try { r = buildKentRoute(net, { ...this.spec, start: { x: car.pos.x, z: car.pos.z, ...(home ? { fx: Math.sin(car.heading), fz: Math.cos(car.heading) } : {}) }, vias, stops: 0, angled: false, pullRight: false }, this.def.seed != null ? { rnd: seeded(this.def.seed + 7) } : undefined); } catch { r = null; }
+    try { r = buildKentRoute(net, { ...this.spec, start: { x: car.pos.x, z: car.pos.z, ...(home ? { fx: Math.sin(car.heading), fz: Math.cos(car.heading) } : {}) }, vias, stops: keep?.stops ?? 0, angled: false, pullRight: !!keep?.pullRight }, this.def.seed != null ? { rnd: seeded(this.def.seed + 7) } : undefined); } catch { r = null; }
     if (!r || r.pts.length < 4) { this.say(this.def.mock ? "We've gone off the route. Turn round when it's safe and I'll take you back." : "We've gone off the route. Turn round when it's safe."); return; }
     for (const p of r.pts) p.s += sNow;
     for (const e of r.events) for (const k of S_KEYS) if (e[k] != null) e[k] += sNow;
@@ -1205,7 +1296,7 @@ export class LessonRun {
     if (this.estop?.state === 'armed') this.estop = null; // the road it was planned on may not be on the new route
     for (const e of this.events) if (e.parkedH && !e.done) { this.hooks.removeParked?.(e.parkedH); e.parkedH = null; } // a pull-up we'll never reach
     this.route = { ...r, layout: this.route.layout };
-    this.events = r.events.map((e) => ({ ...e, text: dt1Text(e, !!this.def.mock) }));
+    this.events = r.events.map((e) => ({ ...e, text: dt1Text(e, !!this.def.mock), ...(e.kind === 'stop' ? { later: true } : {}) })); // later: not the test's first pull-up (testStopText)
     // the end is the new route's end: left pointing at the old one's pull-up, which lay further on than
     // the new route goes, the test never saw the car arrive and never finished
     this.endEv = this.events.find((e) => e.kind === 'pullup' || e.kind === 'baypark' || e.kind === 'parallel') || this.endEv;
@@ -1365,7 +1456,7 @@ export class LessonRun {
   }
   /** DT1 wording after a pull-up on a test: the independent driving briefing, the emergency stop briefing */
   testStopText(e) {
-    const firstStop = this.events.find((q) => q.kind === 'stop');
+    const firstStop = this.events.find((q) => q.kind === 'stop' && !q.later);
     if (this.def.indepSpec && e === firstStop) return this.indepMode === 'signs'
       ? `Now I would like you to drive independently following the traffic signs for ${this.signsTarget}. Continue to follow the signs until I tell you otherwise. Drive on when you are ready.`
       : "Now I would like you to drive independently, following the directions from the sat nav until I tell you otherwise. Please don't rely on the speeds shown on the sat nav, as they may not be accurate. Drive on when you are ready.";
@@ -1562,6 +1653,7 @@ function careful(run, car, st, bad) {
 // ---------- the careful driver on the Kent roads ----------
 const A_LAT = 2.2;   // m/s2 sideways in bends: an unhurried driver
 const BRAKE = 2.2;   // m/s2 to stop at a line
+const PARK_LOOK = 30; // how far ahead a run of parked cars on our side is looked for, to give way at (m): room to stop from 20 mph
 const PLAN = 1.6;    // m/s2 to slow for a bend or a lower limit ahead
 /** the speed the careful driver plans for each point: the limit less 3 mph, slower for bends, rings, manoeuvres and the car park */
 function speedPlan(run, bad) {
@@ -1613,12 +1705,25 @@ function carefulKent(run, car, st, bad) {
     // a car coming up it 4 m to the side was not looked for, and the learner moved off and steered back
     // across into one doing 26 mph (Burgess Hill seed 2))
     const fromRight = run.events.some((e) => e.kind === 'pullright' && e.phase === 'done' && Math.abs(e.stopS - s) < 30);
-    const behind = traffic.some((c) => { const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz, lat = dx * fz - dz * fx; return al < 0 && al > -45 && lat > -3.5 && lat < (fromRight ? 8 : 3.5) && c.v > 2; })
+    const behind = traffic.some((c) => { const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz, lat = dx * fz - dz * fx; return al < 0 && al > -Math.max(45, c.v * 6) && lat > -3.5 && lat < (fromRight ? 8 : 3.5) && c.v > 2; })
       // pulling out round a parked car (or back across from the right) puts us in the other lane for a moment
       || (run.events.some((e) => (e.kind === 'stop' && e.angled && e.done && Math.abs(e.s - s) < 25) || (e.kind === 'pullright' && e.phase === 'done' && Math.abs(e.stopS - s) < 30))
-        && since < 8 // an oncoming car that has stopped to let us out: go
-        && traffic.some((c) => { const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz; return al > -5 && al < 70 && c.fx * fx + c.fz * fz < -0.5 && c.v > 3; }));
-    if (since < 1.5 || (behind && st.off.s == null)) { out.input.brake = true; steerKent(run, car, out, bad, 0); if (st.debug) st.dbg = { plan: 0, events: since, traffic: behind ? 1 : 0 }; return out; }
+        // (an oncoming car that has stopped to let us out is not moving: go. After 8 s only one that
+        // will be here within six seconds holds us, and after 40 nothing does: a road that busy never
+        // clears. It was nothing at all after 8 s, and on the Moving off lesson the learner swung out
+        // round the parked car into the path of one doing 27 mph, which stopped touching it.)
+        && since < 40
+        && traffic.some((c) => { const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz; return al > -5 && al < 70 && c.fx * fx + c.fz * fz < -0.5 && c.v > 3 && (since < 8 || al / c.v < 6); }));
+    // Still looking once the handbrake is off: a manual takes a few seconds to find the bite, and a
+    // car that was nowhere when the look was taken is two seconds off by the time the wheels turn.
+    // So is one coming the other way out on the centre line, round cars parked on its side: the
+    // learner moved off from the kerb into it (Stoke seed 6).
+    const closing = traffic.some((c) => {
+      const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz, lat = dx * fz - dz * fx, dot = c.fx * fx + c.fz * fz;
+      if (dot > 0.7) return c.v > 3 && al < -3 && al > -35 && Math.abs(lat) < 3.5 && (-al - 4) / c.v < 3.5;
+      return dot < -0.5 && c.v > 1 && al > 0 && al < 35 && lat > -3 && lat < 2;
+    });
+    if (since < 1.5 || (behind && st.off.s == null) || (closing && since < 60)) { out.input.brake = true; steerKent(run, car, out, bad, 0); if (st.debug) st.dbg = { plan: 0, events: since, traffic: behind ? 1 : 0 }; return out; }
     if (st.off.s == null) { st.off.s = s; out.mirror = true; } // one last look as we go
   } else if (st.off) { if (st.off.s == null || s > st.off.s + 15) st.off = null; else out.indicator = run.afterStop ? null : 'right'; }
 
@@ -1687,7 +1792,14 @@ function carefulKent(run, car, st, bad) {
       }
       case 'mini': {
         if (ahead < 25 && ahead > -3) want = Math.min(want, 9 / MPH);
-        if (ahead < 12 && ahead > 0 && run.majorBusy(e, car, 4, 30)) want = Math.min(want, stopIn(ahead - half - 1));
+        // The gap it waits for: four seconds, a little over three once it has stood there twelve, and
+        // under three after thirty (as at a give-way line above, and sooner: here the arms take turns).
+        // Held to four, the learner stood at the double mini roundabout on Warstock Lane for two minutes
+        // while the cross traffic came through three seconds apart, and a 14.5 minute test took 17.4
+        // (Birmingham seed 4).
+        if (ahead < 12 && ahead > 0 && Math.abs(v) < 0.2 && e.botLineT == null) e.botLineT = st.t;
+        const stood = e.botLineT == null ? 0 : st.t - e.botLineT, gap = stood > 30 ? 2.8 : stood > 12 ? 3.3 : 4;
+        if (ahead < 12 && ahead > 0 && run.majorBusy(e, car, gap, 30)) want = Math.min(want, stopIn(ahead - half - 1));
         break;
       }
       case 'turn': {
@@ -1796,7 +1908,7 @@ function carefulKent(run, car, st, bad) {
           // ever: a queue that has not moved in 45 s is not going to, and the test has to go on.
           const queue = ahead > 0 && ahead < 30 && facingQueue(run, car, e);
           if (queue && e.botQueueT == null) e.botQueueT = st.t;
-          if (ahead > 0 && ahead < 30 && (oncoming(run, car, e, 7, 90) || behindRight(run, car, 6) || (queue && st.t - e.botQueueT < 45))) want = Math.min(want, stopIn(ahead - 2));
+          if (ahead > 0 && ahead < 30 && (oncoming(run, car, e, 11, 90) || behindRight(run, car, 6) || (queue && st.t - e.botQueueT < 45))) want = Math.min(want, stopIn(ahead - 2));
           want = Math.min(want, stopIn(e.stopS - s));
         }
         if (e.phase === 'stopped' || e.phase === 'reversing') {
@@ -1846,21 +1958,9 @@ function carefulKent(run, car, st, bad) {
   // Meeting traffic at parked cars: the route ahead moves out round them, and the side with the
   // obstruction gives way (Highway Code 155): wait short of the run while a car is coming the
   // other way through it or towards it, then go; once in the run, carry on through.
-  if (run.kent && !pts[run.idx].parked) {
-    let j = run.idx + 1;
-    while (j < pts.length && pts[j].s - s < 16 && !pts[j].parked) j++;
-    if (j < pts.length && pts[j].parked && pts[j].s - s < 16) {
-      let k = j;
-      while (k < pts.length && pts[k].parked) k++;
-      const dStart = pts[j].s - s, dEnd = pts[Math.min(k, pts.length - 1)].s - s;
-      const mine = (dEnd + 8) / Math.max(car.vF, 4) + 1.5; // my time to be through, against its time to reach the far end
-      const coming = traffic.some((c) => {
-        if (c.fx * fx + c.fz * fz > -0.5) return false;
-        const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz, lat = Math.abs(dx * fz - dz * fx);
-        return c.v > 0.5 && lat < 4.5 && al > dStart - 6 && (al < dEnd + 8 || (al - dEnd) / c.v < mine); // (moving cars only: one standing in its lane beside the run is no reason to wait)
-      });
-      if (coming) want = Math.min(want, stopIn(dStart - half - 1.5));
-    }
+  if (run.kent) {
+    const pk = run.parkedAhead(car);
+    if (pk?.coming) want = Math.min(want, stopIn(pk.dStart - half - 1.5));
   }
   // Meeting: a car coming the other way, or standing, out on the centre line -- out round the
   // parked cars on its side -- leaves no room at my lane's centre. Ease left as far as my lane
@@ -2182,6 +2282,7 @@ function boxClear(run, car, s0, s1) {
  * A car counts when its body (its box) comes within half my width and a little of a point on my path,
  * so one waiting at its own give-way line with its nose short of my lane doesn't stop me.
  */
+const PASS_GAP = 0.8, PASS_V = 2.2; // passing a standing car this close (m): at a walking pace (m/s)
 function pathClear(run, car, want, ease = 0) {
   const pts = run.route.pts, s = run.s, n = pts.length, half = car.model.length / 2, myW = car.model.width / 2 + 0.35;
   const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
@@ -2199,6 +2300,7 @@ function pathClear(run, car, want, ease = 0) {
   const n0x = p1.x - p0.x, n0z = p1.z - p0.z, n0l = Math.hypot(n0x, n0z) || 1;
   const latOff = THREE.MathUtils.clamp(((car.pos.x - p0.x) * n0z - (car.pos.z - p0.z) * n0x) / n0l, -1.5, 1.5);
   const test = (x, z, hx, hz, L, W, lv, kind, held) => {
+    let slowed = false;
     for (let i = i0 + 1; i <= i1 && i < n - 1; i++) {
       const p = pts[i];
       const tx = pts[i + 1].x - p.x, tz = pts[i + 1].z - p.z, tl = Math.hypot(tx, tz) || 1;
@@ -2210,7 +2312,29 @@ function pathClear(run, car, want, ease = 0) {
       if (dx * dx + dz * dz > (L / 2 + W / 2 + myW + half + 0.5) ** 2) continue;
       const dot = (tx * hx + tz * hz) / tl;
       const same = kind === 'car' && dot > 0.6;
-      if (kind === 'car' && !same && !(held && lv < 0.5)) {
+      const px = p.x + (tz / tl) * k, pz = p.z - (tx / tl) * k;
+      // A standing car that my body passes within PASS_GAP of at this point of the path: down to a
+      // walking pace by there. The tests below are of the body on the path, facing along it, and round
+      // a sharp turn the car is neither: turning left off Elder Road at 10 mph it ran a foot wide of
+      // the line, eight degrees behind it, and its wing took the corner of a car queuing to come out
+      // of that road, which the path cleared by two feet (Stoke seed 5). At 5 mph it holds the line.
+      // Only where the path turns: along a straight road the car is on its line, and slowing for every
+      // car of a queue standing in the other lane of a narrow road took minutes out of a test.
+      // (the gearbox car only, like the creep stop: the arcade car's runs are kept exactly as they were)
+      const close = () => {
+        if (slowed || !car.drive || kind !== 'car' || same || lv >= 0.5) return;
+        const a = pts[Math.max(0, i - 3)], b = pts[Math.min(n - 1, i + 3)];
+        let turn = Math.atan2(b.x - p.x, b.z - p.z) - Math.atan2(p.x - a.x, p.z - a.z); turn = Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn)));
+        if (turn < 0.25) return;
+        if (!boxesMeet(px, pz, tx / tl, tz / tl, car.model.length, car.model.width + 2 * PASS_GAP, x, z, hx, hz, L, W)) return;
+        slowed = true;
+        w = Math.min(w, Math.sqrt(PASS_V * PASS_V + 2 * 1.5 * Math.max(0, p.s - s - half - 1)));
+      };
+      // One standing at its own line is judged by the point test below, with one thing added: where my
+      // body at this point of the path, at its true width, would be in its body, I do not go.
+      const through = kind === 'car' && !same && held && lv < 0.5
+        && boxesMeet(px, pz, tx / tl, tz / tl, car.model.length, car.model.width - 0.1, x, z, hx, hz, L, W);
+      if (through) { /* stop short of it */ } else if (kind === 'car' && !same && !(held && lv < 0.5)) {
         // (not one standing at its own line: it waits where cars wait, and the right turn past the nose
         // of a van at the opposite stop line is tuned to clear it by inches -- the box said no, and
         // the learner sat inside the junction through the whole Kent mock test's watchdog)
@@ -2220,11 +2344,11 @@ function pathClear(run, car, want, ease = 0) {
         // turning right past a car stopped at the mouth, the tail swung through it (Driveuk seed 5).
         // A standing car is passed close (0.1 m: it is not going anywhere, and waiting 0.35 m off a car
         // at the opposite stop line, inside the junction mid-turn, held the lights' queue and me for ever)
-        if (!boxesMeet(p.x + (tz / tl) * k, p.z - (tx / tl) * k, tx / tl, tz / tl, car.model.length, 2 * (myW + (dot < -0.5 ? -0.15 : lv < 0.5 ? -0.25 : 0)), x, z, hx, hz, L, W)) continue;
+        if (!boxesMeet(px, pz, tx / tl, tz / tl, car.model.length, 2 * (myW + (dot < -0.5 ? -0.15 : lv < 0.5 ? -0.25 : 0)), x, z, hx, hz, L, W)) { close(); continue; }
       } else {
         // distance from the path point to the box (people are a 0.6 m box with no heading)
         const al = Math.max(0, Math.abs(dx * hx + dz * hz) - L / 2), la = Math.max(0, Math.abs(dx * hz - dz * hx) - W / 2);
-        if (Math.hypot(al, la) > myW + (kind === 'ped' ? 0.6 : 0)) continue;
+        if (Math.hypot(al, la) > myW + (kind === 'ped' ? 0.6 : 0)) { close(); continue; }
       }
       const g = p.s - s - half - 0.5;
       w = Math.min(w, same ? followAt(g, lv) : stopIn(g - 1.5));

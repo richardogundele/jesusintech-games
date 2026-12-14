@@ -184,12 +184,12 @@ function quietAt(out, s0, s1, pad = 45, used = []) {
 }
 const wayAt = (out, i) => out.route.ways.find((r) => r.way.id === out.pts[i].way)?.way;
 /** pick a quiet stretch of `len` m somewhere around fraction `frac` of the route */
-function pickStretch(out, len, used, frac, rnd, wayOk = null, sides = [1]) {
+function pickStretch(out, len, used, frac, rnd, wayOk = null, sides = [1], also = null) {
   const L = out.length, tries = [];
   for (let k = 0; k < 60; k++) tries.push(L * Math.min(0.9, Math.max(0.08, frac + (rnd() - 0.5) * 0.5)));
   for (let s = 140; s < L - 140; s += 25) tries.push(s);
   const inLot = (s0) => out.pts.slice(idxAtS(out.pts, s0), idxAtS(out.pts, s0 + len) + 1).some((p) => p.park); // never in a car park
-  for (const s0 of tries) if (!inLot(s0) && quietAt(out, s0, s0 + len, 45, used) && (!wayOk || wayOk(wayAt(out, idxAtS(out.pts, s0 + len / 2)))) && sides.every((side) => kerbClear(out, s0 - 12, s0 + len + 12, side))) return s0;
+  for (const s0 of tries) if (!inLot(s0) && quietAt(out, s0, s0 + len, 45, used) && (!wayOk || wayOk(wayAt(out, idxAtS(out.pts, s0 + len / 2)))) && sides.every((side) => kerbClear(out, s0 - 12, s0 + len + 12, side)) && (!also || also(s0))) return s0;
   return null;
 }
 /**
@@ -205,6 +205,24 @@ function kerbClear(out, s0, s1, side) {
       const lat = (c.x - p.x) * fz - (c.z - p.z) * fx; // + = left of travel
       if (lat * side > 0) return false;
     }
+  }
+  return true;
+}
+/**
+ * No other road joining at this kerb (+1 left of travel, -1 right) between s0 and s1. A side road the
+ * route does not turn into is no event on it, so a pull-up could land across its mouth: the pull-up
+ * on the right did where East Cross Road meets Glenavon Road (Birmingham seed 6), and was marked
+ * a metre from a kerb that was not there.
+ */
+function noSideRoad(out, s0, s1, side) {
+  const net = out.net, pts = out.pts;
+  if (!net?.nearest) return true;
+  for (let i = idxAtS(pts, Math.max(0, s0)); i < pts.length && pts[i].s <= s1; i += 3) {
+    const p = pts[i], w = net.ways.get(p.way);
+    if (!w) continue;
+    const h = yawAt(pts, i), o = side * (w.halfW * (side > 0 ? 0.5 : 1.5) + 3); // from my lane's centre to 3 m beyond that kerb
+    const n = net.nearest(p.x + Math.cos(h) * o, p.z - Math.sin(h) * o, 9);
+    if (n && n.way.id !== p.way && n.dist < (n.way.halfW || 3) + 1) return false;
   }
   return true;
 }
@@ -226,7 +244,11 @@ const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
  * stopping point and swings the path out round it.
  */
 function addStop(out, used, rnd, { angled = false, frac = 0.5 } = {}) {
-  const len = angled ? 60 : 40, s0 = pickStretch(out, len, used, frac, rnd);
+  // Not opposite cars parked on the far kerb: the traffic coming the other way is out on the centre
+  // line round them, and a learner moving off from the kerb there met it head on (Stoke seed 6); an
+  // angled start swings 2.3 m out round its own car as well, and passed them a hand's width off
+  // (Leeds seed 5, a serious fault). Nor across the mouth of a side road.
+  const len = angled ? 60 : 40, s0 = pickStretch(out, len, used, frac, rnd, null, [1], (s) => noSideRoad(out, s + 4, s + 36, 1) && kerbClear(out, s + 4, s + len, -1));
   if (s0 == null) return;
   used.push([s0, s0 + len]);
   const sStop = s0 + 18, pts = out.pts;
@@ -250,7 +272,18 @@ function netLaneOff(w) { return w.oneway ? 0 : w.halfW / 2; }
  * kerb over 25 m, stop, reverse 8 m, then back to the left over 30 m. Needs a quiet two-way street.
  */
 function addPullRight(out, used, rnd) {
-  const len = 110, s0 = pickStretch(out, len, used, 0.55, rnd, (w) => w.cls === 'residential' || w.cls === 'unclassified', [1, -1]) ?? pickStretch(out, len, used, 0.55, rnd, null, [1, -1]);
+  // Both kerbs clear of parked cars for the whole stretch (pickStretch's `sides`): cars parked on
+  // the far kerb bring the traffic coming the other way out on to the centre line just where the
+  // learner crosses to it, and a shorter clear zone had the two nose to nose and the learner
+  // reversing into the car behind (Warrington seed 6, Capesthorne Road). Few quiet streets have
+  // 134 m of that once the streets have parked cars, so the choice often falls to any road with
+  // room -- but never in the last 160 m before lights, where the first such pull-up sat on the
+  // wrong side in a standing queue with the road locked solid both ways (London seed 2, Aerodrome
+  // Road), and never across the mouth of a side road.
+  const len = 110, clear = (s0) => noSideRoad(out, s0 + 30, s0 + 85, -1)
+    && !out.events.some((e) => e.kind === 'lights' && (e.lineS ?? e.s) > s0 && (e.lineS ?? e.s) < s0 + len + 160);
+  const quiet = (w) => w.cls === 'residential' || w.cls === 'unclassified';
+  const s0 = pickStretch(out, len, used, 0.55, rnd, quiet, [1, -1], clear) ?? pickStretch(out, len, used, 0.55, rnd, null, [1, -1], clear);
   if (s0 == null) return;
   used.push([s0, s0 + len]);
   const pts = out.pts, w = wayAt(out, idxAtS(pts, s0 + 40));
@@ -414,8 +447,12 @@ export const KENT_ROUTES = {
   junctions: { centre: 'herne', start: KINGS_J, vias: [996, 997, 1000, 1274, 2612, 2613, 1179, 999, 2008, 1003, 1720, 4685, 1709], to: { x: 2048, z: -5650 } },
   // 4. Roundabouts: starts 56 m before the first Margate Road ring -> Altira -> Eddington multi-lane rings -> Greenhill -> Sea Street (7 roundabouts)
   roundabouts: { centre: 'herne', start: RB_START, vias: [4403, 121, 4066, 4214, 4217, 3300, 4224], to: { x: 975.9, z: -5500.1 } },
-  // 5. Crossings and lights: starts RIGHT on King's Road (100 m to Zebra #1) -> 4 zebra crossings + 9 sets of traffic lights (Station Rd, High St, Central Parade)
-  crossings: { centre: 'herne', start: KINGS_X, vias: [996, 1085, 1179, 1177, 2613, 999, 1003, 4849, 4848, 4683, 1721], to: { x: 2330, z: -5891 } },
+  // 5. Crossings and lights: starts RIGHT on King's Road (100 m to Zebra #1) -> 5 zebras and 5 sets of crossing lights:
+  // King's Road and its two zebras, Station Road, the pelican, toucan and pelican on the way to the High Street, its
+  // lights and pelican, round by North Street and Prospect Hill, then west along Central Parade's three zebras.
+  // (It went up and down Station Road and the High Street to meet the same lights again, by turning round in the road
+  // three times: a U-turn in 14 m, called "follow the road round to the right", one of them into a car waiting at the lights.)
+  crossings: { centre: 'herne', start: KINGS_X, vias: [996, 1085, 1179, 999, 1003, 1719, 1710, 1720, 4015, 4683, 4848, 2453], to: { x: 1300, z: -5771 } },
   // 6. Dual carriageways: starts right approaching Eddington Junction -> Eddington rings -> A299 slip road merge at 70 mph -> diverge at Margate Road -> Boulevard
   dual: { centre: 'herne', start: EDD_APP, vias: [121, 466, 469, 1723], to: { x: 3420, z: -4743.5 } },
   // 7. Emergency stop and manoeuvres: Sea View Rd (pull up on right & reverse 2 car lengths @160 m) -> Reculver Rd straight (Emergency stop!) -> Herne Bay test centre forward bay park (1.64 km total)

@@ -133,6 +133,7 @@ export function estimateMinutes(route, from = 0, rolling = from > 0) { // from: 
     const p = pts[i]; let w = ((p.park ? 6 : p.road?.limit ?? 30) - 3) / MPH;
     if (p.rb) w = Math.min(w, 20 / MPH);
     if (p.man) w = Math.min(w, 14 / MPH);
+    if (p.parked) w = Math.min(w, 17 / MPH); // out round parked cars: 20 mph there, as the autopilot and the traffic do it
     if (i > 1 && i < n - 2) {
       const a = pts[i - 2], b = pts[i + 2], h1 = Math.atan2(p.x - a.x, p.z - a.z), h2 = Math.atan2(b.x - p.x, b.z - p.z);
       let dh = Math.abs(h2 - h1); if (dh > Math.PI) dh = 2 * Math.PI - dh;
@@ -154,8 +155,11 @@ export function estimateMinutes(route, from = 0, rolling = from > 0) { // from: 
   }
   for (let i = n - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * 1.6 * (pts[i + 1].s - pts[i].s)));
   for (let i = 1; i < n; i++) v[i] = Math.min(v[i], Math.sqrt(v[i - 1] ** 2 + 2 * 1.5 * (pts[i].s - pts[i - 1].s)));
+  // Each run of parked cars on the route: 2 s for the times someone is coming and it is ours to wait.
+  // With the streets parked up and nothing here for it, Liverpool's tests (Norris Green is nearly all
+  // such streets) drove a minute over their plan, 16.3 against 15.2, and two of six ran past 17.
   let t = 0;
-  for (let i = 1; i < n; i++) if (pts[i].s > from) t += (pts[i].s - pts[i - 1].s) / Math.max(1, (v[i] + v[i - 1]) / 2);
+  for (let i = 1; i < n; i++) if (pts[i].s > from) { t += (pts[i].s - pts[i - 1].s) / Math.max(1, (v[i] + v[i - 1]) / 2); if (pts[i].parked && !pts[i - 1].parked) t += 2; }
   const ev = route.events, count = (k) => ev.filter((e) => e.kind === k && (e.s ?? 0) >= from).length;
   // The 35 s for a bay park is in the plan and not on the road: of the gate's town tests that ran as
   // planned, the 7 that end in a bay took 0.84 min less than planned, the 64 that end at the kerb 0.05
@@ -365,6 +369,7 @@ function tourOrder(parts, sense) {
 // seed's own generator in a fixed order -- Kent, London and Birmingham never reach the fallback at
 // all (their worst seeds take 74, 110 and 91 tries), so for them this is a no-op.
 const MAX_TRIES = 120, MAX_BUILDS = 14, FALLBACK_TRIES = 1600, FALLBACK_BUILDS = 160;
+const NEAR_MIN = 0.5; // a route this many minutes outside the window is still a test, when no try landed inside it
 // a leg between two parts that would take more than 7 minutes is no use to a 15-minute test (and
 // searching the whole map for one that can't be driven is what makes a try slow)
 const MAX_LEG = 420;
@@ -428,7 +433,7 @@ export function generateTest(net, centreKey, seed, opts = {}) {
   const maxLeg = pool.maxLeg ?? MAX_LEG;
   const pad = 0.3; // a quick guess this close to the window is worth building
   // lean: one estate more or fewer than the draw says, after bare routes that came out too short or too long
-  let last = null, builds = 0, lean = 0;
+  let last = null, builds = 0, lean = 0, near = null, cur = null;
   const legs = new Map(); // the bare route's legs, via to via, shared by the tries (and the builds)
   let fallback = false;
   for (let attempt = 0; attempt < FALLBACK_TRIES && builds < FALLBACK_BUILDS; attempt++) {
@@ -451,6 +456,7 @@ export function generateTest(net, centreKey, seed, opts = {}) {
     const used = parts.map((c) => c.part.key);
     const vias = [...pool.first, ...parts.flatMap((c) => c.vias), ...(pool.last || [])].filter((v, i, a) => v !== a[i - 1]);
     const spec = { centre: centreKey, start: pool.start, vias, stops, angled: true, noUturn: true, avoid: P.avoid, ...(man === 'baypark' ? { end: 'baypark', bayFrom: 38 } : { to: pool.pullUpAt, pullRight: true }) };
+    cur = { spec, parts, man, stops };
     // cheap first: a quick guess at the minutes says too short or too long before the lane path is built
     // (ending where buildKentRoute will: short of the car park entrance for the bay park)
     const end = spec.to || layout.at(spec.bayFrom, layout.roadDist - 17.5);
@@ -474,7 +480,25 @@ export function generateTest(net, centreKey, seed, opts = {}) {
       }
     }
     opts.log?.(attempt, used, bad, mins, route || { length: 0, events: [] }, quick);
-    if (!route || bad.length) { last = bad.join(', '); continue; }
+    if (!route || bad.length) {
+      last = bad.join(', ');
+      // right in everything but its minutes, and those only just outside: kept for the end (below)
+      const off = route && bad.length === 1 && /^[\d.]+ min$/.test(bad[0]) ? Math.max(minMin - mins, mins - maxMin) : Infinity;
+      if (off <= NEAR_MIN && (!near || off < near.off)) near = { off, route, mins, attempt, cur };
+      continue;
+    }
+    return done(route, mins, attempt);
+  }
+  // No route inside the window in all those tries: the nearest that was right in everything else and
+  // within half a minute of it, rather than no test at all. The window is where the plan aims, the
+  // drive scatters a minute either side of the plan anyway and the examiner's clock corrects a test
+  // that runs long or short (lessons.js watchClock). Guildford has few ways round: with the streets
+  // parked up its seed 1 had, in 1600 tries, one route of 16.3 minutes and one of 13.8 to a window of
+  // 13.8 to 16.2, and there was no test.
+  if (near) { cur = near.cur; return done(near.route, near.mins, near.attempt); }
+  throw new Error(`no fair test route from ${pool.name} for seed ${seed} (last: ${last})`);
+  function done(route, mins, attempt) {
+    const { spec, parts, man, stops } = cur;
     // independent driving from the first pull-up to about four-fifths of the way: signs one test in five (where they exist), else the sat nav
     const firstStop = route.events.find((e) => e.kind === 'stop');
     const s0 = firstStop.s + 5, s1 = Math.max(s0 + 1500, route.length * 0.8);
@@ -483,7 +507,6 @@ export function generateTest(net, centreKey, seed, opts = {}) {
     const indep = signs ? { mode: 'signs', target: signs.target, s0, s1: signs.s1 } : { mode: 'satnav', s0, s1 };
     return { spec, route, meta: { seed, timeK: pool.timeK, wholeCity: !!pool.wholeCity, lastVias: (pool.last || []).length, centre: centreKey, centreName: pool.name, world: pool.world || 'kent', stretches: parts.map((c) => c.part.name), manoeuvre: man, stops, indep, minutes: +mins.toFixed(1), attempts: attempt + 1, length: Math.round(route.length) } };
   }
-  throw new Error(`no fair test route from ${pool.name} for seed ${seed} (last: ${last})`);
 }
 
 // ---------- the longer way ----------

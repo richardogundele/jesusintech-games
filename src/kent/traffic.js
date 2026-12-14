@@ -51,7 +51,8 @@ const FOLLOW_BRAKE = 5;   // m/s2 at most behind a car
 const ACCEL = 2.4, MAX_BRAKE = 9;
 const GAP = 1.6;          // bumper to bumper in a queue (m)
 const EXIT_CLEAR = false;  // traffic waits at a junction line unless there is room to come out the other side (see #exitBlocked)
-const GIVE_WAY_AT_PARKED = false; // traffic waits short of a run of parked cars for oncoming traffic (see #plan)
+const GIVE_WAY_AT_PARKED = true; // traffic waits short of a run of parked cars for oncoming traffic (see #plan)
+const QUEUE_V = 2;       // slower than this beside a run of parked cars is a queue shuffling forward, not a car coming through (m/s)
 const NUDGE = 0.7;        // how far a driver eases left to pass oncoming traffic in a squeeze (m): a car out round parked cars sits on the centre line, and 0.5 did not clear it
 const SPAWN_MIN = 150, SPAWN_MAX = 700, DESPAWN = 900, UNSEEN = 120, HIDE = 420, STUCK = 120;
 const PED_MIN = 60, PED_MAX = 350, PED_DROP = 450, PED_HIDE = 160;
@@ -402,13 +403,29 @@ export class KentTraffic {
         const dEnd = ps[Math.min(k, n - 1)] - s;
         let exitBlocked = false;
         if (freeD < dEnd + A.L + 2) { const B = blockId ? this.cars.find((c) => c.id === blockId) : null; exitBlocked = !B || B.v < 2; }
-        if (exitBlocked || this.#oncomingThrough(A, obstacle, ps[j] - s, dEnd)) {
+        // Patience: after 25 s of waiting for a stream that never breaks the car goes (it has 20 s
+        // to get into the run), and the stream eases left for it as it does for any car out on the
+        // centre line. The car behind it then takes its own turn at waiting.
+        const now = this.clock || 0;
+        if (exitBlocked || (!(A.pkGo > now) && this.#oncomingThrough(A, obstacle, ps[j] - s, dEnd))) {
+          if (!exitBlocked && v < 1) { A.pkT ||= now; if (now - A.pkT > 25) { A.pkT = 0; A.pkGo = now + 20; } }
           const d = ps[j] - front - 1.5;
           want = Math.min(want, Math.sqrt(2 * STOP_BRAKE * Math.max(0, d)));
           held = true;
           if (d < freeD) freeD = d;
-        }
+        } else A.pkT = 0;
       }
+    }
+    // The other side of the same squeeze: beside cars parked on the far kerb (A.opp), and for the
+    // 12 m before them, keep well in to the left, as a driver does where someone may be coming
+    // round them. A queue standing at its lane's centre beside the cars left no room for the head
+    // of the other queue to get out round them, the tail of that one stood across the junction this
+    // one was waiting for, and sixty cars locked solid where Woodthorpe Road meets Alcester Road
+    // South (Birmingham seed 6). A standing car cannot move over, so it is done on the way in.
+    if (GIVE_WAY_AT_PARKED && A.opp) {
+      let near = !!A.opp[A.idx];
+      for (let j = A.idx + 1; !near && j < A.n && A.ps[j] - s < 12; j++) near = !!A.opp[j];
+      if (near) nudge = Math.max(nudge, NUDGE);
     }
     // the player, and anyone walking on the carriageway
     if (obstacle && !(A.ghost > 0)) {
@@ -454,7 +471,10 @@ export class KentTraffic {
           // is overtaken the same way once it has stood a while, where the road has a lane to pass in
           // (two-way, or a one-way street with two lanes). Without this the car queued behind it and,
           // after 25 s, drove through it.
-          const sameWay = box && A.fx * ofx + A.fz * ofz > 0.85 && al > (A.L + obstacle.L) / 2 - 1 && (this.me.stillT || 0) > 5 && this.#roomToPass();
+          // Never one signalling right: it is waiting to turn across the oncoming lane, not parked, and
+          // the car that went out round it on the right stood nose to nose with the very queue the
+          // learner was waiting for, and nobody moved again (Moving off, the automatic, seed 2).
+          const sameWay = box && A.fx * ofx + A.fz * ofz > 0.85 && al > (A.L + obstacle.L) / 2 - 1 && (this.me.stillT || 0) > 5 && this.me.ind !== 'right' && this.#roomToPass();
           const lat = (headOn || sameWay) && this.me.v < 0.3 && (this.me.stillT || 0) > 3 && clearAhead && d2 < 400 ? this.#pathLat(A, obstacle.x, obstacle.z, s, 25) : 0;
           const start = lat > (sameWay ? 0.5 : 0.3) && lat < room && !this.#queueAhead(A, 15) && this.#oppositeClear(A, 55);
           // The move out is decided once, at the start, and held: recomputed from the live offset as
@@ -850,14 +870,37 @@ export class KentTraffic {
     // in front as "alongside"), and a car coming the other way blocks me by the time it will take to
     // reach me, not by a fixed distance: a stream at 8 m/s passing 20 m off is a gap, 50 m off is not.
     const v = A.v;
+    const blocks = (al, lat, facing, Bv) => {
+      if (lat > -1.2 || lat < -5.5) return false;
+      if (al > -8 && al < 14) return true; // alongside or just ahead, whichever way it faces
+      return al >= 14 && al < r + Bv * 6 && facing < -0.3 && al / (Bv + v + 0.5) < 7; // coming towards me, here within 7 s
+    };
     for (const B of this.cars) {
       if (B === A) continue;
       const dx = B.x - A.x, dz = B.z - A.z, al = dx * A.fx + dz * A.fz, lat = dx * A.fz - dz * A.fx;
-      if (lat > -1.2 || lat < -5.5) continue;
-      if (al > -8 && al < 14) return false; // alongside or just ahead, whichever way it faces
-      if (al >= 14 && al < r + B.v * 6 && B.fx * A.fx + B.fz * A.fz < -0.3 && al / (B.v + v + 0.5) < 7) return false; // coming towards me, here within 7 s
+      if (blocks(al, lat, B.fx * A.fx + B.fz * A.fz, B.v)) return false;
+      // ...and measured along my path, which a straight line from my bonnet is not where the road
+      // bends: on the curve of Longford Road a car coming the other way a hundred metres off lay
+      // twenty-six metres to one side of my heading, never "in the lane I would pass in", and I
+      // pulled out round a learner at its pull-up into it -- the two of us then stood nose to nose
+      // with the oncoming queue behind it for most of a minute (Coventry seed 6).
+      if (dx * dx + dz * dz > (r + B.v * 6 + 10) ** 2) continue;
+      const f = this.#pathFrame(A, B.x, B.z, r + B.v * 6 + 10);
+      if (f) { const i = Math.min(A.n - 2, f.i), tx = A.px[i + 1] - A.px[i], tz = A.pz[i + 1] - A.pz[i], tl = Math.hypot(tx, tz) || 1; if (blocks(f.al, f.lat, (B.fx * tx + B.fz * tz) / tl, B.v)) return false; }
     }
     return true;
+  }
+  /** where (x, z) lies along my path (metres ahead of me, at its nearest point within d m) and across it (+ = left), or null */
+  #pathFrame(A, x, z, d) {
+    const px = A.px, pz = A.pz, ps = A.ps, n = A.n;
+    let best = Infinity, out = null;
+    for (let i = A.idx; i < n - 1 && ps[i] <= A.s + d; i++) {
+      const ax = px[i], az = pz[i], tx = px[i + 1] - ax, tz = pz[i + 1] - az, L2 = tx * tx + tz * tz;
+      if (L2 < 1e-6) continue;
+      const k = Math.max(0, Math.min(1, ((x - ax) * tx + (z - az) * tz) / L2)), qx = ax + tx * k - x, qz = az + tz * k - z, d2 = qx * qx + qz * qz;
+      if (d2 < best) { best = d2; const L = Math.sqrt(L2); out = { i, al: ps[i] + k * L - A.s, lat: ((x - ax) * tz - (z - az) * tx) / L }; }
+    }
+    return out && best < 64 ? out : null; // (more than 8 m off my path: on another road)
   }
   /** anyone coming the other way who is in, or will reach, the stretch dFrom..dTo ahead of A before A is through it */
   #oncomingThrough(A, obstacle, dFrom, dTo) {
@@ -866,11 +909,15 @@ export class KentTraffic {
     const mine = (dTo + 8) / Math.max(A.v, 4) + 1.5;
     // moving cars only: one standing in its own lane beside the run is no reason to wait, and
     // waiting on one that was itself waiting on this queue closed a ring round Driveuk's crossroads
+    // Nor one shuffling forward in a queue beside the run: it is passed at a crawl like one standing.
+    // Counted as coming, each car that crept a length held the car at the run again, whose own
+    // queue stood back across the crossroads the oncoming queue was waiting to enter (Birmingham
+    // seed 6: sixty cars where Woodthorpe Road meets Alcester Road South, none of them able to move).
     const test = (x, z, fx, fz, v) => {
       if (v < 0.5 || fx * A.fx + fz * A.fz > -0.5) return false; // not oncoming, or not coming
       const dx = x - A.x, dz = z - A.z, al = dx * A.fx + dz * A.fz, lat = Math.abs(dx * A.fz - dz * A.fx);
       if (lat > 4.5 || al < dFrom - 6) return false;
-      return al < dTo + 8 || (al - dTo) / v < mine;
+      return al < dTo + 8 ? v >= QUEUE_V : (al - dTo) / v < mine;
     };
     for (const B of this.cars) if (B !== A && test(B.x, B.z, B.fx, B.fz, B.v)) return true;
     const me = this.me;
@@ -890,7 +937,12 @@ export class KentTraffic {
     // other arm fed it a car every four seconds never moved at all, and the learner stood behind it
     // for the two-minute watchdog (Birmingham seed 4, Wheelers Lane). Not for the player's car:
     // nobody pulls out on the learner because they are tired of waiting.
-    const waited = A.giveT != null ? (this.clock || 0) - A.giveT : 0, k = waited > 40 ? 0.35 : waited > 20 ? 0.6 : 1;
+    // Sooner at a mini roundabout, where nobody has the major road and the arms take turns: at 20 and
+    // 40 s there too, each car of a queue on Warstock Lane stood its 40 s at the double mini roundabout
+    // while the other arms streamed through, and the learner fourth in that queue lost four minutes
+    // (Birmingham seed 4 again).
+    const mini = e.kind === 'mini';
+    const waited = A.giveT != null ? (this.clock || 0) - A.giveT : 0, k = waited > (mini ? 16 : 40) ? 0.35 : waited > (mini ? 8 : 20) ? 0.6 : 1;
     const cars = this.cars, r2 = r * r * k * k;
     for (let b = 0; b < cars.length; b++) {
       const B = cars[b];
@@ -1176,7 +1228,7 @@ export class KentTraffic {
       // start at a speed that can still stop for the first line on the route (lights, a give-way)
       const first = A.ev.length ? A.ev[0].s - A.L / 2 : Infinity;
       A.v = Math.min(A.vcap[0] * 0.9, Math.sqrt(2 * STOP_BRAKE * Math.max(0, first - 3))); A.stun = 0; A.stopT = 0; A.extTried = false; A.lastGroup = null; A.lastGroupS = -1e9;
-      A.held = false; A.freeD = Infinity; A.minorNode = 0; A.minorNode2 = 0; A.nudge = 0; A.nudgeT = 0; A.blockId = 0; A.bumpId = 0; A.blockedByMe = false; A.backUp = 0; A.noRoom = false; A.ghost = 0; A.drop = false; A.passT = 0; A.passOff = 0;
+      A.held = false; A.freeD = Infinity; A.minorNode = 0; A.minorNode2 = 0; A.nudge = 0; A.nudgeT = 0; A.blockId = 0; A.bumpId = 0; A.blockedByMe = false; A.backUp = 0; A.noRoom = false; A.ghost = 0; A.drop = false; A.passT = 0; A.passOff = 0; A.pkT = 0; A.pkGo = 0;
       this.#move(A, 0);
       if (A.mesh) A.mesh.position.set(A.x, (this.groundY ? this.groundY(A.x, A.z, null) : 0) + (w.hasDeck ? net.deckAt(w, s) : 0), A.z);
       this.cars.push(A);
@@ -1203,14 +1255,21 @@ export class KentTraffic {
   /** load a lane path into a car: typed arrays, the speed it may do at each point, its lines */
   #setPath(A, lp, route, dest) {
     const net = this.net, pts = lp.pts, n = pts.length;
-    if (!A.px || A.px.length < n) { const cap = Math.ceil(n * 1.25); A.px = new Float32Array(cap); A.pz = new Float32Array(cap); A.ps = new Float32Array(cap); A.vcap = new Float32Array(cap); A.park = new Uint8Array(cap); }
+    if (!A.px || A.px.length < n) { const cap = Math.ceil(n * 1.25); A.px = new Float32Array(cap); A.pz = new Float32Array(cap); A.ps = new Float32Array(cap); A.vcap = new Float32Array(cap); A.park = new Uint8Array(cap); A.opp = new Uint8Array(cap); }
     A.n = n; A.route = route; A.dest = dest;
     const px = A.px, pz = A.pz, ps = A.ps, vcap = A.vcap;
-    let lastWay = null, cls = null;
+    let lastWay = null, cls = null, kerbside = null;
     for (let i = 0; i < n; i++) {
       const p = pts[i];
       px[i] = p.x; pz[i] = p.z; ps[i] = p.s; A.park[i] = p.parked ? 1 : 0; // (parked: the path is out round parked cars here; not `park`, the examiner's car-park flag)
-      if (p.way !== lastWay) { lastWay = p.way; cls = net.ways.get(p.way)?.cls; }
+      if (p.way !== lastWay) { lastWay = p.way; const w = net.ways.get(p.way); cls = w?.cls; kerbside = GIVE_WAY_AT_PARKED && w && net.parked ? net.parked.on(w) : null; if (kerbside && !kerbside.length) kerbside = null; }
+      // opp: beside cars parked on the far kerb, within 8 m of one -- where a car coming the other
+      // way is out on the centre line round them, and this side keeps in to the left (see #plan)
+      A.opp[i] = 0;
+      if (kerbside && !p.parked && i + 1 < n) {
+        const q = pts[i + 1], hx = q.x - p.x, hz = q.z - p.z, hl = Math.hypot(hx, hz) || 1;
+        for (const c of kerbside) { const dx = c.x - p.x, dz = c.z - p.z; if (dx * dx + dz * dz < 64 && (dx * hz - dz * hx) / hl < -2) { A.opp[i] = 1; break; } }
+      }
       const lim = Math.min(p.road?.limit ?? 30, CRUISE[cls] ?? 30, p.parked ? 20 : 99); // (20 past parked cars, as a driver slows for them)
       vcap[i] = Math.max(4, (lim - A.under) * MPH);
     }

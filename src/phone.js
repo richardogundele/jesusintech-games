@@ -5,7 +5,7 @@ import { state, save } from './state.js';
 import { DL25_ROWS } from './dl25.js';
 import { LESSONS } from './lessons.js';
 import { GUIDES } from './guides.js';
-import { PARKED_ON } from './kent/parked.js';
+import { PARK_PRACTICE_ON } from './kent/parked.js';
 import { districtName } from './site-config.js';
 
 const $ = (id) => document.getElementById(id);
@@ -146,7 +146,7 @@ export class Phone {
 
   /** one thing at a time before a mock: moving off, junctions, roundabouts... in the gearbox you picked above */
   practice(trans) {
-    const lessons = LESSONS.filter((l) => l.world === 'kent' && !l.mock && (!l.trans || l.trans === trans) && (!l.park || PARKED_ON)); // (parking practice needs the parked cars)
+    const lessons = LESSONS.filter((l) => l.world === 'kent' && !l.mock && (!l.trans || l.trans === trans) && (!l.park || PARK_PRACTICE_ON)); // (parking practice needs the parked cars)
     const rows = lessons.map((l, i) => `<div class="row"><div class="num">${i + 1}</div><div class="grow"><div class="t">${l.title}</div><div class="s">${l.blurb}</div></div>
       <button class="buy ghost" data-act="lesson" data-id="${l.id}">Start</button></div>`).join('');
     return `<h3>Lessons</h3><p class="note">One skill at a time, with an instructor beside you. Shown for the gearbox you're learning in.</p>${rows}`;
