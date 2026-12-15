@@ -5,6 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content="Practice UK driving rules, manual and automatic gears, roundabouts, junctions, road signs, and DVSA-style mock tests in Driving City — a free 3D UK driving simulator." />
     <link rel="canonical" href="https://driveuk.jesusintech.com/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://driveuk.jesusintech.com/" />
+    <meta property="og:title" content="Driving City — Free 3D UK Driving Simulator" />
+    <meta property="og:description" content="Practice UK driving rules, automatic &amp; manual gears, roundabouts, road signs, and DVSA-style mock tests in your browser. Free, no sign-up." />
+    <meta property="og:image" content="https://driveuk.jesusintech.com/og-card.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Red learner car with L-plate driving on a UK road in Driving City 3D simulator" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Driving City — Free 3D UK Driving Simulator" />
+    <meta name="twitter:description" content="Practice UK driving rules, automatic &amp; manual gears, roundabouts, road signs, and DVSA-style mock tests right in your browser. Free, no sign-up." />
+    <meta name="twitter:image" content="https://driveuk.jesusintech.com/og-card.jpg" />
+    <meta name="theme-color" content="#0b0d12" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Driving City" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <title>Driving City | Practice UK driving in 3D</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23fff'/%3E%3Cpath d='M20 12h12v32h16v10H20z' fill='%23d42020'/%3E%3C/svg%3E" />
     <!-- Anton stands in for Pricedown (the GTA cash/title face, which is personal-use only) -->
@@ -29,10 +48,12 @@
         </div>
         <div id="mobile-guard" class="mobile-guard hidden">
           <p class="mg-title">Best on a laptop or desktop</p>
-          <p class="mg-text">Driving City uses keyboard pedals, gears, indicators and mirrors. Copy this link to open it on a computer, or continue anyway if you have a keyboard connected.</p>
+          <p class="mg-text">The 3D driving simulator uses keyboard pedals, gears, indicators and mirrors. Try the UK Road Signs Quiz right here on your phone, or copy the link for your computer.</p>
+          <p id="mobile-score" class="mg-score hidden"></p>
           <div class="mg-actions">
-            <button id="mobile-copy" class="btn-primary" type="button">Copy link</button>
-            <button id="mobile-anyway" class="btn-ghost" type="button">Load anyway</button>
+            <button id="mobile-signs" class="btn-primary" type="button">Try UK Road Signs Quiz</button>
+            <button id="mobile-copy" class="btn-ghost" type="button">Copy link</button>
+            <button id="mobile-anyway" class="btn-ghost" type="button">Load 3D anyway</button>
           </div>
         </div>
         <p class="hint" id="title-hint">Keyboard required: laptop, desktop or iPad. Free · No sign-up.</p>
@@ -50,9 +71,12 @@
 
     <!-- HUD -->
     <div id="hud" class="hidden">
-      <!-- top left: Settings (manual/auto, which car, tests), then the objective line -->
+      <!-- top left: Settings & Sound toggle, then the objective line -->
       <div class="hud-top-left">
-        <button id="settings-btn" type="button">⚙ Settings</button>
+        <div class="hud-tl-bar">
+          <button id="settings-btn" type="button">⚙ Settings</button>
+          <button id="mute-btn" type="button" aria-pressed="false" aria-label="Mute sound" title="Sound on · press M to mute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path class="snd-waves" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/><line class="snd-off" x1="22" y1="9" x2="16" y2="15"/><line class="snd-off" x1="16" y1="9" x2="22" y2="15"/></svg></button>
+        </div>
         <div id="exam" class="hidden" role="status" aria-live="polite"></div>
         <div id="satnav" class="hidden"></div>
       </div>

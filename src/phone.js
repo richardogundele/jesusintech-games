@@ -7,6 +7,7 @@ import { LESSONS } from './lessons.js';
 import { GUIDES } from './guides.js';
 import { PARK_PRACTICE_ON } from './kent/parked.js';
 import { districtName } from './site-config.js';
+import { onPwaChange } from './pwa.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -31,6 +32,11 @@ export class Phone {
       // these leave the phone: close it first so the game mode is restored before travelling
       // the driving test: the gearbox you learn in, a mock or the real thing, retrying a route
       if (act === 'trans') { this.hooks.setTrans(id); this.render(); return; }
+      if (act === 'cam') { this.hooks.setCamera?.(+id); this.render(); return; }
+      if (act === 'sound') { this.hooks.toggleSound?.(); this.render(); return; }
+      if (act === 'dock') { this.hooks.setDockVisible?.(!this.hooks.isDockVisible?.()); this.render(); return; }
+      if (act === 'controls') { this.hooks.openControls?.(); return; }
+      if (act === 'install') { this.hooks.installPwa?.(); return; }
       if (act === 'name') { this.hooks.setName?.($('name-in')?.value); this.render(); return; }
       if (act === 'theme') { state.theme = id === 'dark' ? 'dark' : 'light'; save(); this.render(); return; }
       if (act === 'lesson') { this.hooks.close(); this.hooks.startLesson(id); return; }
@@ -50,6 +56,7 @@ export class Phone {
       if (e.target?.id === 'plate-in' && e.key === 'Enter') { this.hooks.setPlate(e.target.value); this.render(); }
       if (e.target?.id === 'name-in' && e.key === 'Enter') { this.hooks.setName?.(e.target.value); this.render(); }
     });
+    onPwaChange(() => { if (this.open && this.tab === 'settings') this.render(); });
   }
   get open() { return !this.el.classList.contains('hidden'); }
   show(v) {
@@ -69,8 +76,11 @@ export class Phone {
     const lic = uk.licence === 'full' ? 'Full UK licence' : uk.licence === 'auto' ? 'Automatic licence' : 'Provisional licence';
     const sub = $('phone-sub');
     if (sub) sub.textContent = lic;
+    const sameTab = this._lastTab === this.tab;
+    const prevScroll = sameTab ? this.body.scrollTop : 0;
+    this._lastTab = this.tab;
     this.body.innerHTML = this[this.tab]();
-    this.body.scrollTop = 0;
+    this.body.scrollTop = prevScroll;
   }
 
   drive() {
@@ -113,35 +123,133 @@ export class Phone {
       ${start('testall', '', 'Test me on everything', 'Twelve questions from all of the above and the show me / tell me questions. The right answer is shown when you miss one.', true)}`;
   }
 
-  /** the gearbox you learn in and your number plate (the lesson car and paint pickers were taken out, at Richard's word) */
+  /** reconstructed settings: grouped into Driving, Audio & Display, Driver & Car, and Controls */
   settings() {
-    const trans = state.uk.trans, dark = state.theme === 'dark';
-    const keys = (rows) => `<div class="keys">${rows.map(([k, v]) => `<kbd>${k}</kbd><span>${v}</span>`).join('')}</div>`;
-    const manualKeys = [['C / Shift', 'Clutch (hold it down)'], ['B / ↓', 'Brake'], ['A / ↑', 'Accelerator'], ['← →', 'Steer'], ['1 – 5', 'Gears'], ['N', 'Neutral'], ['R', 'Reverse'], ['I', 'Engine on / off'], ['Space', 'Handbrake']];
-    const autoKeys = [['B / ↓', 'Brake'], ['A / ↑', 'Accelerator'], ['← →', 'Steer'], ['D', 'Drive'], ['R', 'Reverse'], ['N', 'Neutral'], ['P', 'Park'], ['I', 'Engine on / off'], ['Space', 'Handbrake']];
-    const common = [['Q', 'Check your mirrors'], ['Z / X', 'Signal left / right'], ['V', 'Change camera'], ['E', 'Get in or out'], ['Tab', 'This phone']];
-    return `<h3>Your name</h3>
-      <div class="group">
-        <div class="plate-row name-row"><input id="name-in" maxlength="24" value="${esc(state.name || '')}" placeholder="What should Sarah call you?" spellcheck="false" autocomplete="given-name" aria-label="Your name" /><button class="buy" data-act="name">Save</button></div>
-        <div class="s">Your instructor greets you by it. It stays on this device.</div>
+    const trans = state.uk.trans;
+    const dark = state.theme === 'dark';
+    const cam = this.hooks.getCamera?.() ?? 0;
+    const soundOn = !(this.hooks.isMuted?.() ?? false);
+    const dockOn = this.hooks.isDockVisible?.() ?? true;
+    const locked = this.hooks.inLesson?.() ?? false;
+    const pwa = this.hooks.pwaStatus?.() || 'manual';
+    const appRow = pwa === 'installed'
+      ? `<div class="set-row set-inline"><div class="grow"><div class="t">Web app</div><div class="s">Running in its own app window</div></div><span class="set-val">Installed</span></div>`
+      : pwa === 'prompt'
+      ? `<div class="set-row set-inline"><div class="grow"><div class="t">Install as app</div><div class="s">Launch Driving City in its own window with an icon</div></div><button type="button" class="buy" data-act="install">Install</button></div>`
+      : pwa === 'safari'
+      ? `<div class="set-row set-inline"><div class="grow"><div class="t">Install as app</div><div class="s">In Safari: File &rarr; Add to Dock (or Share &rarr; Add to Home Screen)</div></div></div>`
+      : `<div class="set-row set-inline"><div class="grow"><div class="t">Install as app</div><div class="s">Use your browser&rsquo;s address bar install icon to add Driving City to your desktop</div></div></div>`;
+    const keyGrid = (rows) => `<div class="set-kgrid">${rows.map(([k, v]) => `<div class="set-kitem"><kbd>${k}</kbd><span>${v}</span></div>`).join('')}</div>`;
+    const driveKeys = trans === 'manual'
+      ? [['↑ / A', 'Accelerate'], ['↓ / B', 'Brake'], ['← →', 'Steer'], ['C / Shift', 'Clutch (hold)'], ['1 – 5', 'Gears'], ['N / R', 'Neutral / Reverse'], ['I', 'Engine on · off'], ['Space', 'Handbrake']]
+      : [['↑ / A', 'Accelerate'], ['↓ / B', 'Brake'], ['← →', 'Steer'], ['D / R', 'Drive / Reverse'], ['N / P', 'Neutral / Park'], ['I', 'Engine on · off'], ['Space', 'Handbrake']];
+    const roadKeys = [['Q', 'Check mirrors'], ['Z / X', 'Indicate L / R'], ['V', 'Camera view'], ['E', 'Get in / out'], ['M', 'Sound on · off'], ['Tab', 'This phone']];
+    const sw = (act, on, label) => `<button type="button" class="set-switch${on ? ' on' : ''}" role="switch" aria-checked="${on}" aria-label="${label}" data-act="${act}"><i></i></button>`;
+    return `
+      <h3>Driving</h3>
+      <div class="set-card">
+        <div class="set-row">
+          <div class="set-head">
+            <div class="t">Gearbox</div>
+            ${locked ? '<span class="set-tag">Locked mid-drive</span>' : `<span class="set-val">${trans === 'manual' ? 'Manual' : 'Automatic'}</span>`}
+          </div>
+          <div class="seg" role="radiogroup" aria-label="Gearbox">
+            <button type="button" role="radio" class="${trans === 'auto' ? 'on' : ''}" data-act="trans" data-id="auto" aria-checked="${trans === 'auto'}">Automatic</button>
+            <button type="button" role="radio" class="${trans === 'manual' ? 'on' : ''}" data-act="trans" data-id="manual" aria-checked="${trans === 'manual'}">Manual</button>
+          </div>
+          <div class="s">${trans === 'manual' ? 'Full clutch & 5-speed box. Passing in a manual unlocks both.' : 'Creeps in D — keep your foot over the brake. Pass gives an automatic licence.'}</div>
+        </div>
+        <div class="set-row">
+          <div class="set-head">
+            <div class="t">Camera view</div>
+            <kbd>V</kbd>
+          </div>
+          <div class="seg" role="radiogroup" aria-label="Camera view">
+            <button type="button" role="radio" class="${cam === 0 ? 'on' : ''}" data-act="cam" data-id="0" aria-checked="${cam === 0}">Chase</button>
+            <button type="button" role="radio" class="${cam === 1 ? 'on' : ''}" data-act="cam" data-id="1" aria-checked="${cam === 1}">Wide</button>
+            <button type="button" role="radio" class="${cam === 2 ? 'on' : ''}" data-act="cam" data-id="2" aria-checked="${cam === 2}">Bonnet</button>
+          </div>
+        </div>
       </div>
-      <h3>Learning in</h3>
-      <div class="group">
-        <div class="seg" role="radiogroup" aria-label="Gearbox"><button type="button" role="radio" class="${trans === 'auto' ? 'on' : ''}" data-act="trans" data-id="auto" aria-checked="${trans === 'auto'}">Automatic</button><button type="button" role="radio" class="${trans === 'manual' ? 'on' : ''}" data-act="trans" data-id="manual" aria-checked="${trans === 'manual'}">Manual</button></div>
-        <div class="s">${trans === 'manual' ? 'Pass in a manual and you can drive both.' : 'It creeps forward in D, so keep your foot over the brake. Pass in an automatic and your licence is for automatics only.'}</div>
+
+      <h3>Audio &amp; Display</h3>
+      <div class="set-card">
+        <div class="set-row set-inline">
+          <div class="grow">
+            <div class="t">Sound <kbd class="set-kbd-inline">M</kbd></div>
+            <div class="s">Engine, indicators and instructor voice</div>
+          </div>
+          ${sw('sound', soundOn, 'Sound')}
+        </div>
+        <div class="set-row set-inline">
+          <div class="grow">
+            <div class="t">Controls bar</div>
+            <div class="s">Show key hints docked along the bottom</div>
+          </div>
+          ${sw('dock', dockOn, 'Controls bar')}
+        </div>
+        <div class="set-row set-inline">
+          <div class="grow">
+            <div class="t">Appearance</div>
+            <div class="s">Phone, quizzes and debrief sheets</div>
+          </div>
+          <div class="seg seg-sm" role="radiogroup" aria-label="Appearance">
+            <button type="button" role="radio" class="${dark ? '' : 'on'}" data-act="theme" data-id="light" aria-checked="${!dark}">Light</button>
+            <button type="button" role="radio" class="${dark ? 'on' : ''}" data-act="theme" data-id="dark" aria-checked="${dark}">Dark</button>
+          </div>
+        </div>
+        ${appRow}
       </div>
-      <h3>Appearance</h3>
-      <div class="group">
-        <div class="seg" role="radiogroup" aria-label="Appearance"><button type="button" role="radio" class="${dark ? '' : 'on'}" data-act="theme" data-id="light" aria-checked="${!dark}">Light</button><button type="button" role="radio" class="${dark ? 'on' : ''}" data-act="theme" data-id="dark" aria-checked="${dark}">Dark</button></div>
+
+      <h3>Driver &amp; Car</h3>
+      <div class="set-card">
+        <div class="set-row">
+          <div class="set-head">
+            <div class="t">Your name</div>
+            ${state.name ? `<span class="set-val">${esc(state.name)}</span>` : '<span class="set-val muted">Optional</span>'}
+          </div>
+          <div class="plate-row name-row">
+            <input id="name-in" maxlength="24" value="${esc(state.name || '')}" placeholder="What should Sarah call you?" spellcheck="false" autocomplete="given-name" aria-label="Your name" />
+            <button type="button" class="buy" data-act="name">Save</button>
+          </div>
+          <div class="s">Your instructor greets you by name on lessons and mocks.</div>
+        </div>
+        <div class="set-row">
+          <div class="set-head">
+            <div class="t">Number plate</div>
+            <span class="set-val muted">Front &amp; back</span>
+          </div>
+          <div class="plate-row">
+            <div class="uk-plate">
+              <span class="uk-strip" aria-hidden="true">UK</span>
+              <input id="plate-in" maxlength="8" value="${esc(this.hooks.myPlate())}" spellcheck="false" autocomplete="off" aria-label="Your number plate" />
+            </div>
+            <button type="button" class="buy" data-act="plate">Save</button>
+          </div>
+          <div class="s">Letters, numbers and a space, up to 8 characters.</div>
+        </div>
       </div>
-      <h3>Number plate</h3>
-      <div class="group">
-        <div class="plate-row"><input id="plate-in" maxlength="8" value="${esc(this.hooks.myPlate())}" spellcheck="false" autocomplete="off" aria-label="Your number plate" /><button class="buy" data-act="plate">Save</button></div>
-        <div class="s">Front and back. Letters, numbers and a space, up to eight characters.</div>
+
+      <h3>Controls</h3>
+      <div class="set-card">
+        <div class="set-row set-inline">
+          <div class="grow">
+            <div class="t">Full controls card <kbd class="set-kbd-inline">H</kbd></div>
+            <div class="s">View every driving and camera shortcut at once</div>
+          </div>
+          <button type="button" class="buy ghost" data-act="controls">Open</button>
+        </div>
+        <details class="set-keys">
+          <summary><span>Keyboard quick reference · ${trans === 'manual' ? 'Manual' : 'Automatic'}</span><span class="set-chev" aria-hidden="true">▾</span></summary>
+          <div class="set-keys-body">
+            <div class="set-ksub">Driving</div>
+            ${keyGrid(driveKeys)}
+            <div class="set-ksub">Signals, mirrors &amp; view</div>
+            ${keyGrid(roadKeys)}
+          </div>
+        </details>
       </div>
-      <h3>Controls · ${trans === 'manual' ? 'manual' : 'automatic'}</h3>
-      <div class="group">${keys(trans === 'manual' ? manualKeys : autoKeys)}</div>
-      <div class="group">${keys(common)}</div>`;
+      <p class="set-foot">Saved in this browser only — no account or cloud sync.</p>`;
   }
 
   /** one thing at a time before a mock: moving off, junctions, roundabouts... in the gearbox you picked above */

@@ -33,6 +33,9 @@ import { Traffic } from './traffic.js';
 import { adviceFor } from './dl25.js';
 import { nextStep } from './next-step.js';
 import { correctionFor, whatToDoFor } from './coach.js';
+import { initPwa, onPwaChange, pwaStatus, promptInstall } from './pwa.js';
+
+initPwa();
 
 // ---------- renderer ----------
 const canvas = document.getElementById('game');
@@ -292,6 +295,20 @@ faultsEl.addEventListener('click', (e) => {
 // the "goals today" chip opens the phone on Today
 hud.onGoals = () => { if (mode === 'foot' || mode === 'car') { phone.tab = 'today'; togglePhone(); } };
 // the top-left Settings button: straight to the phone's Settings tab (manual/auto, which car, plate, theme)
+const muteBtn = $('mute-btn');
+function syncMuteBtn(muted) {
+  if (!muteBtn) return;
+  muteBtn.classList.toggle('muted', muted);
+  muteBtn.setAttribute('aria-pressed', String(muted));
+  muteBtn.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
+  muteBtn.title = muted ? 'Sound off · press M to unmute' : 'Sound on · press M to mute';
+}
+function toggleSound() {
+  const m = audio.toggleMute();
+  syncMuteBtn(m);
+  hud.toast(m ? 'Sound off' : 'Sound on', 1200);
+}
+muteBtn?.addEventListener('click', (e) => { e.currentTarget.blur(); toggleSound(); });
 hud.onSettings = () => {
   if (mode === 'phone') { phone.tab = 'settings'; phone.render(); return; }
   if (mode === 'foot' || mode === 'car') { phone.tab = 'settings'; togglePhone(); }
@@ -407,7 +424,7 @@ window.addEventListener('keydown', (e) => {
     camMode = (camMode + 1) % 3; // (C is the clutch)
     hud.toast(['Chase view', 'Wide view', 'Bonnet view'][camMode], 1200);
   }
-  if (e.code === 'KeyM') { const m = audio.toggleMute(); hud.toast(m ? 'Sound off' : 'Sound on', 1200); }
+  if (e.code === 'KeyM') toggleSound();
   // Mental-model nudge: many first-time PC players instinctively press W / S expecting WASD driving
   if (!e.repeat && (e.code === 'KeyW' || e.code === 'KeyS') && (mode === 'car' || mode === 'foot')) {
     const now = performance.now();
@@ -555,6 +572,25 @@ const phone = new Phone({
   guide: (id) => { if (mode === 'phone') togglePhone(); if (mode === 'foot' || mode === 'car') showGuide(id, guideHooks); },
   testAll: () => { if (mode === 'phone') togglePhone(); if (mode === 'foot' || mode === 'car') testEverything(guideHooks, [...TELL_ME, ...SHOW_ME]); },
   setTrans: (t) => setLearnerTrans(t),
+  inLesson: () => Boolean(lesson),
+  getCamera: () => camMode,
+  setCamera: (m) => {
+    camMode = ((m % 3) + 3) % 3;
+    hud.toast(['Chase view', 'Wide view', 'Bonnet view'][camMode], 1200);
+  },
+  isMuted: () => !!audio.muted,
+  toggleSound: () => toggleSound(),
+  isDockVisible: () => !hud.dockCollapsed,
+  setDockVisible: (v) => hud.setDockCollapsed(!v),
+  openControls: () => {
+    if (mode === 'phone') togglePhone();
+    if (!controlsOpen && (mode === 'foot' || mode === 'car')) toggleControls();
+  },
+  pwaStatus: () => pwaStatus(),
+  installPwa: async () => {
+    const out = await promptInstall();
+    if (out === 'accepted') hud.toast('Driving City installed as a web app', 2600);
+  },
   setPlate: (text) => setPlate(text),
   setName: (text) => { state.name = String(text || '').replace(/[<>]/g, '').trim().slice(0, 24); save(); hud.toast(state.name ? `Sarah will call you ${state.name}` : 'Sarah won\'t use a name', 2400); },
   myPlate: () => myPlate(),
@@ -2028,6 +2064,18 @@ if (isPhoneVisitor()) {
   $('title-actions').classList.add('hidden');
   $('title-hint').classList.add('hidden');
   $('mobile-guard').classList.remove('hidden');
+  const signsBtn = $('mobile-signs');
+  const scoreEl = $('mobile-score');
+  if (signsBtn) {
+    signsBtn.onclick = async () => {
+      launcherQuizNotice = '';
+      await signDrill(10);
+      if (launcherQuizNotice && scoreEl) {
+        scoreEl.textContent = launcherQuizNotice;
+        scoreEl.classList.remove('hidden');
+      }
+    };
+  }
   const copyBtn = $('mobile-copy');
   copyBtn.onclick = async () => {
     try {

@@ -31,9 +31,11 @@ const HINTS = {
   foot: { max: 3, ms: 7000, html: `${k('↑', '↓', '←', '→')} to walk · ${k('Shift')} to run · ${k('Tab')} for your phone` },
   drive: { max: 4, ms: 5000, html: `${k('A')} to accelerate · ${k('B')} to brake · ${k('←', '→')} to steer · ${k('E')} to get out` },
   learner: { max: 3, ms: 5000, html: `${k('H')} for every control · ${k('E')} to get out` },
-  engine: { max: 5, html: `${k('I')} starts the engine` },
+  engine: { linger: 2500, html: `${k('I')} starts the engine` },
   stalled: { max: 6, html: `Clutch down (${k('C')}), ${k('N')}, then ${k('I')}` },
-  pbrake: { max: 6, linger: 3000, html: `${k('Space')} releases the handbrake` },
+  needDrive: { linger: 2600, html: `Press ${k('D')} for Drive (or ${k('R')} for Reverse)` },
+  needGear: { linger: 2600, html: `Hold ${k('C')} (clutch) and press ${k('1')} for 1st gear` },
+  pbrake: { linger: 2600, html: `Press ${k('Space')} to release the handbrake` },
   // the first time in a manual: the move-off, each step moved on by doing it...
   m0: { html: `Hold ${k('C')} for the clutch` },
   m1: { html: `Press ${k('1')} for first gear` },
@@ -47,7 +49,7 @@ const HINTS = {
   exam: { html: `The <b>L</b> top-left is your examiner: every fault counts · ${k('E')} to get out for your report` },
 };
 const ROLLING = ['look', 'ind', 'exam']; // the post-move-off steps, in order
-const CONDITIONS = ['stalled', 'engine', 'pbrake'];
+const CONDITIONS = ['stalled', 'engine', 'needDrive', 'needGear', 'pbrake'];
 const STORE = 'dreamlife.hud.v1';
 const H_TIP_SESSIONS = 3;
 
@@ -148,13 +150,22 @@ export class Hud {
       const b = e.target.closest('.dock-toggle');
       if (!b) return;
       b.blur();
-      this.ui.dockCollapsed = !this.ui.dockCollapsed;
-      this.persist();
-      this.dockEl.classList.toggle('collapsed', !!this.ui.dockCollapsed);
+      this.setDockCollapsed(!this.ui.dockCollapsed);
+    });
+  }
+
+  get dockCollapsed() { return !!this.ui.dockCollapsed; }
+  setDockCollapsed(collapsed) {
+    this.ui.dockCollapsed = !!collapsed;
+    this.persist();
+    if (!this.dockEl) return;
+    this.flag(this.dockEl, 'collapsed', this.ui.dockCollapsed);
+    const b = this.dockEl.querySelector('.dock-toggle');
+    if (b) {
       b.textContent = this.ui.dockCollapsed ? 'Show controls' : 'Hide';
       b.setAttribute('aria-expanded', String(!this.ui.dockCollapsed));
-      this.syncDockHeight();
-    });
+    }
+    this.syncDockHeight();
   }
 
   load() { try { return JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch { return {}; } }
@@ -235,21 +246,34 @@ export class Hud {
     const quietForCoach = this.coachOn; // in a lesson the instructor's coaching line says it already
     // situations in the learner car: stalled, engine off, trying to drive with the handbrake on
     const cond = {};
+    const stillBlocked = {};
     if (d) {
       const manual = d.kind === 'manual';
       const inGear = manual ? d.gear !== 'N' : d.gear === 'D' || d.gear === 'R';
+      const tryingGas = (gas || d.throttle > 0.15) && Math.abs(car.vF) < 0.4;
       cond.stalled = manual && d.stalled && !d.engineOn && d.crank <= 0;
-      cond.engine = !d.engineOn && !d.stalled && d.crank <= 0;
-      cond.pbrake = d.parkingBrake && d.engineOn && inGear && (gas || d.throttle > 0.2);
+      cond.engine = !d.engineOn && !d.stalled && d.crank <= 0 && (!this.inLesson || tryingGas);
+      cond.needDrive = !manual && d.engineOn && !inGear && tryingGas;
+      cond.needGear = manual && d.engineOn && !inGear && tryingGas;
+      cond.pbrake = d.parkingBrake && d.engineOn && inGear && tryingGas;
+      // Linger only while the underlying blocker is still unresolved; the moment the player fixes it, clear immediately
+      stillBlocked.engine = !d.engineOn && !d.stalled && d.crank <= 0;
+      stillBlocked.needDrive = !manual && d.engineOn && !inGear;
+      stillBlocked.needGear = manual && d.engineOn && !inGear;
+      stillBlocked.pbrake = d.parkingBrake && d.engineOn && inGear;
     }
+    let lingerWant = null;
     for (const id of CONDITIONS) {
       const e = this.ep[id] || (this.ep[id] = { on: false, live: false, off: -1e9, lastOn: -1e9 });
       const c = !!cond[id] && !quietForCoach; // quiet while the instructor coaches: no episode, no count
       if (c && !e.on) { e.on = true; e.live = now - e.off > 4000 ? this.spend(id) : e.live; } // a new episode counts once
       if (!c && e.on) { e.on = false; e.off = now; }
       if (c) e.lastOn = now;
-      if (!want && e.live && d && (c || (!quietForCoach && now - e.lastOn < (HINTS[id].linger || 0)))) want = id;
+      if (!stillBlocked[id] && !c) e.lastOn = -1e9;
+      if (!want && e.live && d && c) want = id;
+      else if (!lingerWant && e.live && d && !quietForCoach && stillBlocked[id] && now - e.lastOn < (HINTS[id].linger || 0)) lingerWant = id;
     }
+    if (!want) want = lingerWant;
     // onboarding: the first time in each gearbox, moved on by doing each step (it advances in lessons too, but
     // only shows outside them: lessons have the instructor, tests should be quiet)
     if (d && d.engineOn && !d.stalled) {

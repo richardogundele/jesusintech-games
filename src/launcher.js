@@ -8,6 +8,7 @@ import { DL25_ROWS } from './dl25.js';
 import { PARK_PRACTICE_ON } from './kent/parked.js';
 import { CARS, LEARNER, HOME_FLEET } from './catalog.js';
 import { SITE, MOCK_STYLES } from './site-config.js';
+import { pwaStatus, promptInstall, onPwaChange } from './pwa.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -69,6 +70,7 @@ const ICONS = {
   guides: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`,
   keys: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 15h10"/></svg>`,
   heart: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.2l7.8-7.7 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></svg>`,
+  install: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>`,
 };
 
 export class Launcher {
@@ -79,7 +81,7 @@ export class Launcher {
     this.view = 'home'; // home | practice | guides | about
     this.inGame = false;
     this.mockStyle = 'any';
-    this.freeCar = 'foot';
+    this.freeCar = 'learner';
     this.resetArmed = false;
     this.noticeText = '';
 
@@ -89,6 +91,7 @@ export class Launcher {
       if (sel.dataset.pick === 'mock') this.mockStyle = sel.value;
       if (sel.dataset.pick === 'car') this.freeCar = sel.value;
     });
+    onPwaChange(() => { if (this.open) this.render(); });
 
     this.el.addEventListener('click', (e) => {
       if (e.target.closest('select') || e.target.closest('a')) return;
@@ -142,6 +145,10 @@ export class Launcher {
       }
       if (act === 'controls') {
         this.hooks.controls();
+        return;
+      }
+      if (act === 'install') {
+        promptInstall();
         return;
       }
       if (act === 'reset') {
@@ -215,8 +222,8 @@ export class Launcher {
       return `${s.maker} ${s.model}${s.category ? ` · ${s.category}` : ''}`;
     };
     const opts = [
-      `<option value="foot"${selected === 'foot' ? ' selected' : ''}>At the house (walk &amp; pick any car)</option>`,
       ...HOME_FLEET.map((id) => `<option value="${esc(id)}"${selected === id ? ' selected' : ''}>${esc(labelFor(id))}</option>`),
+      `<option value="foot"${selected === 'foot' ? ' selected' : ''}>At the house (walk &amp; pick any car)</option>`,
     ];
     return opts.join('');
   }
@@ -385,6 +392,7 @@ export class Launcher {
       <div class="launch-foot">
         <span>No account needed · Progress stays on this device</span>
         <div class="lf-links">
+          ${pwaStatus() === 'prompt' ? `<button type="button" class="lf-btn" data-act="install">${ICONS.install}<span>Install app</span></button>` : ''}
           <button type="button" class="lf-btn" data-act="view" data-id="about">${ICONS.heart}<span>About &amp; Support</span></button>
           <span>Unofficial practice simulator · Not affiliated with DVSA</span>
         </div>
