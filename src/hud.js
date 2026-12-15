@@ -360,12 +360,14 @@ export class Hud {
         el.id = id;
         el.className = 'hidden';
         const p = document.querySelector(parent);
-        const ref = after ? p.querySelector(after)?.nextSibling || null : p.firstChild;
+        let anchor = after ? p.querySelector(after) : null;
+        while (anchor && anchor.parentNode !== p) anchor = anchor.parentNode;
+        const ref = after ? (anchor ? anchor.nextSibling : null) : p.firstChild;
         p.insertBefore(el, ref);
       }
       return el;
     };
-    const count = make('test-count', '.hud-top-left', '#settings-btn'), list = make('test-checks', '.hud-top-right', null);
+    const count = make('test-count', '.hud-top-left', '.hud-tl-bar'), list = make('test-checks', '.hud-top-right', null);
     if (!info) { count.classList.add('hidden'); list.classList.add('hidden'); this.lastCount = this.lastList = this.lastCounts = null; return; }
     const f = { minor: info.faults?.minor || 0, serious: info.faults?.serious || 0, dangerous: info.faults?.dangerous || 0 }, prev = this.lastCounts || f;
     const key = `${f.minor}|${f.serious}|${f.dangerous}`;
