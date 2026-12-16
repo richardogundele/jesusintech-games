@@ -42,6 +42,12 @@ try {
         for (let i = 0; i < steps; i++) await page.keyboard.press('Enter');
         await page.locator('#guide [data-g="go"]:enabled').click();
         await page.locator('#guide [data-g="x"]').click();
+        await page.locator('#speedo.learner #speed-dial .needle').waitFor({ state: 'attached' });
+        assert.equal(await page.locator('.instrument .needle').count(), 2);
+        assert.equal(await page.locator('#speed-unit').innerText(), 'mph');
+        const dash = await page.locator('.dash').boundingBox();
+        const map = await page.locator('#minimap').boundingBox();
+        assert.ok(map.x + map.width < dash.x, 'Map covers the instruments');
         await page.locator('#lesson-stop-btn').dblclick();
         await page.locator('#result').waitFor();
         await page.locator('#res-next').waitFor({ state: 'attached' });

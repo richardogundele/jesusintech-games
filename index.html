@@ -98,11 +98,38 @@
         <div id="reward" class="hidden"><div class="r-title"></div><div class="r-amt"></div></div>
       </div>
 
-      <!-- bottom centre: at most two capsules, the contextual hint and the E prompt -->
+      <!-- bottom centre: hints and warnings stack above the instruments -->
       <div class="hud-bottom-centre">
         <div id="toast" class="hidden" role="status" aria-live="polite"></div>
         <div id="hint" class="capsule hidden" role="status" aria-live="polite"></div>
         <div id="prompt" class="capsule hidden"></div>
+        <div id="speedo">
+          <div id="indicators" class="hidden" aria-hidden="true">
+            <span class="ind l"><svg viewBox="0 0 24 24"><path d="M3 12l8-7v4.5h10v5H11V19z"/></svg></span>
+            <span class="ind r"><svg viewBox="0 0 24 24"><path d="M21 12l-8-7v4.5H3v5h10V19z"/></svg></span>
+          </div>
+          <div id="dt-warn" class="hidden" role="status" aria-live="polite"></div>
+          <div class="dash">
+            <div class="dash-row">
+              <div class="instrument">
+                <div id="dt-rev" class="dial"></div>
+                <span id="dt-badge"></span>
+              </div>
+              <div class="dash-speed">
+                <div id="limit" class="hidden"></div>
+                <div id="speed">0</div>
+                <span id="speed-unit">km/h</span>
+                <div id="dtrain" class="hidden"><div id="dt-gear">N</div></div>
+                <span id="car-name"></span>
+              </div>
+              <div class="instrument">
+                <div id="speed-dial" class="dial"></div>
+                <span id="dt-pb" class="hidden" title="Parking brake on"><svg viewBox="0 0 28 20" aria-label="Parking brake on"><circle cx="14" cy="10" r="7.2"/><path d="M4.2 3.6a10 10 0 0 0 0 12.8M23.8 3.6a10 10 0 0 1 0 12.8"/><text x="14" y="13.6">P</text></svg></span>
+              </div>
+            </div>
+            <div id="dt-clutch" class="hidden"><span>Clutch</span><b><em></em><i></i></b></div>
+          </div>
+        </div>
       </div>
 
       <!-- bottom left: the radar, with the examiner's tally as the strip along its foot (where GTA
@@ -115,38 +142,13 @@
         <div id="ctl-tip" class="capsule hidden"><kbd>H</kbd>Controls</div>
       </div>
 
-      <!-- bottom right: street/area stacked cleanly over the dashboard so they never collide.
-           #speedo hides on foot while .loc stays visible. -->
+      <!-- bottom right: location stays visible on foot. -->
       <div class="hud-bottom-right hud-br-col">
         <div class="loc-stack">
           <div class="loc">
             <div id="loc-place"></div>
             <div id="loc-addr" class="hidden"></div>
             <div id="loc-city"></div>
-          </div>
-        </div>
-        <div id="speedo">
-          <div id="indicators" class="hidden" aria-hidden="true">
-            <span class="ind l"><svg viewBox="0 0 24 24"><path d="M3 12l8-7v4.5h10v5H11V19z"/></svg></span>
-            <span class="ind r"><svg viewBox="0 0 24 24"><path d="M21 12l-8-7v4.5H3v5h10V19z"/></svg></span>
-          </div>
-          <div id="dt-warn" class="hidden" role="status" aria-live="polite"></div>
-          <div class="dash">
-            <div class="dash-row">
-              <div id="limit" class="hidden"></div>
-              <div id="dtrain" class="hidden"><div id="dt-gear">N</div></div>
-              <div class="dash-speed">
-                <div id="dt-rev" class="hidden"><i></i></div>
-                <div id="speed">0</div>
-                <div class="dash-cap">
-                  <span id="dt-pb" class="hidden" title="Parking brake on"><svg viewBox="0 0 28 20" aria-label="Parking brake on"><circle cx="14" cy="10" r="7.2"/><path d="M4.2 3.6a10 10 0 0 0 0 12.8M23.8 3.6a10 10 0 0 1 0 12.8"/><text x="14" y="13.6">P</text></svg></span>
-                  <span id="speed-unit">km/h</span>
-                  <span id="dt-badge"></span>
-                  <span id="car-name"></span>
-                </div>
-              </div>
-            </div>
-            <div id="dt-clutch" class="hidden"><span>Clutch</span><b><em></em><i></i></b></div>
           </div>
         </div>
       </div>

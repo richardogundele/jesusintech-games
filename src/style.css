@@ -883,15 +883,38 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 #ctl-tip { font-size: var(--fs-xs); color: var(--text-2); padding: 4px 12px 4px 6px; }
 #ctl-tip kbd { margin-right: 6px; }
 
-/* bottom right: street/area over the dashboard in one flex column so they never overlap */
-.hud-bottom-right { position: absolute; right: var(--edge); bottom: var(--edge); display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.hud-br-col #speedo { display: flex; flex-direction: column; align-items: stretch; }
-.hud-br-col .loc-stack { display: flex; flex-direction: column; align-items: flex-end; }
-.dash { align-self: flex-end; padding: 10px 16px 10px 12px; border-radius: var(--r-lg); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); }
-.dash-row { display: flex; align-items: center; gap: var(--sp-3); }
-.dash-speed { display: flex; flex-direction: column; align-items: flex-end; min-width: 88px; }
-#speed { font: 700 var(--fs-display)/0.95 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; transition: opacity var(--dur-2) ease; }
-.dash-cap { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
+/* Keep long street names clear of the instruments. */
+.hud-bottom-right { max-width: 23vw; overflow-wrap: anywhere; position: absolute; right: var(--edge); bottom: var(--edge); display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+/* Learner instruments scale together, including the dial markings. */
+#speedo {
+  --dial: clamp(112px, min(17vw, 18vh), 192px);
+  display: flex; flex-direction: column; align-items: center; position: relative;
+}
+.dash {
+  padding: 8px 16px; border-radius: 22px;
+  background: linear-gradient(170deg, #222c39, #080c12 62%, #101822);
+  border: 1px solid #738296;
+  box-shadow: inset 0 2px 2px #ffffff31, inset 0 -3px 5px #000b, 0 5px 18px #0008;
+}
+.learner .dash { border-radius: calc(var(--dial) * .46); padding: 5px 6px; }
+.dash-row, .dash-speed { display: flex; align-items: center; }
+.dash-speed { flex-direction: column; gap: 2px; min-width: 84px; }
+#speed { font: 700 clamp(34px, calc(var(--dial) * .33), 62px)/.96 var(--font-display);
+  font-variant-numeric: tabular-nums; letter-spacing: -.035em; }
+#speed-unit { font-size: 12px; font-weight: 600; color: #c9d6e4; }
+.instrument { position: relative; width: var(--dial); }
+#speedo:not(.learner) .instrument { display: none; }
+.dial {
+  --rim: #48daff; aspect-ratio: 1; border-radius: 50%;
+  background: radial-gradient(circle, #192432, #070c13 61%, #093151 65%, #06090e 69%, #465567 70%, #080e15 71%);
+}
+.dial.ready { --rim: var(--green); }
+.dial.red { --rim: var(--red); }
+.dial svg { display: block; width: 100%; fill: white; text-anchor: middle; font: 600 12px Arial, sans-serif; }
+.dial .dial-unit { font-size: 10px; letter-spacing: .04em; fill: #c8d6e7; }
+.needle { transform-origin: 50% 50%; fill: #ff483c; }
+#dt-badge, #dt-pb { position: absolute; top: 77%; left: 50%; transform: translateX(-50%); white-space: nowrap; }
+#dt-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 #dt-badge, #car-name { font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; }
 #dt-badge:empty, #car-name:empty { display: none; }
 #car-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
@@ -901,19 +924,13 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 #dt-pb { display: inline-flex; }
 #dt-pb svg { width: 24px; height: 17px; fill: none; stroke: var(--red); stroke-width: 1.8; stroke-linecap: round; }
 #dt-pb text { fill: var(--red); stroke: none; font: 800 9px var(--font); text-anchor: middle; }
-/* the slim rev line above the speed (manual only): red above 5800 rpm */
-#dt-rev { width: 100%; height: 3px; border-radius: 2px; overflow: hidden; margin-bottom: 7px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.16) 0 82.8%, rgba(255, 69, 58, 0.5) 82.8% 100%); }
-#dt-rev i { display: block; height: 100%; width: 0; background: rgba(245, 245, 247, 0.9); border-radius: 2px; transition: background var(--dur-1) ease; }
-#dt-rev i.ready { background: var(--green); } /* the change-up band */
-#dt-rev i.red { background: var(--red); }
 /* the gear: one pill (manual) or P R N D (automatic) */
 #dtrain { display: flex; }
-#dt-gear { min-width: 38px; height: 38px; padding: 0 var(--sp-2); border-radius: var(--r-sm); background: rgba(255, 255, 255, 0.1); border: 1px solid var(--hairline);
-  display: grid; place-items: center; font: 700 var(--fs-xl)/1 var(--font-display); font-variant-numeric: tabular-nums; }
+#dt-gear { min-width: 34px; height: 24px; padding: 0 var(--sp-2); border-radius: var(--r-sm); background: rgba(255, 255, 255, 0.1); border: 1px solid var(--hairline);
+  display: grid; place-items: center; font: 700 17px/1 var(--font-display); font-variant-numeric: tabular-nums; }
 #dt-gear.auto { display: flex; align-items: center; gap: 3px; font-size: var(--fs-sm); font-weight: 600; }
 #dt-gear.auto i { font-style: normal; width: 11px; text-align: center; color: var(--text-3); }
-#dt-gear.auto i.on { color: var(--text); font-weight: 800; }
+#dt-gear.auto i.on { color: #57e2ff; font-weight: 800; }
 /* a brief lift + gold glow when the gear changes */
 #dt-gear.shift { animation: gear-shift var(--dur-2) var(--ease); }
 @keyframes gear-shift { 0% { transform: scale(1.14); border-color: var(--gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 30%, transparent); } 100% { transform: scale(1); } }
@@ -922,12 +939,12 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
   color: #111; display: grid; place-items: center; font: 800 15px/1 Arial, Helvetica, sans-serif; letter-spacing: -0.02em; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); }
 #limit.nsl { color: transparent; border-color: #111; background: linear-gradient(135deg, #fff 0 38%, #111 38% 62%, #fff 62% 100%); }
 /* the clutch, only while it isn't fully up: the bite zone marked */
-#dt-clutch { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-2); }
+#dt-clutch { width: 56%; margin-inline: auto; display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-2); }
 #dt-clutch b { position: relative; flex: 1; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
 #dt-clutch em { position: absolute; left: 35%; width: 25%; top: 0; bottom: 0; background: rgba(255, 179, 64, 0.4); }
 #dt-clutch i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--text); border-radius: 2px; }
 #dt-clutch.bite i { background: var(--amber); }
-/* indicators: two small arrows above the dashboard, only while one is blinking */
+#speedo.learner #indicators { position: absolute; bottom: calc(var(--dial) * .73); width: 104px; z-index: 1; }
 #indicators { display: flex; justify-content: space-between; padding: 0 var(--sp-3); margin-bottom: var(--sp-2); }
 #indicators .ind { width: 22px; height: 22px; visibility: hidden; color: rgba(48, 209, 88, 0.3); }
 #indicators .ind svg { width: 100%; height: 100%; fill: currentColor; }
@@ -972,11 +989,13 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
   :root { --edge: 28px; --fs-sm: 14px; --fs-md: 16px; --fs-lg: 19px; --fs-xl: 24px; --fs-display: 56px; --map: 200px; }
 }
 @media (max-width: 1000px) {
-  .hud-bottom-centre { bottom: 150px; }
+  .hud-bottom-centre { bottom: 10px; }
+  .hud-bottom-right { max-width: 21vw; }
   #lesson, #toast, #sign-pop, #fault-tip { max-width: calc(100vw - 2 * var(--edge)); }
   #lesson, #sign-pop, #fault-tip { min-width: 0; }
 }
 @media (max-width: 760px) {
+  #speedo { --dial: 106px; }
   :root { --edge: 12px; --map: 112px; --fs-display: 36px; --fs-lg: 15px; }
   .capsule { white-space: normal; border-radius: var(--r-md); }
   .hud-top-left { max-width: 44vw; }

@@ -11,7 +11,7 @@
    - Colours are Rockstar's own, from common:/data/ui/hudcolor.dat. White is #F0F0F0, never #FFF.
 
    Where we deliberately differ, because this is a driving school and not GTA:
-   - GTA has no speedometer. Ours stays bottom-right: the speed, gear and clutch ARE the lesson.
+   - GTA has no speedometer. Ours sits bottom-centre: the speed, gear and clutch ARE the lesson.
    - GTA has no controls dock. Richard asked for one, so it stays and is restyled, not removed.
    - GTA's health/armour strip becomes the examiner's fault strip: it drains as you pick up faults,
      which is the same idea in a driving test. */
@@ -35,7 +35,7 @@
 
 /* every bare-text element on the world gets the shadow instead of a panel */
 #hud #money, #hud .loc, #hud #exam, #hud #trial,
-#hud #reward, #hud .dash, #hud #dt-warn {
+#hud #reward {
   background: none !important;
   border: none !important;
   box-shadow: none !important;
@@ -59,8 +59,8 @@
 .hud-bottom-left { gap: 0 !important; align-items: flex-start; }
 #radar { position: relative; line-height: 0; margin-bottom: 8px; }
 #minimap {
-  width: calc(var(--radar-h) * 1.41) !important;
-  height: var(--radar-h) !important;
+  width: min(calc(var(--radar-h) * 1.41), 21vw) !important;
+  height: min(var(--radar-h), 14.9vw) !important;
   border-radius: 2px !important;
   border: 1px solid rgba(255, 255, 255, 0.35) !important;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5) !important;
@@ -77,7 +77,7 @@
 #faultbar.bad i { background: var(--gta-red); }
 #ctl-tip { margin-top: 2px; }
 
-/* ---------- bottom right: street and area, stacked cleanly over the dashboard ---------- */
+/* ---------- bottom right: street and area, beside the dashboard ---------- */
 .loc-stack { align-items: flex-end; }
 .hud-bottom-right .loc { text-align: right; margin-bottom: 2px; padding: 0 !important; }
 #loc-place {
@@ -123,7 +123,7 @@
 #goals:hover { background: none !important; color: var(--gta-yellow); }
 
 /* ---------- bottom centre: subtitles, then the help capsules ----------
-   Keep clear of the radar on the left and the dashboard on the right. GTA gets away with a plain
+   Keep clear of the radar on the left and the location on the right. GTA gets away with a plain
    centred line because the screen is wide; at 830 px the radar is a third of it and was drawing
    over the first letter of the subtitle. Padding both sides keeps the text centred on screen. */
 .hud-bottom-centre {
@@ -173,15 +173,6 @@
 #lesson .l-coach { color: var(--gta-white) !important; border-top: none !important; opacity: 0.94; }
 #lesson #lesson-stop-btn { background: rgba(10, 14, 20, 0.72); color: var(--gta-white); border-color: rgba(255, 255, 255, 0.22); transition: background-color 0.18s ease, border-color 0.18s ease; }
 #lesson #lesson-stop-btn.confirm { background: rgba(196, 38, 38, 0.92) !important; border-color: rgba(255, 190, 190, 0.75) !important; color: #fff !important; font-weight: 700; }
-
-/* ---------- the dashboard: ours, kept, but flattened to match ---------- */
-.dash { padding: 0 !important; }
-#speed { font-family: Anton, Inter, var(--font) !important; font-weight: 400 !important; color: var(--gta-white); }
-#dt-gear { color: var(--gta-white); }
-.dash-cap { color: var(--gta-white); }
-#dt-warn { color: var(--gta-yellow) !important; font-weight: 700; }
-#dt-warn.red { color: var(--gta-red) !important; }
-#dt-warn.amber { color: var(--gta-yellow) !important; }
 
 /* ---------- the controls dock: Richard's, kept, quieter at speed and collapsible ---------- */
 #controldock {

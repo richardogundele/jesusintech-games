@@ -1,3 +1,5 @@
+import { makeDial } from './dial.js';
+
 const $ = (id) => document.getElementById(id);
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const k = (...keys) => keys.map((x) => `<kbd>${x}</kbd>`).join('');
@@ -114,7 +116,8 @@ export class Hud {
     this.dockEl = $('controldock');
     this.dockKey = null;
     this.examEl = $('exam');
-    this.dt = { el: $('dtrain'), badge: $('dt-badge'), pb: $('dt-pb'), gear: $('dt-gear'), revBox: $('dt-rev'), rev: $('dt-rev').firstElementChild, clutch: $('dt-clutch'), clutchBar: $('dt-clutch').querySelector('i'), warn: $('dt-warn') };
+    this.dt = { el: $('dtrain'), badge: $('dt-badge'), pb: $('dt-pb'), gear: $('dt-gear'), rev: $('dt-rev'), clutch: $('dt-clutch'), clutchBar: $('dt-clutch').querySelector('i'), warn: $('dt-warn') };
+    this.setRevs = makeDial(this.dt.rev, 8, 1, 'RPM ×1000', 5.8);
     this.mapCanvas = $('minimap');
     this.map = this.mapCanvas.getContext('2d');
     this.mapS = 0;
@@ -203,7 +206,15 @@ export class Hud {
     this.flag(this.speedo, 'hidden', !car);
     if (car) {
       const mph = world.units === 'mph';
-      this.set('speed', this.speed, String(Math.round(mph ? car.speedKmh / 1.609344 : car.speedKmh)));
+      const speed = mph ? car.speedKmh / 1.609344 : car.speedKmh;
+      this.set('speed', this.speed, String(Math.round(speed)));
+      if (car.drive) {
+        if (this.dialMph !== mph) {
+          this.setNeedle = mph ? makeDial($('speed-dial'), 120, 10, 'MPH') : makeDial($('speed-dial'), 200, 20, 'KM/H');
+          this.dialMph = mph;
+        }
+        this.setNeedle(speed);
+      }
       this.set('unit', this.unitEl, mph ? 'mph' : 'km/h');
       this.set('car', this.carName, car.drive ? '' : car.spec?.model || car.name); // the model alone fits the caption
     }
@@ -415,13 +426,12 @@ export class Hud {
     r.classList.toggle('on', on && dir === 'right' && !!lit);
   }
 
-  /** the learner car's dashboard (null hides it): gear, rev line, clutch, parking brake, one warning */
+  /** the learner car's dashboard (null hides it): gear, tachometer, clutch, parking brake, one warning */
   drivetrain(car) {
     const D = this.dt, d = car?.drive;
     this.flag(this.speedo, 'learner', !!d);
     this.flag(D.el, 'hidden', !d);
     if (!d) {
-      this.flag(D.revBox, 'hidden', true);
       this.flag(D.clutch, 'hidden', true);
       this.flag(D.pb, 'hidden', true);
       this.flag(this.speedo, 'eng-off', false);
@@ -444,16 +454,10 @@ export class Hud {
     const cond = car && car.condition < 100 ? ` · ${Math.round(car.condition)}%` : ''; // crash damage, when the car is knocked
     this.set('dt-badge', D.badge, (d.crank > 0 ? 'Starting…' : off ? 'Engine off' : manual ? 'Manual' : 'Auto') + cond);
     this.flag(D.pb, 'hidden', !d.parkingBrake);
-    // the rev line (manual only)
-    this.flag(D.revBox, 'hidden', !manual);
-    if (manual) {
-      const w = `${Math.min(100, (d.rpm / 7000) * 100).toFixed(1)}%`;
-      if (this.last.rev !== w) { this.last.rev = w; D.rev.style.width = w; }
-      // the rev fill greens in the change-up band and reds at over-rev: a quiet shift cue for learners
-      const ready = d.gear !== 'N' && d.gear !== 5 && d.rpm > 4300 && d.rpm <= 5800;
-      this.flag(D.rev, 'red', d.rpm > 5800);
-      this.flag(D.rev, 'ready', ready);
-    }
+    this.setRevs(d.rpm / 1000);
+    // Keep the manual shift cue on the tachometer rim.
+    this.flag(D.rev, 'ready', manual && d.gear !== 'N' && d.gear !== 5 && d.rpm > 4300 && d.rpm <= 5800);
+    this.flag(D.rev, 'red', d.rpm > 5800);
     // the clutch, only while it isn't fully up
     const showClutch = manual && d.pedal > 0.02;
     this.flag(D.clutch, 'hidden', !showClutch);
