@@ -1,3 +1,4 @@
+import { saveShot } from './save-shot.js';
 import * as THREE from 'three';
 import { buildRegion } from './worlds/region.js';
 import { buildMotorway } from './worlds/motorway.js';
@@ -2104,6 +2105,8 @@ const setLoadProgress = (pct, indeterminate = false) => {
   loadBar.classList.toggle('indeterminate', indeterminate);
   if (loadBar.firstElementChild) loadBar.firstElementChild.style.width = `${Math.max(6, clamped)}%`;
 };
+// Start the map alongside the textures. loadRegion clears a failed job for the retry below.
+loadRegion('city').catch(() => {});
 await download('The game', () => loadAll(renderer, (p) => {
   const pct = Math.round(p * 100);
   startBtn.textContent = `Loading ${pct}%`;
@@ -2143,9 +2146,10 @@ frame();
       if (!/^driveuk\.jesusintech\.com$/.test(location.hostname)) return;
       const p = location.pathname;
       if (p === lastPath) return;
-      const body = JSON.stringify({ p, r: lastPath ? '' : document.referrer });
+      const referrer = !lastPath && document.referrer ? new URL(document.referrer).origin : '';
+      const body = JSON.stringify({ p, r: referrer });
       lastPath = p;
-      fetch(endpoint, { method: 'POST', body, keepalive: true, mode: 'no-cors', credentials: 'omit' }).catch(() => {});
+      fetch(endpoint, { method: 'POST', body, keepalive: true, referrerPolicy: 'no-referrer', mode: 'no-cors', credentials: 'omit' }).catch(() => {});
     } catch { /* ignore */ }
   };
   ping();
@@ -2174,7 +2178,7 @@ if (import.meta.env.DEV) {
       pipeline.setSize(prev.x, prev.y);
       camera.aspect = prev.x / prev.y;
       camera.updateProjectionMatrix();
-      await fetch(`/__shot?name=${encodeURIComponent(name)}`, { method: 'POST', body: url });
+      await saveShot(name, url);
       return name;
     },
     advance(seconds) {

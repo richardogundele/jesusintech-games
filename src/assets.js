@@ -32,10 +32,12 @@ const store = { hdri: {}, tex: {}, model: {}, gltf: {}, misc: {} };
 // full glTFs (keep animations / named parts): three.js example models, see README credits
 // The Ferrari model's licence is unconfirmed, so it only loads in local dev; the public build
 // gives the 458 a lofted body instead (see CARS.f458) and the files are stripped from dist.
-export const REAL_FERRARI = true;
+export const REAL_FERRARI = import.meta.env.DEV;
 // Load the home fleet car models on boot (Draco/WebP compressed, ~2.7 MB total)
 const SF_CARS = ['revuelto', 'chiron', 'cullinan', 'g63'];
-const GLTFS = { ferrari: 'models/ferrari.glb', cesiumman: 'models/cesiumman.glb',
+const GLTFS = {
+  ...(REAL_FERRARI ? { ferrari: 'models/ferrari.glb' } : {}),
+  cesiumman: 'models/cesiumman.glb',
   ...Object.fromEntries(SF_CARS.map((k) => [`car_${k}`, `models/cars/${k}.glb`])) };
 let renderer = null;
 
@@ -58,12 +60,17 @@ async function withRetry(what, run) {
   throw new Error(`could not download ${what}: ${last?.message || last}`);
 }
 /** fetch + JSON with the same retry; null only when the server really says no (a missing region) */
-async function fetchJson(url, what) {
+async function fetchJson(url, what, compressed) {
   return withRetry(what, async () => {
     const r = await fetch(url);
-    if (r.status === 404) return null;        // genuinely absent: not worth retrying
+    if (r.status === 404 && !compressed) return null;
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.json();
+    if (!compressed) return r.json();
+    if (typeof DecompressionStream === 'function') {
+      return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).json();
+    }
+    const { gunzipSync } = await import('three/examples/jsm/libs/fflate.module.js');
+    return new Response(gunzipSync(new Uint8Array(await r.arrayBuffer()))).json();
   });
 }
 
@@ -115,7 +122,9 @@ export async function loadAll(r, onProgress = () => {}) {
 const regionJobs = {};
 export function loadRegion(id) {
   if (!regionJobs[id]) {
-    regionJobs[id] = fetchJson(`${BASE}/${id}/region.json`, `the ${id} map`)
+    const compressed = import.meta.env.PROD && id === 'city';
+    const file = compressed ? 'region.bin' : 'region.json';
+    regionJobs[id] = fetchJson(`${BASE}/${id}/${file}`, `the ${id} map`, compressed)
       .then((d) => { store.misc[`${id}Region`] = d; return d; })
       .catch((e) => { regionJobs[id] = null; throw e; }); // let a retry start a fresh download
   }

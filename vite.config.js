@@ -1,69 +1,83 @@
 import { defineConfig } from 'vite';
 import fs from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import path from 'node:path';
 import { CITY } from './tools/driving-city.mjs';
 import { REGIONS } from './tools/regions.mjs';
 
-// dev only: POST a JPEG data URL to /__shot?name=foo and it is saved to shots/foo.jpg
-// (lets automated checks capture frames even when no window is visible; local origins only)
-const LOCAL_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
-const shotSaver = {
-  name: 'shot-saver',
+// Local automation opts in with a fresh secret, kept out of the client bundle.
+const devWrites = {
+  name: 'local-file-writes',
   apply: 'serve',
   configureServer(server) {
-    server.middlewares.use('/__shot', (req, res) => {
-      const origin = req.headers.origin || '';
-      if (origin && !LOCAL_ORIGIN.test(origin)) { res.statusCode = 403; return res.end('forbidden'); }
-      if (req.method !== 'POST') { res.statusCode = 405; return res.end(); }
-      const name = path.basename((new URL(req.url, 'http://localhost').searchParams.get('name') || 'live').replace(/[^a-z0-9_-]/gi, ''));
-      if (!name) { res.statusCode = 400; return res.end('bad name'); }
-      let body = '';
-      req.on('data', (c) => { body += c; if (body.length > 20e6) req.destroy(); });
-      req.on('end', () => {
-        if (!/^data:image\/(jpeg|png|webp);base64,/.test(body)) { res.statusCode = 400; return res.end('bad image'); }
-        const b64 = body.replace(/^data:image\/\w+;base64,/, '');
-        const dir = path.join(server.config.root, 'shots');
-        fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(path.join(dir, `${name}.jpg`), Buffer.from(b64, 'base64'));
-        res.end('ok');
-      });
-    });
-  },
-};
+    const token = process.env.DEV_WRITE_TOKEN;
+    if (!token || token.length < 32) return;
+    const loopback = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+    function register(route, folder, limit, screenshot) {
+      server.middlewares.use(route, async (req, res) => {
+        const reject = (status) => { res.writeHead(status); res.end(); };
+        if (req.method !== 'POST') return reject(405);
+        const origin = req.headers.origin;
+        if (!loopback.has(req.socket.remoteAddress) ||
+            (origin && origin !== 'http://' + req.headers.host) ||
+            req.headers.authorization !== 'Bearer ' + token) return reject(403);
 
-// dev only, OPT-IN (run with ASSET_INBOX=1): POST raw bytes to /__save?name=foo.glb to write into
-// assets-src/inbox/foo.glb. Off by default so running `npm run dev` never exposes a cross-origin upload sink.
-const fileInbox = {
-  name: 'file-inbox',
-  apply: 'serve',
-  configureServer(server) {
-    if (process.env.ASSET_INBOX !== '1') return;
-    server.middlewares.use('/__save', (req, res) => {
-      const origin = req.headers.origin || '';
-      if (origin && !LOCAL_ORIGIN.test(origin)) { res.statusCode = 403; return res.end('forbidden'); }
-      const cors = origin ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type' } : {};
-      if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
-      if (req.method !== 'POST') { res.writeHead(405, cors); return res.end(); }
-      const u = new URL(req.url, 'http://localhost');
-      const name = path.basename((u.searchParams.get('name') || 'file.bin').replace(/[^a-z0-9._-]/gi, ''));
-      const overwrite = u.searchParams.get('overwrite') === '1';
-      const dir = path.join(server.config.root, 'assets-src', 'inbox');
-      const target = path.join(dir, name);
-      if (!overwrite && fs.existsSync(target)) { res.writeHead(409, cors); return res.end('exists'); }
-      const chunks = []; let n = 0;
-      req.on('data', (c) => { chunks.push(c); n += c.length; if (n > 200e6) req.destroy(); });
-      req.on('end', () => {
-        fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(target, Buffer.concat(chunks));
-        res.writeHead(200, cors); res.end(String(n));
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        const name = params.get('name') || (screenshot ? 'live' : 'file.bin');
+        if (!/^[a-z0-9_-][a-z0-9._-]{0,180}$/i.test(name)) return reject(400);
+        const dir = path.join(server.config.root, folder);
+        const target = path.join(dir, screenshot ? name + '.jpg' : name);
+        const chunks = [];
+        let size = 0;
+        let temp;
+        try {
+          for await (const chunk of req) {
+            size += chunk.length;
+            if (size > limit) return reject(413);
+            chunks.push(chunk);
+          }
+          let bytes = Buffer.concat(chunks);
+          if (screenshot) {
+            const match = /^data:image\/(?:jpeg|png|webp);base64,([a-z0-9+/]+={0,2})$/i.exec(bytes.toString());
+            if (!match) return reject(400);
+            bytes = Buffer.from(match[1], 'base64');
+          }
+          await fs.promises.mkdir(dir, { recursive: true });
+          temp = path.join(dir, '.' + crypto.randomUUID());
+          await fs.promises.writeFile(temp, bytes, { flag: 'wx' });
+          if (screenshot || params.get('overwrite') === '1') {
+            await fs.promises.rename(temp, target);
+            temp = null;
+          } else {
+            await fs.promises.link(temp, target);
+          }
+          res.end(screenshot ? 'ok' : String(size));
+        } catch (error) {
+          reject(error.code === 'EEXIST' ? 409 : 500);
+        } finally {
+          if (temp) await fs.promises.unlink(temp).catch(() => {});
+        }
       });
-    });
+    }
+    register('/__shot', 'shots', 20e6, true);
+    if (process.env.ASSET_INBOX === '1') register('/__save', 'assets-src/inbox', 200e6, false);
   },
 };
 
 const OUT = 'dist'; // published at the root of games.jesusintech.com
 
-// build only: keep the Ferrari model (licence unconfirmed) off the public site
+const packCity = {
+  name: 'pack-city',
+  apply: 'build',
+  closeBundle() {
+    const dir = path.join(OUT, 'assets/city');
+    const source = path.join(dir, 'region.json');
+    fs.writeFileSync(path.join(dir, 'region.bin'), gzipSync(fs.readFileSync(source)));
+    fs.unlinkSync(source);
+  },
+};
+
+// The model has no confirmed redistribution licence.
 const stripPrivate = {
   name: 'strip-private',
   apply: 'build',
@@ -74,7 +88,7 @@ const stripPrivate = {
 
 // build only: a town's own region.json is what city-merge.mjs reads to bake Driving City. It has to sit
 // in public/ for the lab pages and the tools, but nothing the game ships ever fetches one: the game
-// downloads the merged assets/city/region.json instead. Vite copies public/ wholesale, so without this
+// downloads the packed city map instead. Vite copies public/ wholesale, so without this
 // the deploy carried every source map as well as the city made out of them -- 124 MB nobody asks for.
 // A town is kept only if some builder can still load it on its own (REGION_WORLDS in main.js).
 // ATTRIBUTION.txt stays either way: that is the OpenStreetMap credit, not data.
@@ -144,7 +158,7 @@ const stripUnusedAssets = {
 export default defineConfig(({ command, isPreview }) => ({
   // production is served from the root of games.jesusintech.com
   base: '/',
-  plugins: [shotSaver, fileInbox, stripSourceMaps, stripUnusedAssets],
+  plugins: [devWrites, stripPrivate, packCity, stripSourceMaps, stripUnusedAssets],
   build: {
     outDir: OUT,
     emptyOutDir: true,

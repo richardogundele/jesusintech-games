@@ -44,16 +44,15 @@ npm run dev
 - Arena crowd: Mixamo "Michelle" via the three.js examples (Michelle.glb) and Cesium Man, rendered into an impostor atlas
 - Pedestrians: "Cesium Man" from the Khronos glTF Sample Assets (CC-BY 4.0, Cesium)
 
-## Hosting
+## Local file tools
 
-Live at **https://jesusintech.com/games** (public, no password; Richard chose this on 2026-10-14). The main site's netlify.toml proxies
-`/games/*` to the `jesusintech-games` Netlify project with status 200, so the address bar stays on jesusintech.com. The game is built
-for the `/games/` path (`base` and `outDir` in vite.config.js).
-The Ferrari 458 model's licence is unconfirmed, so it only loads in local dev: production builds give the 458 a lofted body
-and `vite.config.js` strips `ferrari.glb` / `ferrari_ao.png` from `dist`.
+Development file writes are disabled by default. To save screenshots, start Vite with a fresh
+`DEV_WRITE_TOKEN` (at least 32 random characters) and set the same value in the local tab's
+session storage under `devWriteToken`. Automation uses `Authorization: Bearer <token>` on
+loopback. The asset inbox also requires `ASSET_INBOX=1`. Keep the token out of source control.
 
-Deploys run from this folder (Netlify builds it with `npm run build`). Move `assets-src/`, `shots/` and `node_modules/` out of the folder
-first (and delete `dist/`), or the upload is several hundred MB and can fail.
+Production uses generated bodies for the learner and Strada V12. The build excludes the
+Ferrari model and texture and packs the city map as gzip data in `assets/city/region.bin`.
 
 ## Deploys
 

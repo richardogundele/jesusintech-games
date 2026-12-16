@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { M } from './materials.js';
-import { gltf as loadGltf, misc, pbr } from './assets.js';
+import { gltf as loadGltf, misc, pbr, REAL_FERRARI } from './assets.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { buildCasualBody, DEFAULT_LOOK, CIVILIANS } from './character.js';
 
@@ -317,8 +317,9 @@ function makeDynamicLights(body, L, W, { ry = 0.72, fy = 0.62, rzOff = 0, fzOff 
 }
 
 export function buildCar(spec) {
-  if (spec.gltf === 'ferrari') return buildGltfCar(spec);
-  if (spec.gltf) return buildFittedCar(spec);
+  if (spec.gltf === 'ferrari') {
+    if (REAL_FERRARI) return buildGltfCar(spec);
+  } else if (spec.gltf) return buildFittedCar(spec);
   const def = LOFTS[spec.loft] || LOFTS.sedan;
   const { L, W } = spec.dims;
   const root = new THREE.Group();

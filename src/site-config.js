@@ -3,9 +3,9 @@ export const SITE = {
   name: 'Driving City',
   supportLabel: 'Support kids with tuition in underprivileged countries through Diamond Foundation',
   supportUrl: 'https://www.gofundme.com/f/books-computers-hope-educate-every-child',
-  story: 'I built Driving City to practice for my own UK driving test. It is free for anyone learning to drive — no sign-up, no paywall, and no personal data collected.',
+  story: 'I built Driving City to practice for my own UK driving test. It is free for anyone learning to drive — no sign-up or paywall.',
   debriefPrefix: 'Free practice tool with no sign-up. If this helped you:',
-  privacy: 'No account needed and nothing is stored on a server. Your gearbox choice, number plate, and mock test history stay only in this browser on your device.',
+  privacy: 'Your name, gearbox choice, number plate and mock test history stay in this browser. To count visits, the live game sends the page path and referring site to admin.jesusintech.com without cookies. It skips this when Do Not Track or Global Privacy Control is on.',
   disclaimer: 'Unofficial UK driving practice simulator. Not affiliated with or endorsed by the DVSA, and not a substitute for lessons with an Approved Driving Instructor (ADI).',
 };
 

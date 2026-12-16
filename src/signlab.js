@@ -1,3 +1,4 @@
+import { saveShot } from './save-shot.js';
 // Dev-only: eyeball every catalogue sign, six direction signs and the marking decals.
 // /signlab.html            whole grid     ?cat=regulatory|warning|plate|direction|marking
 // /signlab.html?only=speed_30&res=2       one sign large   ?band=60 changes the size band
@@ -205,7 +206,7 @@ window.__signLab = {
     renderer.setSize(prev.x, prev.y, false);
     camera.aspect = prev.x / prev.y;
     camera.updateProjectionMatrix();
-    await fetch(`/__shot?name=${encodeURIComponent(name)}`, { method: 'POST', body: url });
+    await saveShot(name, url);
     return name;
   },
 };

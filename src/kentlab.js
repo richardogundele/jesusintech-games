@@ -1,3 +1,4 @@
+import { saveShot } from './save-shot.js';
 // Dev-only: look at Kent road tiles under the real sky. /kentlab.html?x=300&z=200
 // Uses public/assets/kent/region.json when it exists, else the fixture network.
 import * as THREE from 'three';
@@ -135,7 +136,7 @@ window.__kentLab = {
     renderer.setSize(prev.x, prev.y, false);
     camera.aspect = prev.x / prev.y;
     camera.updateProjectionMatrix();
-    await fetch(`/__shot?name=${encodeURIComponent(name)}`, { method: 'POST', body: url });
+    await saveShot(name, url);
     return name;
   },
   // move the view point (tiles follow) and aim the camera from a given offset
