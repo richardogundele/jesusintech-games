@@ -726,7 +726,10 @@ export class RoadNet {
       const lat = hypot(x - px, z - pz);
       if (lat > way.halfW + 1.5) continue;
       const d = way.hasDeck ? this.deckAt(way, way.cum[i] + t * hypot(b[0] - a[0], b[1] - a[1])) : 0;
-      const score = lat + (prevY == null ? 0 : 0.3 * Math.abs(terrainY + d - prevY));
+      // Inside a carriageway (lat <= halfW), vertical continuity must dominate so a car in Lane 1 or
+      // Lane 3 of a 6 m flyover (lat 1.8-5.5 m) never snaps to a crossing road underneath (lat 0, dh 6 m).
+      const excess = Math.max(0, lat - way.halfW);
+      const score = excess * 4 + lat * 0.08 + (prevY == null ? 0 : 2.5 * Math.abs(terrainY + d - prevY));
       if (score < bestScore) { bestScore = score; best = d; }
     }
     // with no previous height prefer the ground, so static things placed by position stay beneath

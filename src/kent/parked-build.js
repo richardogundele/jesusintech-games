@@ -98,20 +98,29 @@ export function makeParkedBuilder({ net, buildCar, bodies, groundY = null, colli
       const group = new THREE.Group();
       const colliders = [];
       const byProto = new Map();
+      const deckOf = (c) => {
+        if (!c.way || !net.ways || !net.deckAt) return 0;
+        const w = net.ways.get(c.way);
+        return w?.hasDeck ? net.deckAt(w, c.s != null ? c.s : net.sAlong(w, c.x, c.z)) : 0;
+      };
+      const surfaceY = (c, x = c.x, z = c.z) => (groundY ? groundY(x, z) : 0) + deckOf(c);
       for (const c of cars) {
         const k = (Math.abs(Math.round(c.x * 7 + c.z * 13)) + c.way) % specs.length;
         const loft = specs[k].loft;
         if (!byProto.has(loft)) byProto.set(loft, { k, list: [] });
         byProto.get(loft).list.push({ ...c, color: specs[k].color });
-        const y0 = groundY ? groundY(c.x, c.z) : 0;
+        const y0 = surfaceY(c);
         colliders.push({ cx: c.x, cz: c.z, w: PARKED_W, d: PARKED_L, yaw: c.yaw, carOnly: false, minY: y0, maxY: y0 + 1.8 });
       }
       const o = new THREE.Object3D();
       o.rotation.order = 'YXZ';
-      const slopeAt = (x, z, yaw, span = 1.8) => {
+      const slopeAt = (x, z, yaw, span = 1.8, wayId = null) => {
         if (!groundY) return 0;
         const fx = Math.sin(yaw) * span, fz = Math.cos(yaw) * span;
-        return -Math.atan((groundY(x + fx, z + fz) - groundY(x - fx, z - fz)) / (2 * span));
+        const w = wayId && net.ways ? net.ways.get(wayId) : null;
+        const dA = w?.hasDeck && net.deckAt ? net.deckAt(w, net.sAlong(w, x + fx, z + fz)) : 0;
+        const dB = w?.hasDeck && net.deckAt ? net.deckAt(w, net.sAlong(w, x - fx, z - fz)) : 0;
+        return -Math.atan(((groundY(x + fx, z + fz) + dA) - (groundY(x - fx, z - fz) + dB)) / (2 * span));
       };
       // the marked spaces: a white outline on the road, a car and a half by a car's width
       const spaces = [];
@@ -123,9 +132,9 @@ export function makeParkedBuilder({ net, buildCar, bodies, groundY = null, colli
           const fx = Math.sin(sp.yaw), fz = Math.cos(sp.yaw), lx = fz, lz = -fx;
           const W = PARKED_W + 0.3, L = SPACE_L;
           const seg = (j, cx, cz, yaw, len) => {
-            const y = (groundY ? groundY(cx, cz) : 0) + 0.025;
+            const y = surfaceY(sp, cx, cz) + 0.025;
             o.position.set(cx, y, cz);
-            o.rotation.set(slopeAt(cx, cz, yaw, Math.max(0.8, len * 0.4)), yaw, 0);
+            o.rotation.set(slopeAt(cx, cz, yaw, Math.max(0.8, len * 0.4), sp.way), yaw, 0);
             o.scale.set(0.1, 1, len);
             o.updateMatrix();
             lines.setMatrixAt(i * 4 + j, o.matrix);
@@ -144,8 +153,8 @@ export function makeParkedBuilder({ net, buildCar, bodies, groundY = null, colli
         for (const { geometry, material, isBlob, tint } of parts) {
           const im = new THREE.InstancedMesh(geometry, material, list.length);
           list.forEach((c, i) => {
-            o.position.set(c.x, groundY ? groundY(c.x, c.z) : 0, c.z);
-            o.rotation.set(slopeAt(c.x, c.z, c.yaw), c.yaw, 0);
+            o.position.set(c.x, surfaceY(c), c.z);
+            o.rotation.set(slopeAt(c.x, c.z, c.yaw, 1.8, c.way), c.yaw, 0);
             o.scale.setScalar(1);
             o.updateMatrix();
             im.setMatrixAt(i, o.matrix);

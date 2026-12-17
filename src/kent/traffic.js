@@ -1051,8 +1051,21 @@ export class KentTraffic {
       const near = len(c.x - cam.x, c.z - cam.z) < HIDE;
       m.visible = near;
       if (!near) continue;
-      // its own last height goes in, so a car on a flyover stays up and one beneath stays down
-      m.position.set(c.x, this.groundY ? this.groundY(c.x, c.z, m.position.y) : 0, c.z);
+      // Anchor height continuity to this car's own path deck height rather than stale mesh.position.y
+      // (a car returning from beyond HIDE = 420 m otherwise fed a stale height into deckNear and fell/warped).
+      let y = 0;
+      if (this.groundY) {
+        let deckHint = 0;
+        if (c.pdeck && c.n > 1) {
+          const i0 = Math.max(0, Math.min(c.n - 2, c.idx)), i1 = i0 + 1;
+          const span = c.ps[i1] - c.ps[i0];
+          const frac = span > 1e-5 ? Math.max(0, Math.min(1, (c.s - c.ps[i0]) / span)) : 0;
+          deckHint = c.pdeck[i0] + (c.pdeck[i1] - c.pdeck[i0]) * frac;
+        }
+        const terrY = this.groundY(c.x, c.z, null);
+        y = this.groundY(c.x, c.z, terrY + deckHint);
+      }
+      m.position.set(c.x, y, c.z);
       m.rotation.y = c.heading;
       if (this.gradeAt) {
         // YXZ so pitch turns about the car's own (already yawed) axis: nose up on a climb
@@ -1273,14 +1286,15 @@ export class KentTraffic {
   /** load a lane path into a car: typed arrays, the speed it may do at each point, its lines */
   #setPath(A, lp, route, dest) {
     const net = this.net, pts = lp.pts, n = pts.length;
-    if (!A.px || A.px.length < n) { const cap = Math.ceil(n * 1.25); A.px = new Float32Array(cap); A.pz = new Float32Array(cap); A.ps = new Float32Array(cap); A.vcap = new Float32Array(cap); A.park = new Uint8Array(cap); A.opp = new Uint8Array(cap); }
+    if (!A.px || A.px.length < n) { const cap = Math.ceil(n * 1.25); A.px = new Float32Array(cap); A.pz = new Float32Array(cap); A.ps = new Float32Array(cap); A.pdeck = new Float32Array(cap); A.vcap = new Float32Array(cap); A.park = new Uint8Array(cap); A.opp = new Uint8Array(cap); }
     A.n = n; A.route = route; A.dest = dest;
-    const px = A.px, pz = A.pz, ps = A.ps, vcap = A.vcap;
-    let lastWay = null, cls = null, kerbside = null;
+    const px = A.px, pz = A.pz, ps = A.ps, pdeck = A.pdeck, vcap = A.vcap;
+    let lastWay = null, curW = null, cls = null, kerbside = null;
     for (let i = 0; i < n; i++) {
       const p = pts[i];
       px[i] = p.x; pz[i] = p.z; ps[i] = p.s; A.park[i] = p.parked ? 1 : 0; // (parked: the path is out round parked cars here; not `park`, the examiner's car-park flag)
-      if (p.way !== lastWay) { lastWay = p.way; const w = net.ways.get(p.way); cls = w?.cls; kerbside = GIVE_WAY_AT_PARKED && w && net.parked ? net.parked.on(w) : null; if (kerbside && !kerbside.length) kerbside = null; }
+      if (p.way !== lastWay) { lastWay = p.way; curW = net.ways.get(p.way); cls = curW?.cls; kerbside = GIVE_WAY_AT_PARKED && curW && net.parked ? net.parked.on(curW) : null; if (kerbside && !kerbside.length) kerbside = null; }
+      pdeck[i] = curW?.hasDeck ? net.deckAt(curW, net.sAlong(curW, p.x, p.z)) : 0;
       // opp: beside cars parked on the far kerb, within 8 m of one -- where a car coming the other
       // way is out on the centre line round them, and this side keeps in to the left (see #plan)
       A.opp[i] = 0;
