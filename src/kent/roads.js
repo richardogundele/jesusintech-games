@@ -2702,7 +2702,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
     group, colliders, roads, stats: { tris, byMat, ms, ways: wayPreps.length, liftMs: tStruct - tLift, structMs: tMesh - tStruct },
     dispose() {
       for (const g of geos) g.dispose();
-      for (const o of extraObjects) o.traverse?.((c) => { if (c.isInstancedMesh) c.dispose(); });
+      for (const o of extraObjects) o.traverse?.((c) => { c.userData?.disposeCull?.(); if (c.isInstancedMesh) c.dispose(); });
       group.clear();
     },
   };

@@ -29,6 +29,7 @@ export class FreeExam {
     this.taughtMirror = false;  // only mark a mirrors fault once you have been told the routine
     this.jnAt = -99; this.jn = null; // the junction ahead, looked up on a throttle
     this.wrongDist = 0; this.taughtOneWay = false; // metres driven against a one-way street
+    this.lastLimit = null;
   }
 
   get counts() {
@@ -53,15 +54,15 @@ export class FreeExam {
     this.laneDiscipline(car, world, ctx.indicator);
     // hill starts: rolling back on an upslope. A little is a driving fault, a lot is serious.
     const grade = car.grade || 0;
-    if (grade > 0.03 && car.vF < -0.15) this.rollBack += -car.vF * dt;
+    if (grade > 0.03 && car.vF < -0.15 && car.gear !== 'R') this.rollBack += -car.vF * dt;
     else if (car.vF > 1) { this.rollBack = 0; this.rollMarked = 0; }
     if (this.rollBack > 1.5 && this.rollMarked < 2) { this.rollMarked = 2; this.fault('serious', 'Control: rolled back a long way on a hill start', 'rollback', 8); }
     else if (this.rollBack > 0.5 && this.rollMarked < 1) { this.rollMarked = 1; this.fault('minor', 'Control: rolled back on a hill start', 'rollback', 8); }
     const mph = car.speedKmh * MPH;
     // the limit at the car, or a sensible 30 where a world doesn't post one
     const limit = world.speedLimitAt?.(car.pos.x, car.pos.z) ?? 30;
-    if (this.held('fast', mph > limit + 2, dt, 1.2)) this.fault('minor', `Speed (over ${Math.round(limit)})`, 'speed', 10);
-    if (this.held('vfast', mph > limit + 10, dt, 0.8)) this.fault('serious', 'Speed (well over the limit)', 'vspeed', 12);
+    if (this.held('vfast', mph > limit + 10, dt, 0.8)) { this.timers.fast = 0; this.fault('serious', 'Speed (well over the limit)', 'vspeed', 12); }
+    else if (this.held('fast', mph > limit + 2, dt, 1.2)) this.fault('minor', `Speed (over ${Math.round(limit)})`, 'speed', 10);
     // collisions (impact comes from the car's crash response)
     if (res?.impact > 6) this.fault('dangerous', 'Control: collision', 'crash', 3);
     else if (res?.hit || res?.impact > 3) this.fault('serious', 'Control: hit something', 'hit', 3);
@@ -87,6 +88,7 @@ export class FreeExam {
       const dx = h.x - car.pos.x, dz = h.z - car.pos.z;
       const along = dx * fx + dz * fz - 2, side = Math.abs(dx * fz - dz * fx);
       if (da > 0.7 || side > 8 || along > 80 || along < -30) { this.lightAlong.delete(h); continue; }
+      if (h.y != null && Math.abs((car.pos.y || 0) - h.y) > 2.5) { this.lightAlong.delete(h); continue; }
       const prev = this.lightAlong.get(h);
       // point it out while there is still room to stop gently
       if (v > 3 && along > 15 && along < 60 && (h.state === 'red' || h.state === 'amber' || h.state === 'redamber')) this.tip(h.state === 'amber' ? 'Amber ahead: stop at the white line unless you are too close to stop safely.' : 'Red light ahead: ease off and stop behind the white line.', 'redahead', 10);
@@ -113,9 +115,10 @@ export class FreeExam {
   // ---- the instructor: real-world manual coaching, told as tips, not marked as faults ----
   cHeld(key, cond, dt, secs) { this.ctimers[key] = cond ? (this.ctimers[key] || 0) + dt : 0; return this.ctimers[key] > secs; }
   tip(text, key = text, cooldown = 6) {
-    if (this.ccool[key] > this.t) return;
+    if (this.ccool[key] > this.t) return false;
     this.ccool[key] = this.t + cooldown;
     this.hooks.tip?.(text);
+    return true;
   }
   /**
    * The next junction you will reach along the road you are on, if it is close.
@@ -187,7 +190,7 @@ export class FreeExam {
     // ---- MSM: the mirror comes before slowing down ----
     if (this.cHeld('slowing', v > 4 && car.accelSmoothed < -2.2 && !fresh, dt, 0.5)) {
       this.taughtMirror = true;
-      return this.tip('Check your mirror before you slow down — someone may be close behind.', 'msmslow', 12);
+      if (this.tip('Check your mirror before you slow down — someone may be close behind.', 'msmslow', 12)) return true;
     }
 
     // ---- the wrong way down a one-way street ----
@@ -198,7 +201,7 @@ export class FreeExam {
     if (net && net.nearest && Math.abs(v) > 2) {
       const h = net.nearest(car.pos.x, car.pos.z, 12);
       const w2 = h && h.way;
-      const signed = w2 && w2.oneway && !w2.rb && !w2.link && !w2.dual && !w2.nsl
+      const signed = w2 && h.dist < w2.halfW && w2.oneway && !w2.rb && !w2.link && !w2.dual && !w2.nsl
         && w2.limit <= 40 && ONE_WAY_CLS.has(w2.cls) && w2.len >= 25;
       // the dot is against the way's own direction; the sign of vF handles driving in reverse
       const facing = signed ? (h.dir[0] * Math.sin(car.heading) + h.dir[1] * Math.cos(car.heading)) * Math.sign(v) : 0;
@@ -208,7 +211,7 @@ export class FreeExam {
           this.wrongDist = 0;
           if (!this.taughtOneWay) {
             this.taughtOneWay = true;
-            return this.tip('This is a one-way street and you are going against it. Turn around as soon as it is safe — look for the No Entry sign at the far end.', 'oneway', 25);
+            if (this.tip('This is a one-way street and you are going against it. Turn around as soon as it is safe — look for the No Entry sign at the far end.', 'oneway', 25)) return true;
           }
           this.fault('serious', 'Response to signs: traffic signs (wrong way along a one-way street)', 'wrongway', 20);
         }
@@ -218,9 +221,12 @@ export class FreeExam {
     // ---- the speed limit: say when it changes, and warn before it becomes a fault ----
     const lim = world?.speedLimitAt?.(car.pos.x, car.pos.z);
     if (lim && Math.abs(v) > 2) {
-      if (this.lastLimit && lim !== this.lastLimit) { this.lastLimit = lim; return this.tip(lim >= 60 ? `National speed limit: ${lim} mph here. It is a limit, not a target.` : `The speed limit is ${lim} mph now${lim < 30 ? ': watch for people near the road' : ''}.`, 'limitchg', 4); }
+      if (this.lastLimit && lim !== this.lastLimit) {
+        this.lastLimit = lim;
+        if (this.tip(lim >= 60 ? `National speed limit: ${lim} mph here. It is a limit, not a target.` : `The speed limit is ${lim} mph now${lim < 30 ? ': watch for people near the road' : ''}.`, 'limitchg', 4)) return true;
+      }
       this.lastLimit = lim;
-      if (this.cHeld('nearlim', mph > lim + 0.5, dt, 0.4)) return this.tip(`Watch your speed: the limit here is ${lim}.`, 'nearlim', 15);
+      if (this.cHeld('nearlim', mph > lim + 0.5, dt, 0.4) && this.tip(`Watch your speed: the limit here is ${lim}.`, 'nearlim', 15)) return true;
     } else if (lim) this.lastLimit = lim;
 
     // ---- a zebra crossing coming up ----
@@ -231,7 +237,7 @@ export class FreeExam {
         const fwd = h.dir[0] * Math.sin(car.heading) + h.dir[1] * Math.cos(car.heading) >= 0 ? 1 : -1;
         for (const c of list) {
           const ahead = (c.s - h.s) * fwd;
-          if (ahead > 10 && ahead < 60) return this.tip(/zebra/.test(c.type) ? 'Zebra crossing ahead: check your mirror and cover the brake. Stop for anyone on it or waiting.' : 'Pedestrian crossing ahead: be ready to stop if the lights change.', 'zebra', 12);
+          if (ahead > 10 && ahead < 60 && this.tip(/zebra/.test(c.type) ? 'Zebra crossing ahead: check your mirror and cover the brake. Stop for anyone on it or waiting.' : 'Pedestrian crossing ahead: be ready to stop if the lights change.', 'zebra', 12)) return true;
         }
       }
     }
@@ -241,7 +247,7 @@ export class FreeExam {
     const B = world && world.bounds;
     if (B && Math.abs(v) > 3) {
       const toEdge = Math.min(car.pos.x - B.minX, B.maxX - car.pos.x, car.pos.z - B.minZ, B.maxZ - car.pos.z);
-      if (toEdge < 160) return this.tip('The map ends just ahead. To drive to another city, go to the jet centre and pick "By road" at the terminal.', 'edge', 30);
+      if (toEdge < 160 && this.tip('The map ends just ahead. Turn round to stay on the roads.', 'edge', 30)) return true;
     }
 
     // ---- a speed hump coming up ----
@@ -255,9 +261,9 @@ export class FreeExam {
         for (const cm of list) {
           const ahead = (cm.s - h.s) * fwd;
           if (ahead > 4 && ahead < 45) {
-            return this.tip(cm.kind === 'cushion'
+            if (this.tip(cm.kind === 'cushion'
               ? 'Speed cushions ahead — ease off and straddle them, you do not need to brake hard.'
-              : 'Speed hump ahead — slow down before it, not on it.', 'hump', 14);
+              : 'Speed hump ahead — slow down before it, not on it.', 'hump', 14)) return true;
           }
         }
       }
@@ -266,10 +272,10 @@ export class FreeExam {
     // ---- MSPSL: approaching a junction ----
     const j = this.junctionAhead(car, world);
     if (j && mph > 6 && j.dist < 55) {
-      if (j.rb) return this.tip('Roundabout coming up: mirror, signal for your exit, get into the right lane, and slow enough to give way to the right.', 'mspsl', 16);
-      return this.tip('Junction ahead: Mirror, Signal, Position, Speed, Look. Look is the last thing you do, and the most important.', 'mspsl', 16);
+      if (j.rb) { if (this.tip('Roundabout coming up: mirror, signal for your exit, get into the right lane, and slow enough to give way to the right.', 'mspsl', 16)) return true; }
+      else if (this.tip('Junction ahead: Mirror, Signal, Position, Speed, Look. Look is the last thing you do, and the most important.', 'mspsl', 16)) return true;
     }
-    return undefined;
+    return false;
   }
 
   /** call every frame while free-driving a manual: gentle guidance on gears and the engine */

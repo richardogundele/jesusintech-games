@@ -176,6 +176,8 @@ export class Hud {
 
   show(v) {
     this.el.classList.toggle('hidden', !v);
+    this.dockEl?.classList.toggle('hidden', !v);
+    this.syncDockHeight();
     if (v && !this.sessionCounted) { this.sessionCounted = true; this.ui.sessions += 1; this.persist(); }
   }
 
@@ -520,7 +522,7 @@ export class Hud {
     if (!show) return;
     const bad = counts.serious + counts.dangerous;
     this.flag(this.examEl, 'bad', bad > 0);
-    const r = rating && rating.score != null ? ` <span class="rating">· ${rating.score}/100 ${rating.grade}</span>` : '';
+    const r = rating && rating.score != null ? ` <span class="rating">· Career ${rating.score}/100 ${rating.grade}</span>` : '';
     // the counts are buttons: click one to see what you did and what to do next time. Only rebuilt when the
     // text changes, or a click that lands across a frame would be on an element that no longer exists
     const html = `<b>L</b>Free drive · <button type="button" data-faults="minor" title="What were these, and what to do next time">${counts.minor} fault${counts.minor === 1 ? '' : 's'}</button>${bad ? ` · <button type="button" data-faults="serious" title="What was this, and what to do next time">${bad} serious</button>` : ''}${r}`;
@@ -561,17 +563,22 @@ export class Hud {
   }
 
   syncDockHeight() {
-    if (!this.dockEl || this.dockEl.classList.contains('hidden')) {
-      document.documentElement.style.setProperty('--dockh', '0px');
-      return;
-    }
-    if (this.ui.dockCollapsed) {
-      document.documentElement.style.setProperty('--dockh', '0px');
+    const setH = (px) => {
+      const val = `${px}px`;
+      if (this._lastDockH === val) return;
+      this._lastDockH = val;
+      document.documentElement.style.setProperty('--dockh', val);
+      window.dispatchEvent(new Event('resize'));
+    };
+    const collapsed = !!this.ui.dockCollapsed;
+    document.body.classList.toggle('dock-collapsed', collapsed);
+    if (!this.dockEl || this.dockEl.classList.contains('hidden') || collapsed) {
+      setH(0);
       return;
     }
     requestAnimationFrame(() => {
       if (!this.dockEl.classList.contains('hidden') && !this.ui.dockCollapsed) {
-        document.documentElement.style.setProperty('--dockh', `${this.dockEl.offsetHeight}px`);
+        setH(this.dockEl.offsetHeight);
       }
     });
   }
@@ -631,7 +638,7 @@ export class Hud {
     // Never stack two teaching cards at once: fault coaching takes priority over road-sign popups
     if (this.signPopEl && !this.signPopEl.classList.contains('hidden')) {
       clearTimeout(this._signTimer);
-      clearTimeout(this.signPopEl._hide);
+      clearTimeout(this.signPopEl._fadeT);
       this.signPopEl._shown = false;
       this.signPopEl.classList.remove('leaving');
       this.signPopEl.classList.add('hidden');
@@ -645,15 +652,18 @@ export class Hud {
     el.querySelector('.ft-text').textContent = tip;
     el.classList.remove('hidden');
     clearTimeout(this.faultTipTimer);
+    clearTimeout(this.faultTipFadeTimer);
     this.faultTipTimer = setTimeout(() => {
       el.classList.add('leaving');
-      setTimeout(() => el.classList.add('hidden'), 180);
+      this.faultTipFadeTimer = setTimeout(() => { el.classList.add('hidden'); el.classList.remove('leaving'); }, 180);
     }, ms);
   }
   clearFaultTip() {
     clearTimeout(this.faultTipTimer);
+    clearTimeout(this.faultTipFadeTimer);
     this.faultTipTimer = null;
-    if (this.faultTipEl) this.faultTipEl.classList.add('hidden');
+    this.faultTipFadeTimer = null;
+    if (this.faultTipEl) { this.faultTipEl.classList.add('hidden'); this.faultTipEl.classList.remove('leaving'); }
   }
 
   /** A sign card: the sign you are passing, its name and what to do about it. */

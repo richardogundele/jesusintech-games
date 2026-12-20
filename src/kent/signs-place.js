@@ -483,7 +483,7 @@ function makePlan(net, view) {
       if (ra && ra.splitter && (arm.entryLanes || ra.entryLanes) >= 2) {
         const F = P(way).frames, f = frameAt(F, ra.sN + dir * (ra.trim + 0.6 + ra.Ls * 0.72 - 0.35));
         const tx = -dir * f.tx, tz = -dir * f.tz;
-        add('bollard', 9, { x: f.x, z: f.z, tx, tz, yaw: Math.atan2(tx, tz), wayId: way.id, wside: 0 }, [face(1, { sign: 'keep_left_bollard', band: b })], { tag: 'keep_left_bollard', exempt: true });
+        add('bollard', 9, { x: f.x, z: f.z, tx, tz, yaw: Math.atan2(tx, tz), wayId: way.id, wside: 0, deck: way.hasDeck ? net.deckAt(way, net.sAlong(way, f.x, f.z)) : 0 }, [face(1, { sign: 'keep_left_bollard', band: b })], { tag: 'keep_left_bollard', exempt: true });
       }
       // 606 keep-left arrow on large roundabout central islands facing each entry
       if (rb.r >= 13 && (rb.island ?? 0) >= 5) {
@@ -491,7 +491,9 @@ function makePlan(net, view) {
         const rIn = Math.max(2, rb.island - 1.2);
         const ix = rb.x + Math.cos(ang) * rIn, iz = rb.z + Math.sin(ang) * rIn;
         const tx = -Math.cos(ang), tz = -Math.sin(ang); // traffic approaching from this arm faces inward toward the island centre
-        add('rb_island', 7, { x: ix, z: iz, tx, tz, yaw: Math.atan2(tx, tz), wayId: way.id, wside: 0 }, [face(1, { sign: 'roundabout_island_turn_left', band: b })], { tag: 'roundabout_island_turn_left', exempt: true, lower: 1.2 });
+        const rws = (rb.ringWays || []).map((id) => net.ways.get(id)).filter((w) => w?.hasDeck);
+        const deck = rws.length ? Math.max(...rws.map((w) => net.deckAt(w, net.sAlong(w, ix, iz)))) : 0;
+        add('rb_island', 7, { x: ix, z: iz, tx, tz, yaw: Math.atan2(tx, tz), wayId: way.id, wside: 0, deck }, [face(1, { sign: 'roundabout_island_turn_left', band: b })], { tag: 'roundabout_island_turn_left', exempt: true, lower: 1.2 });
       }
     }
   }
@@ -612,7 +614,7 @@ function makePlan(net, view) {
       const f = frameNear(way, c.s);
       for (const ws of [1, -1]) {
         const hw = ws > 0 ? f.hwL : f.hwR, x = f.x + f.nx * ws * (hw + 0.6), z = f.z + f.nz * ws * (hw + 0.6);
-        if (clear(x, z)) add('beacon', 9, { x, z, tx: f.tx, tz: f.tz, yaw: Math.atan2(f.tx, f.tz), wayId: way.id, wside: ws }, [], { tag: 'belisha', exempt: true });
+        if (clear(x, z)) add('beacon', 9, { x, z, tx: f.tx, tz: f.tz, yaw: Math.atan2(f.tx, f.tz), wayId: way.id, wside: ws, deck: way.hasDeck ? net.deckAt(way, c.s) : 0 }, [], { tag: 'belisha', exempt: true });
       }
       // 544 Zebra crossing ahead warning triangle on each legal approach
       const b = bandW(way), dist = (way.limit || 30) >= 40 ? 60 : 40;

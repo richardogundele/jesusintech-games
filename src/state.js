@@ -67,6 +67,9 @@ function load() {
   out.cars.condition = safeDict(out.cars.condition);
   out.cars.writtenOff = Array.isArray(out.cars.writtenOff) ? out.cars.writtenOff.filter((id) => typeof id === 'string') : [];
   out.career.last10 = Array.isArray(out.career.last10) ? out.career.last10.filter((x) => x && typeof x === 'object' && !Array.isArray(x)).slice(-10) : [];
+  for (const ck of ['drives', 'passes', 'fails', 'minor', 'serious', 'dangerous', 'km', 'cleanDrives']) {
+    out.career[ck] = Math.max(0, finiteNum(out.career[ck], 0));
+  }
   out.owned.cars = Array.isArray(out.owned.cars) ? out.owned.cars.filter((c) => c && typeof c === 'object' && !Array.isArray(c) && typeof c.id === 'string') : [];
   out.owned.jets = Array.isArray(out.owned.jets) ? out.owned.jets.filter((id) => typeof id === 'string') : [];
   out.log = Array.isArray(out.log) ? out.log.filter((e) => e && typeof e === 'object' && !Array.isArray(e)) : [];

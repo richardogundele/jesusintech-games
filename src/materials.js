@@ -63,7 +63,7 @@ export function worldMappedMaterial(tex, { scale = 0.25, color = 0xffffff, rough
  * gets correctly spaced windows. With `tex` (a PBR texture set) the walls get a real
  * material, mapped in world space too. `shutters` adds Riviera-style shutters.
  */
-export function facadeMaterial({ winSize = [2.6, 3.2], winColor = 0x1d2733, amount = 0.9, roughness = 0.85, metalness = 0, tex = null, texScale = 0.25, shutters = null, frame = 0xece6da } = {}) {
+export function facadeMaterial({ winSize = [2.6, 3.2], winColor = 0x1d2733, amount = 0.9, roughness = 0.85, metalness = 0, tex = null, texScale = 0.25, shutters = null, frame = 0xece6da, localPlinth = false } = {}) {
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness, metalness });
   if (tex) {
     mat.map = tex.diff; mat.normalMap = tex.nor;
@@ -83,11 +83,16 @@ export function facadeMaterial({ winSize = [2.6, 3.2], winColor = 0x1d2733, amou
     Object.assign(shader.uniforms, uniforms);
     injectWorldVaryings(shader);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTexScale;\nvarying float vLocY;')
+      .replace('#include <common>', '#include <common>\nuniform float uTexScale;\nvarying float vLocY;\nvarying float vWallY;')
       .replace('vWN = normalize(mat3(modelMatrix) * fwn);', `vWN = normalize(mat3(modelMatrix) * fwn);
       // the unit box's own height (0 at the ground, 1 at the eaves): the instanced buildings are
       // that box scaled, so the top of every wall is at 1 whatever the building's height
       vLocY = position.y;
+      #ifdef USE_INSTANCING
+        vWallY = position.y * length(vec3(instanceMatrix[1].xyz));
+      #else
+        vWallY = ${localPlinth ? 'uv.y' : 'vWPos.y'};
+      #endif
       vec2 wuv = (abs(vWN.y) > 0.5 ? vWPos.xz : (abs(vWN.x) > 0.5 ? vWPos.zy : vWPos.xy)) * uTexScale;
       #ifdef USE_MAP
         vMapUv = wuv;
@@ -102,7 +107,7 @@ export function facadeMaterial({ winSize = [2.6, 3.2], winColor = 0x1d2733, amou
         vAoMapUv = wuv;
       #endif`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec2 uWinSize;\nuniform vec3 uWinColor;\nuniform float uWinAmount;\nuniform vec3 uShutter;\nuniform float uShutterAmt;\nuniform vec3 uFrame;\nvarying float vLocY;')
+      .replace('#include <common>', '#include <common>\nuniform vec2 uWinSize;\nuniform vec3 uWinColor;\nuniform float uWinAmount;\nuniform vec3 uShutter;\nuniform float uShutterAmt;\nuniform vec3 uFrame;\nvarying float vLocY;\nvarying float vWallY;')
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -118,15 +123,16 @@ export function facadeMaterial({ winSize = [2.6, 3.2], winColor = 0x1d2733, amou
         #endif
         if (abs(vWN.y) < 0.5) {
           float u = abs(vWN.x) > 0.5 ? vWPos.z : vWPos.x;
+          float wy = ${localPlinth ? 'vWallY' : 'vWPos.y'};
           float fu = fract(u / uWinSize.x);
-          float fv = fract(vWPos.y / uWinSize.y);
-          float above = step(0.85, vWPos.y); // windows down to a low plinth, so no blank warehouse ground floor
+          float fv = fract(wy / uWinSize.y);
+          float above = step(0.85, wy); // windows down to a low plinth, so no blank warehouse ground floor
           float row = step(0.28, fv) * step(fv, 0.86);
           float win = step(0.3, fu) * step(fu, 0.7) * row * above;
           float frameMask = step(0.27, fu) * step(fu, 0.73) * step(0.25, fv) * step(fv, 0.89) * above * (1.0 - win);
           float shut = (step(0.14, fu) * step(fu, 0.27) + step(0.73, fu) * step(fu, 0.86)) * row * above * uShutterAmt;
           // a few windows lit warm, a few with blinds, so the grid doesn't look printed
-          float cell = fract(sin(dot(floor(vec2(u / uWinSize.x, vWPos.y / uWinSize.y)), vec2(12.9898, 78.233))) * 43758.5453);
+          float cell = fract(sin(dot(floor(vec2(u / uWinSize.x, wy / uWinSize.y)), vec2(12.9898, 78.233))) * 43758.5453);
           vec3 glass = mix(uWinColor, vec3(0.62, 0.58, 0.5), step(0.86, cell) * 0.5);
           // RECESS: the pane sits back in the wall, so the top soffit and one reveal fall into
           // shadow, and the frame reads as a lip of light. Fakes depth with no extra geometry.
@@ -146,7 +152,7 @@ export function facadeMaterial({ winSize = [2.6, 3.2], winColor = 0x1d2733, amou
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.85, fw);\nif (vWN.y > 0.5) metalnessFactor = 0.05;')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(mix(normal, nonPerturbedNormal, fw));');
   };
-  mat.customProgramCacheKey = () => `facade-${winSize.join('-')}-${amount}-${tex ? 1 : 0}-${shutters ?? 'n'}`;
+  mat.customProgramCacheKey = () => `facade-${winSize.join('-')}-${amount}-${tex ? 1 : 0}-${shutters ?? 'n'}-${localPlinth ? 1 : 0}`;
   return mat;
 }
 

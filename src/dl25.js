@@ -50,7 +50,9 @@ export function rowOf(cat, man = null) {
   if (c.startsWith('show me/tell me')) return r('showme');
   if (c.startsWith('control: emergency stop')) return r('estop');
   if (c.startsWith('manoeuvres')) {
-    const row = /pull up on the right|two car lengths|close to the kerb/.test(c) || man === 'pullright' ? 'revright' : 'fwdpark';
+    const row = /reverse park|parallel park/.test(c) ? 'revpark'
+      : /bay park/.test(c) ? 'fwdpark'
+      : /pull up on the right|two car lengths|close to the kerb/.test(c) || man === 'pullright' ? 'revright' : 'fwdpark';
     return r(row, /observation/.test(c) ? 'observation' : 'control');
   }
   if (c.startsWith('move off')) return r('moveoff', /safety/.test(c) ? 'safety' : 'control');
@@ -110,8 +112,8 @@ const ADVICE = {
   showme: ['Knowing your car keeps it safe to drive.', "Learn the official show me / tell me answers: it's an easy driving fault to avoid.", null],
   estop: ['Stopping quickly and under control can save a life.', 'Practise braking firmly and progressively on a quiet road, both hands on the wheel.', 'manoeuvres'],
   revright: ['Reversing on the wrong side of the road puts you against oncoming traffic.', 'Look all round before and while you reverse, keep it slow, and stay close to the kerb.', 'manoeuvres'],
-  revpark: ['Parking needs slow control and all-round observation.', 'Slow it right down and look round before and during the manoeuvre.', 'manoeuvres'],
-  fwdpark: ['Car parks are full of people walking between cars.', 'Creep in slowly, look all round, and finish straight inside the lines.', 'manoeuvres'],
+  revpark: ['Parking needs slow control and all-round observation.', 'Slow it right down and look round before and during the manoeuvre.', 'revbay'],
+  fwdpark: ['Car parks are full of people walking between cars.', 'Creep in slowly, look all round, and finish straight inside the lines.', 'baypark'],
   precautions: ['The car must be safe before you start the engine.', 'Handbrake on and neutral (or P) before you start up.', null],
   control: ['Smooth control of the pedals, gears and steering keeps the car where you want it.', 'Practise moving off and stopping on a quiet road until the clutch, gears and handbrake are automatic.', 'clutch'],
   moveoff: ['Pulling out without looking or under poor control is a common cause of crashes.', 'Mirrors, signal if it helps, a blind-spot look over your right shoulder, then move off smoothly.', 'moveoff'],

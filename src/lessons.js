@@ -211,7 +211,7 @@ export const lessonsFor = (trans) => LESSONS.filter((l) => !l.trans || l.trans =
 const DRILLS = {
   start: { label: 'Start the engine (C, N, I)', pilot: 'start', text: "First, start the engine. Clutch down (hold C), check it's in neutral (N), then press I.", done: (r, c) => c.engineOn },
   bite: { label: 'Find the biting point in 1st', pilot: 'bite', text: "Now the biting point. Handbrake stays on. Clutch down, select first (1), a little gas (tap A), then let the clutch up slowly (let go of C). When the engine note drops and the car wants to pull, that's the bite.", done: (r, c) => c.engineOn && c.gear === 1 && c.parkingBrake && c.drive.engaged > 0.25 },
-  biteDown: { label: 'Clutch back down before stalling', pilot: 'hold', text: "That's the bite: feel it pulling against the handbrake? Clutch back down now (C) before it stalls.", done: (r, c) => c.clutch >= 0.8 || !c.engineOn },
+  biteDown: { label: 'Clutch back down before stalling', pilot: 'hold', text: "That's the bite: feel it pulling against the handbrake? Clutch back down now (C) before it stalls.", done: (r, c) => c.engineOn && c.clutch >= 0.8 },
   stall: { label: 'Deliberate stall drill', pilot: 'stall', text: "Before we go on, stall it on purpose so you know what to do. Handbrake on, first gear, then let the clutch up with no gas.", done: (r, c) => c.stalled },
   recover: { label: 'Recover from stall (C, N, I)', pilot: 'recover', text: "That's a stall. No panic: handbrake on, clutch down, select neutral (N), then press I to restart.", done: (r, c) => c.engineOn },
   astart: { label: 'Start engine in P (B, I)', pilot: 'start', text: "Foot on the brake (B), check the lever is in P, then press I to start the engine.", done: (r, c) => c.engineOn },
@@ -571,7 +571,8 @@ export class LessonRun {
 
     // ---- emergency stop ----
     const es = this.estop;
-    if (es && es.state === 'armed' && s >= es.s && mph > 15) {
+    if (es && es.state === 'armed' && s >= es.s + 180) es.state = 'done';
+    if (es && es.state === 'armed' && s >= es.s && s < es.s + 180 && mph > 15 && !nearJ && !here.rb && !here.road?.dual && !parkPhase) {
       Object.assign(es, { state: 'braking', t0: this.t, v0: mph });
       this.say('Stop!');
       this.hooks.estop?.(true);
@@ -637,10 +638,12 @@ export class LessonRun {
     if (here.park && this.taskDir0 == null) this.taskDir0 = this.dirChanges; // shunts are counted from the way into the car park
     const task = this.events.find((e) => e.kind === 'leg' && e.task && !e.done);
     if (task) {
-      const b = task.task.bay, atIt = s > task.s - 3 || (b && Math.hypot(car.pos.x - b.x, car.pos.z - b.z) < 3.5);
+      const b = task.task.bay, dBay = b ? Math.hypot(car.pos.x - b.x, car.pos.z - b.z) : Infinity;
+      const atIt = s > task.s - 3 || dBay < 3.5;
       task.stillT = atIt && Math.abs(car.vF) < 0.15 ? (task.stillT || 0) + dt : 0;
-      const leaving = atIt && s > task.s - 4 && (task.nextRev ? car.vF < -0.2 : car.vF > 0.2);
-      if (task.stillT > 1 || leaving) this.judgeTask(task, car);
+      if (atIt && Math.abs(car.vF) < 0.15) task.stoppedOnce = true;
+      const leaving = !!task.stoppedOnce && dBay > 3.5;
+      if (task.stillT > 1.2 || leaving) this.judgeTask(task, car);
     }
     for (const pc of this.route.parkedCars || []) {
       const fx = Math.sin(car.heading), fz = Math.cos(car.heading), gx = Math.sin(pc.heading), gz = Math.cos(pc.heading);
@@ -661,9 +664,10 @@ export class LessonRun {
     const kentBays = this.kent && end.kind === 'baypark' ? (this.route.layout?.bays?.length ? this.route.layout.bays : (end.bay ? [end.bay] : [])) : null;
     const inLotArea = this.kent ? (parkPhase || !!this.route.layout?.inLot?.(car.pos.x, car.pos.z)) : parkPhase;
     const nearAnyBay = kentBays ? kentBays.some((b) => Math.hypot(car.pos.x - b.x, car.pos.z - b.z) < 2.2) : false;
+    const atStopHazard = this.events.some((q) => (q.kind === 'lights' || q.kind === 'zebra' || q.kind === 'emerge' || q.kind === 'cross' || q.kind === 'rb') && (q.lineS ?? q.entryS ?? q.s) - s > -2 && (q.lineS ?? q.entryS ?? q.s) - s < 25);
     const nearEnd = end.kind === 'baypark' ? (this.kent ? (inLotArea && nearAnyBay) : (parkPhase && s > end.s - 25))
       : end.kind === 'parallel' ? inSpaceArea
-      : ((end.said && s > end.s - 105) || s > end.s - 55) && this.dist < 10;
+      : ((end.said && s > end.s - 105 && !atStopHazard && (this.lat > -0.4 || s > end.s - 55)) || (s > end.s - 55 && !atStopHazard)) && this.dist < 10;
     if (nearEnd && (!this.estop || this.estop.state !== 'braking')) {
       this.stopT = mph < 0.8 ? this.stopT + dt : 0;
       // the learner gearbox: secure the car (handbrake on) before the lesson ends; 6 s and it ends anyway, with a fault
@@ -1130,7 +1134,8 @@ export class LessonRun {
     }
     if (e.kind === 'stop' && !e.done) {
       // pull up on the left when asked, then move off again (an angled start from behind a parked car)
-      const inStopZone = e.angled ? (s > e.s - 35 && s < e.s + 22) : (e.said && s < e.s + 30);
+      const atHazard = this.events.some((q) => (q.kind === 'lights' || q.kind === 'zebra' || q.kind === 'emerge' || q.kind === 'cross' || q.kind === 'rb') && (q.lineS ?? q.entryS ?? q.s) - s > -2 && (q.lineS ?? q.entryS ?? q.s) - s < 25);
+      const inStopZone = !atHazard && (e.angled ? (s > e.s - 35 && s < e.s + 22) : (e.said && s < e.s + 30 && (this.lat > -0.4 || s > e.s - 45)));
       if (e.angled && e.said && s <= e.s - 35 && mph < 0.8 && this.moved && !this.def.mock) {
         this.stopHint = 'Pull forward a little closer behind the parked car ahead.';
       }
@@ -1180,13 +1185,19 @@ export class LessonRun {
           if (!mirrors(Math.min(e.s - 110, s - 70), s + 1)) this.fault('minor', 'Mirrors: change direction');
           this.say(this.def.mock ? 'I would now like you to reverse for about two car lengths, keeping reasonably close to the kerb.' : 'Now reverse back about two car lengths, keeping reasonably close to the kerb.');
         } else if (s > e.stopS + 30) { e.phase = 'done'; this.fault('serious', 'Manoeuvres: control (did not pull up on the right)'); }
-      } else if (e.phase === 'stopped' && car.vF < -0.3) {
-        e.phase = 'reversing'; e.minS = s; e.t = 0;
-        if (!this.mirror.some((m) => this.t - m.t < 6)) this.fault('minor', 'Manoeuvres: observation (look before you reverse)');
+      } else if (e.phase === 'stopped') {
+        if (car.vF < -0.3) {
+          e.phase = 'reversing'; e.minS = s; e.t = 0;
+          if (!this.mirror.some((m) => this.t - m.t < 6)) this.fault('minor', 'Manoeuvres: observation (look before you reverse)');
+        } else if (s > e.stopS + 30) {
+          e.phase = 'done';
+          this.fault('serious', 'Manoeuvres: control (did not reverse on the right)');
+        }
       } else if (e.phase === 'reversing') {
         e.minS = Math.min(e.minS, s);
         if (mph < 0.5) e.t += dt; else e.t = 0;
-        if (e.t > 1.2 || car.vF > 0.5) {
+        const backSoFar = e.at - e.minS;
+        if (e.t > (backSoFar >= 6 ? 1.2 : 3.0) || car.vF > 0.5) {
           e.phase = 'done';
           const back = e.at - e.minS;
           if (back < 5 || back > 14) this.fault('minor', 'Manoeuvres: control (reverse about two car lengths)');
@@ -1359,6 +1370,8 @@ export class LessonRun {
     this.viaS = viaPositions(this.route);
     this.spec = { ...this.spec, vias };
     this.idx = 0;
+    this.legLock = null;
+    if (this.coach) this.coach.open.length = 0;
     this.track(car);
     if (this.guide) { this.world.scene.remove(this.guide); this.guide.geometry.dispose(); this.guide = guideLine(this.route.pts, this.world.heightAt); this.world.scene.add(this.guide); }
     this.satnav = { next: null, called: {} };
@@ -1472,6 +1485,7 @@ export class LessonRun {
    * stop early themselves - either way you only get credited faults for what you actually drove. */
   report(car, terminated) {
     this.done = true;
+    this.coach?.tick(car, 0);
     this.dispose();
     for (const c of this.checks) if (c.st === 'now') c.st = terminated ? 'cut' : 'ok'; // the one under way when the test was stopped wasn't finished
     // the DL25: one marking for the pass/fail, the sheet and the debrief (dl25.js); repetition only counts on tests
@@ -1569,7 +1583,7 @@ function touching(car, p) {
 // every arc length an event carries, for a route that takes over part way along another (reroute,
 // spliceRoute). laneChangeS was not among them: a roundabout met after a reroute kept its "change lane
 // from here" at the new route's own zero, so the learner looked for its gap from wherever it was.
-const S_KEYS = ['s', 'lineS', 'entryS', 'exitS', 'signalLeftS', 'stopS', 'endS', 'laneChangeS', 'sayS'];
+const S_KEYS = ['s', 'lineS', 'entryS', 'exitS', 'signalLeftS', 'stopS', 'endS', 'laneChangeS', 'sayS', 'revS'];
 /** where a manoeuvre's own signalling is over (moving off after a stop signals for another 15-20 m) */
 const endOf = (e) => (e.kind === 'rb' ? e.exitS + 8 : e.kind === 'diverge' ? e.s + 110 : e.kind === 'stop' ? e.s + 30 : e.kind === 'pullright' ? e.stopS + 40 : (e.lineS ?? e.s) + 12);
 const FRONT = 2; // m from the middle of the car to its front bumper (a Polo is 4.07 m long)

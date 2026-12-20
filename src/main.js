@@ -40,9 +40,11 @@ initPwa();
 // ---------- renderer ----------
 const canvas = document.getElementById('game');
 // the 3D game fills the top 90% of the screen; the controls dock sits in the bottom 10%
-const GAME_VH = 0.9;
 const viewW = () => window.innerWidth;
-const viewH = () => Math.round(window.innerHeight * GAME_VH);
+const viewH = () => {
+  const dockPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dockh')) || 0;
+  return Math.max(200, Math.round(window.innerHeight - dockPx));
+};
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(viewW(), viewH());
@@ -313,7 +315,7 @@ function toggleSound() {
   hud.toast(m ? 'Sound off' : 'Sound on', 1200);
 }
 muteBtn?.addEventListener('click', (e) => { e.currentTarget.blur(); toggleSound(); });
-hud.onSettings = () => openMenu();
+hud.onSettings = () => openMenu('settings');
 // the "stop and get my report" button on the lesson card: ends it now (asks twice so one misclick never wipes a drive)
 let stopConfirmTimer = null;
 const resetStopBtn = () => {
@@ -345,7 +347,7 @@ function enterWorld(target, spawn) {
   camera.near = world.near ?? 0.3; // tight interiors need a closer clipping plane
   camera.updateProjectionMatrix();
   const s = spawn || world.spawn;
-  player.pos.set(s.x, 0, s.z);
+  player.pos.set(s.x, world.heightAt ? world.heightAt(s.x, s.z) : 0, s.z);
   player.heading = s.heading;
   player.speed = 0;
   player.mesh.visible = true;
@@ -485,8 +487,11 @@ function nearIt(it, pos, extra) {
 function activeInteraction() {
   const list = world.interactions || [];
   const ok = (it) => !it.when || it.when();
-  if (mode === 'foot') return list.find((it) => ok(it) && nearIt(it, player.pos, 2));
-  if (mode === 'car') return list.find((it) => ok(it) && it.car && nearIt(it, car.pos, 4));
+  if (mode === 'foot') {
+    if (nearestCar(3.0)) return list.find((it) => ok(it) && !it.car && nearIt(it, player.pos, 2));
+    return list.find((it) => ok(it) && nearIt(it, player.pos, 2));
+  }
+  if (mode === 'car') return list.find((it) => ok(it) && it.car && nearIt(it, car.pos, 1.2));
   return null;
 }
 
@@ -527,7 +532,7 @@ function interact() {
     player.speed = 0;
     player.mesh.visible = true;
     car.park();
-    if (car.drive) { car.drive.parkingBrake = true; car.drive.engineOn = false; car.drive.rpm = 0; car.drive.gear = car.drive.neutral; } // handbrake on, engine off, out of gear
+    if (car.drive) car.drive.prepare({ engineOn: false, parkingBrake: true }); // handbrake on, engine off, out of gear
     const drove = !lesson && freeExam.dist > 30;
     car = null;
     mode = 'foot';
@@ -581,10 +586,7 @@ function resetHomeCars(w) {
     if (c.drive) {
       c.setTrans(state.uk.trans);
       if (c.autoBadge) c.autoBadge.visible = c.trans === 'auto';
-      c.drive.parkingBrake = true;
-      c.drive.engineOn = false;
-      c.drive.rpm = 0;
-      c.drive.gear = c.drive.neutral;
+      c.drive.prepare({ engineOn: false, parkingBrake: true });
     }
     c.sync(0);
   }
@@ -1328,15 +1330,15 @@ const lessonHooks = {
       : r.terminated === 'player' ? 'STOPPED EARLY · REPORT SO FAR'
       : !r.passed ? 'NOT PASSED'
       : r.real ? (uk.licence === 'full' ? 'PASSED · FULL UK LICENCE' : 'PASSED · AUTOMATIC LICENCE')
-      : r.mock ? 'MOCK PASSED · READY FOR THE REAL TEST' : 'PASSED';
+      : r.mock ? (uk.streak >= 3 ? 'MOCK PASSED · READY FOR THE REAL TEST' : 'MOCK PASSED') : 'PASSED';
     $('res-medal').style.color = r.passed ? 'var(--green-soft)' : 'var(--red-soft)';
     // a generated test can be driven again on the same seed: offer it in the action row, not buried in the sheet
     const retry = $('res-retry');
     if (r.generated) { retry.dataset.retest = `${r.generated.centre}:${r.generated.seed}`; retry.classList.remove('hidden'); }
     else retry.classList.add('hidden');
-    showNext(nextStep(r, uk));
     $('res-time').textContent = `${r.counts.minor}`;
     $('res-sub').innerHTML = `driving fault${r.counts.minor === 1 ? '' : 's'} · ${r.counts.serious} serious · ${r.counts.dangerous} dangerous${sheetHtml(r)}`;
+    showNext(nextStep(r, uk));
     $('result').querySelector('.modal').classList.toggle('sheet', !!(r.sheet && r.mock));
     const resKind = r.real ? 'Driving test' : r.mock ? 'Mock test' : 'Lesson';
     const resPlace = r.generated?.centreName ? `${resKind} (${r.generated.centreName})` : `${resKind}: ${r.title}`;
@@ -1478,7 +1480,7 @@ async function startTest(centre = 'any', seed = null, kind = 'mock') {
   let whole = centre === 'whole' || centre.startsWith('whole:');
   if (whole && kind === 'real') { whole = false; centre = 'any'; }
   if (centre === 'any') centre = areas[Math.floor(Math.random() * areas.length)];
-  if (!whole && !areas.includes(centre)) { hud.toast("That test centre isn't in Driving City any more. Start a new test from the main menu.", 4000); return; }
+  if (!whole && !areas.includes(centre)) { hud.show(true); hud.toast("That test centre isn't in Driving City any more. Start a new test from the main menu.", 4000); return; }
   await ensureWorldData('city');
   const w = getWorld('city');
   if (whole) {
@@ -1493,7 +1495,7 @@ async function startTest(centre = 'any', seed = null, kind = 'mock') {
     const pool = wholeCityPool(w.net, w.net.testCentres.find((t) => t.area === ia), w.net.testCentres.find((t) => t.area === ib),
       { idA: ia, idB: ib, boundsA: A.box, boundsB: B.box, timeK: REGIONS[ia]?.timeK, nameA: districtName(ia, A.name), nameB: districtName(ib, B.name) });
     const gen = planTest(w, pool, linked ? seed : null);
-    if (!gen.route) { hud.toast(`Couldn't plan a drive across the city (${gen.why}). Try again.`, 4000); return; }
+    if (!gen.route) { hud.show(true); hud.toast(`Couldn't plan a drive across the city (${gen.why}). Try again.`, 4000); return; }
     gen.meta.area = ia; // the town it starts in: where the eyesight car is parked, and where the car starts
     gen.signs = signsOnRoute(w.net, gen.route);
     return startLesson(testDef(gen, 'mock'));
@@ -1505,7 +1507,7 @@ async function startTest(centre = 'any', seed = null, kind = 'mock') {
     : autoPool(w.net, tc, { key: centre, world: 'city', bounds: area.box, timeK: REGIONS[centre]?.timeK });
   pool.name = districtName(centre, area.name);
   const gen = planTest(w, pool, seed);
-  if (!gen.route) { hud.toast(`Couldn't plan a test route there (${gen.why}). Try again.`, 4000); return; }
+  if (!gen.route) { hud.show(true); hud.toast(`Couldn't plan a test route there (${gen.why}). Try again.`, 4000); return; }
   gen.signs = signsOnRoute(w.net, gen.route);
   return startLesson(testDef(gen, kind));
 }
@@ -1885,9 +1887,12 @@ $('start').onclick = () => {
 // ---------- loop ----------
 const clock = new THREE.Clock();
 let elapsed = 0;
+let lastAudioPaused = false;
 function frame() {
   requestAnimationFrame(frame);
   const dt = Math.min(clock.getDelta(), 0.05);
+  const worldPaused = gamePaused || mode === 'result' || mode === 'quiz' || mode === 'guide' || controlsOpen || (launcher.open && launcherInGame);
+  if (worldPaused !== lastAudioPaused) { lastAudioPaused = worldPaused; audio.setPaused(worldPaused); }
   if (!gamePaused) step(dt);
   draw();
 }
@@ -1945,13 +1950,18 @@ function step(dt) {
         blinkOn: Math.floor(drive.blink * 2.4) % 2 === 0,
         reverse: car.gear === 'R' || (!car.drive && car.vF < -0.4),
       });
+      // a traffic car that drives into the learner is its driver's fault, not a fault on the lesson
+      const hitCar = world.traffic?.collide(car);
+      if (hitCar) { car.sync(0); drive.trafficHit = world.traffic.lastHit?.blame !== 'other'; }
       // a real hit: a crunch and a camera jolt, scaled by how hard you hit (with a short cooldown)
       crashCooldown = Math.max(0, crashCooldown - dt);
-      if (res.impact > 3.5 && crashCooldown <= 0) { audio.sfx('crash'); camShake = Math.min(1.1, res.impact * 0.11); crashCooldown = 0.4; }
+      const impact = Math.max(res.impact, drive.trafficHit ? Math.max(4, Math.abs(car.vF)) : 0);
+      if (impact > 3.5 && crashCooldown <= 0) { audio.sfx('crash'); camShake = Math.min(1.1, impact * 0.11); crashCooldown = 0.4; }
       // free-driving is always a test: mark the faults that don't need a route and keep the tally live
       if (!lesson && !lessonStarting) {
         const ectx = { indicator: drive.indicator, mirrorPressed: drive.mirrorPressed };
-        freeExam.update(dt, car, world, res, ectx);
+        const freeRes = { hit: res.hit || drive.trafficHit, impact };
+        freeExam.update(dt, car, world, freeRes, ectx);
         freeExam.coach(dt, car, world, ectx);
         hud.exam(freeExam.counts, true, careerRating());
       } else {
@@ -1969,9 +1979,6 @@ function step(dt) {
       drive.trafficHit = false;
       P.emit('km', (Math.abs(car.vF) * dt) / 1000);
       P.emit('speed', car.speedKmh);
-      // a traffic car that drives into the learner is its driver's fault, not a fault on the lesson
-      const hitCar = world.traffic?.collide(car);
-      if (hitCar) { car.sync(0); drive.trafficHit = world.traffic.lastHit?.blame !== 'other'; }
       audio.update(car, car.drive ? car.drive.throttle : input.up ? 1 : 0);
       if (car.drive) driveFeedback(car); else hud.drivetrain(null);
     } else {
@@ -2024,7 +2031,8 @@ async function download(label, run) {
   }
 }
 // Mobile visitor guard: avoid downloading ~100 MB of 3D assets on touch-only phones unless they choose to
-const isPhoneVisitor = () => window.matchMedia('(pointer: coarse) and (max-width: 820px)').matches
+const isPhoneVisitor = () => window.matchMedia('(pointer: coarse)').matches
+  && Math.min(window.innerWidth, window.innerHeight) <= 500
   && !new URLSearchParams(location.search).has('desktop');
 if (isPhoneVisitor()) {
   $('title-actions').classList.add('hidden');

@@ -112,6 +112,7 @@ const stripSourceMaps = {
 
 // build only: drop unused dev-lab assets and legacy JPG duplicates from dist so deploys stay lean
 const LAB_MODELS = [
+  'lamp_lo', 'island_tree_01', 'cesiumman',
   'island_tree_02', 'island_tree_03', 'shrub_02', 'shrub_04',
   'coastal_cliff_01', 'coastal_cliff_02', 'mountainside',
   'coast_rocks_01', 'coast_rocks_02', 'boulder_01',

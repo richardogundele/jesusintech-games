@@ -30,10 +30,13 @@ export class EngineAudio {
   }
 
   start() {
-    if (this.ctx) return;
+    if (this.ctx) {
+      if (!this.muted && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      return;
+    }
     const ctx = (this.ctx = new (window.AudioContext || window.webkitAudioContext)());
     this.master = ctx.createGain();
-    this.master.gain.value = 0.5;
+    this.master.gain.value = this.muted ? 0 : 0.5;
     this.master.connect(ctx.destination);
 
     // ---- engine: fundamental + sub + 2nd harmonic, a little drive, then a resonant lowpass ----
@@ -88,7 +91,17 @@ export class EngineAudio {
   toggleMute() {
     this.muted = !this.muted;
     if (this.master) this.master.gain.value = this.muted ? 0 : 0.5;
+    if (!this.muted && this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {});
     return this.muted;
+  }
+
+  setPaused(paused) {
+    if (!this.ctx) return;
+    if (paused) {
+      if (this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
+    } else if (!this.muted && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
   }
 
   /** car = null when on foot / in a cutscene. */

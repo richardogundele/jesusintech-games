@@ -24,8 +24,8 @@ const TEXTURES = ['clean_asphalt', 'asphalt_02', 'rectangular_paving', 'marble_0
 // Every model the game plants or builds with. The scanned cliffs, boulders, coast rocks, the spare
 // trees and shrubs and the indoor furniture are still in public/assets and still open in the lab
 // (lab.html?m=<name>), but nothing places them, so they are not downloaded to play.
-export const MODEL_NAMES = ['lamp_lo', 'shrub2_lo', 'island_tree_01', 'shrub_01', 'potted_plant_01', 'potted_plant_02', 'street_lamp_01'];
-export const LAB_MODEL_NAMES = ['island_tree_02', 'island_tree_03', 'shrub_02', 'shrub_04', 'coastal_cliff_01', 'coastal_cliff_02',
+export const MODEL_NAMES = ['shrub2_lo', 'shrub_01', 'potted_plant_01', 'potted_plant_02', 'street_lamp_01'];
+export const LAB_MODEL_NAMES = ['lamp_lo', 'island_tree_01', 'island_tree_02', 'island_tree_03', 'shrub_02', 'shrub_04', 'coastal_cliff_01', 'coastal_cliff_02',
   'mountainside', 'coast_rocks_01', 'coast_rocks_02', 'boulder_01', 'modern_arm_chair_01', 'sofa_03', 'modern_coffee_table_01', 'outdoor_table_chair_set_01'];
 
 const store = { hdri: {}, tex: {}, model: {}, gltf: {}, misc: {} };
@@ -37,7 +37,6 @@ export const REAL_FERRARI = import.meta.env.DEV;
 const SF_CARS = ['revuelto', 'chiron', 'cullinan', 'g63'];
 const GLTFS = {
   ...(REAL_FERRARI ? { ferrari: 'models/ferrari.glb' } : {}),
-  cesiumman: 'models/cesiumman.glb',
   ...Object.fromEntries(SF_CARS.map((k) => [`car_${k}`, `models/cars/${k}.glb`])) };
 let renderer = null;
 
@@ -205,6 +204,11 @@ function fixFoliage(mat) {
 
 // distance culling for chunked instances (updated once per frame from main.js)
 const cullCells = [];
+export function removeCulling(group) {
+  for (let i = cullCells.length - 1; i >= 0; i--) {
+    if (cullCells[i].group === group) cullCells.splice(i, 1);
+  }
+}
 export function updateCulling(cameraPos) {
   for (const c of cullCells) {
     const d = c.center.distanceTo(cameraPos);
@@ -253,9 +257,10 @@ export function instanced(name, placements, { shadows = true, chunk = 120, maxDi
     });
     if (maxDist < Infinity && meshes.length) {
       const sphere = meshes[0].boundingSphere;
-      cullCells.push({ center: sphere.center.clone(), radius: sphere.radius, maxDist, meshes });
+      cullCells.push({ group, center: sphere.center.clone(), radius: sphere.radius, maxDist, meshes });
     }
   }
+  group.userData.disposeCull = () => removeCulling(group);
   return group;
 }
 

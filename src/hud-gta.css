@@ -189,7 +189,12 @@
   -webkit-backdrop-filter: none; backdrop-filter: none;
   pointer-events: none !important;
   padding: 6px 14px !important;
+  min-height: 0 !important;
+  height: auto !important;
+  left: auto !important;
+  width: auto !important;
 }
+body.dock-collapsed .hud-bottom-right { bottom: 38px; }
 #controldock.collapsed .dock-group { display: none; }
 .dock-toggle {
   pointer-events: auto;

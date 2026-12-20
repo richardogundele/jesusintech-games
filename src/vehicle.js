@@ -347,7 +347,7 @@ export class Car {
           // a solid hit brings you to a near stop, a graze just scrubs some speed off
           this.vel.addScaledVector(n, -into);
           this.vel.multiplyScalar(speed > 3 ? 0.18 : 0.6);
-          hit = speed > 4;
+          hit = hit || speed > 4;
           impact = Math.max(impact, speed);
         }
       }

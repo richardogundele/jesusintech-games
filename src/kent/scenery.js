@@ -220,9 +220,9 @@ class GB {
     // Under the eaves the wall sits in the roof's shadow: the top 0.9 m of every wall shades off
     // to 70 %, which is what makes a box read as a building with a roof on it rather than a box.
     // Two quads an edge so the band is a band and not a ramp up the whole wall.
-    const band = Math.min(0.9, h * 0.3), yb = y0 + h - band, dark = _eaves.copy(col).multiplyScalar(0.7);
-    this.quad([a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], yb, b[1]], [a[0], yb, a[1]], col);
-    this.quad([a[0], yb, a[1]], [b[0], yb, b[1]], [b[0], y0 + h, b[1]], [a[0], y0 + h, a[1]], col, undefined, dark);
+    const band = Math.min(0.9, h * 0.3), yb = y0 + h - band, h1 = h - band, dark = _eaves.copy(col).multiplyScalar(0.7);
+    this.quad([a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], yb, b[1]], [a[0], yb, a[1]], col, [[0, 0], [1, 0], [1, h1], [0, h1]]);
+    this.quad([a[0], yb, a[1]], [b[0], yb, b[1]], [b[0], y0 + h, b[1]], [a[0], y0 + h, a[1]], col, [[0, h1], [1, h1], [1, h], [0, h]], dark);
   }
   /** walls of a clockwise footprint from y0 to y0 + h */
   walls(poly, y0, h, col) {
@@ -459,13 +459,13 @@ function shared() {
   // real surfaces where the sets exist (a node run has none; it falls back to flat colour)
   const set = (name) => { try { return A.texSet?.(name) || null; } catch { return null; } };
   const plaster = set('painted_plaster_wall'), tiles = set('clay_roof_tiles_02'), leaf = set('leafy_grass');
-  const brick = facadeMaterial({ winSize: [2.2, 2.9], amount: 0.8, roughness: 0.92, frame: 0xf2efe8, texScale: 0.5 });
+  const brick = facadeMaterial({ winSize: [2.2, 2.9], amount: 0.8, roughness: 0.92, frame: 0xf2efe8, texScale: 0.5, localPlinth: true });
   const brickTex = brickTexture();
   if (brickTex) brick.map = brickTex; // the facade shader maps it in world space
   // rendered walls: flats, shops and the non-brick houses get a plaster texture instead of a flat
   // fill, so a street of them stops reading as painted boxes
-  const plain = facadeMaterial({ winSize: [2.4, 3.0], amount: 0.85, roughness: 0.85, frame: 0xe8e4dc, tex: plaster, texScale: 0.35 });
-  const walls = facadeMaterial({ winSize: [2.2, 2.9], amount: 0.75, roughness: 0.9, frame: 0xf2efe8, tex: plaster, texScale: 0.35 });
+  const plain = facadeMaterial({ winSize: [2.4, 3.0], amount: 0.85, roughness: 0.85, frame: 0xe8e4dc, tex: plaster, texScale: 0.35, localPlinth: true });
+  const walls = facadeMaterial({ winSize: [2.2, 2.9], amount: 0.75, roughness: 0.9, frame: 0xf2efe8, tex: plaster, texScale: 0.35, localPlinth: true });
   walls.vertexColors = true;
   const atlas = frontsAtlas();
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
@@ -1331,16 +1331,22 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
   // gets the fallback: note what was appended (by identity) and filter it out of its arrays.
   function colliderScope() {
     const list = [];
-    if (!colliders) return { list, add(cx, cz, w, d, yaw, carOnly = false) { list.push({ cx, cz, w, d, yaw, carOnly }); }, remove() {} };
+    const boundsOf = (cx, cz, minY, maxY) => {
+      if (minY != null && maxY != null) return [minY, maxY];
+      const g0 = groundY ? groundY(cx, cz) : 0;
+      return [minY ?? g0 - 1, maxY ?? g0 + 3.2];
+    };
+    if (!colliders) return { list, add(cx, cz, w, d, yaw, carOnly = false, minY = null, maxY = null) { const [y0, y1] = boundsOf(cx, cz, minY, maxY); list.push({ cx, cz, w, d, yaw, carOnly, minY: y0, maxY: y1 }); }, remove() {} };
     if (typeof colliders.remove === 'function') {
       const boxes = [];
       return {
         list,
-        add(cx, cz, w, d, yaw, carOnly = false) {
-          list.push({ cx, cz, w, d, yaw, carOnly });
+        add(cx, cz, w, d, yaw, carOnly = false, minY = null, maxY = null) {
+          const [y0, y1] = boundsOf(cx, cz, minY, maxY);
+          list.push({ cx, cz, w, d, yaw, carOnly, minY: y0, maxY: y1 });
           let b;
-          if (typeof colliders.obb === 'function') b = colliders.obb(cx, cz, w, d, yaw, carOnly);
-          else { const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw)); b = colliders.box(cx, cz, w * c + d * s, w * s + d * c, 0, carOnly); }
+          if (typeof colliders.obb === 'function') b = colliders.obb(cx, cz, w, d, yaw, carOnly, y0, y1);
+          else { const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw)); b = colliders.box(cx, cz, w * c + d * s, w * s + d * c, 0, carOnly, y0, y1); }
           if (b) boxes.push(b);
         },
         remove() { for (const b of boxes) colliders.remove(b); boxes.length = 0; },
@@ -1349,15 +1355,16 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
     const tagged = [];
     return {
       list,
-      add(cx, cz, w, d, yaw, carOnly = false) {
-        list.push({ cx, cz, w, d, yaw, carOnly });
+      add(cx, cz, w, d, yaw, carOnly = false, minY = null, maxY = null) {
+        const [y0, y1] = boundsOf(cx, cz, minY, maxY);
+        list.push({ cx, cz, w, d, yaw, carOnly, minY: y0, maxY: y1 });
         const arrays = Object.keys(colliders).filter((k) => Array.isArray(colliders[k]));
         const before = arrays.map((k) => colliders[k].length);
-        if (typeof colliders.obb === 'function') colliders.obb(cx, cz, w, d, yaw, carOnly);
+        if (typeof colliders.obb === 'function') colliders.obb(cx, cz, w, d, yaw, carOnly, y0, y1);
         else {
           // no oriented boxes yet: the footprint's axis-aligned bounds
           const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
-          colliders.box(cx, cz, w * c + d * s, w * s + d * c, 0, carOnly);
+          colliders.box(cx, cz, w * c + d * s, w * s + d * c, 0, carOnly, y0, y1);
         }
         for (const k of Object.keys(colliders)) {
           if (!Array.isArray(colliders[k])) continue;
@@ -2397,6 +2404,7 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
     if (lod === 'near') st.coast = coastColliders(tile, cs);
     function dispose() {
       group.traverse((o) => {
+        o.userData?.disposeCull?.();
         if (o.isInstancedMesh) o.dispose();
         if (o.geometry?.userData?.owned) o.geometry.dispose();
         if (o.material?.userData?.owned) { o.material.map?.dispose(); o.material.dispose(); }
@@ -2408,6 +2416,7 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
   }
 
   return {
+    name: 'scenery',
     build,
     statics,
     landGeometry,
