@@ -51,6 +51,32 @@ try {
         await page.locator('#lesson-stop-btn').dblclick();
         await page.locator('#result').waitFor();
         await page.locator('#res-next').waitFor({ state: 'attached' });
+        await page.locator('#res-menu').click();
+        const drive = page.getByRole('heading', { name: 'Choose how to drive' });
+        await drive.waitFor();
+        await page.locator('[data-act="freedrive"]').click();
+        await page.locator('#settings-btn').click();
+        await drive.waitFor();
+        await page.locator('#tab-settings').click();
+        await page.locator('#plate-in').fill('!');
+        await page.locator('#plate-in').press('Enter');
+        await page.locator('.plate-error').waitFor();
+        await page.locator('#name-in').fill('Alex');
+        await page.locator('#name-in').press('Enter');
+        await page.locator('#tab-profile').click();
+        await page.locator('#menu-panel .stats').waitFor();
+        await page.keyboard.press('ArrowRight');
+        assert.equal(await page.locator('#name-in').inputValue(), 'Alex');
+        for (const id of ['practice', 'guides', 'about']) {
+          await page.locator('#tab-' + id).click();
+          assert.equal(await page.locator('#launcher-body').getAttribute('aria-labelledby'), 'tab-' + id);
+        }
+        await page.locator('.launch-resume').click();
+        await page.locator('#speedo.learner').waitFor();
+        await page.keyboard.press('Tab');
+        await drive.waitFor();
+        await page.keyboard.press('Escape');
+        await page.locator('#settings-btn').waitFor();
       }
     }
     assert.equal(requests.filter((p) => p.endsWith('/city/region.bin')).length, mobile ? 0 : 1);

@@ -30,7 +30,7 @@ function conceal(el) {
 // ---------- contextual hints: what to press, only when it matters, fewer as you learn ----------
 // max = how many times (ever) the hint is shown; counts live in localStorage
 const HINTS = {
-  foot: { max: 3, ms: 7000, html: `${k('↑', '↓', '←', '→')} to walk · ${k('Shift')} to run · ${k('Tab')} for your phone` },
+  foot: { max: 3, ms: 7000, html: `${k('↑', '↓', '←', '→')} to walk · ${k('Shift')} to run · ${k('Tab')} for the main menu` },
   drive: { max: 4, ms: 5000, html: `${k('A')} to accelerate · ${k('B')} to brake · ${k('←', '→')} to steer · ${k('E')} to get out` },
   learner: { max: 3, ms: 5000, html: `${k('H')} for every control · ${k('E')} to get out` },
   engine: { linger: 2500, html: `${k('I')} starts the engine` },
@@ -62,7 +62,7 @@ const GROUPS = {
   manual: ['Gearbox <small>· manual</small>', [[`${k('C')} / ${k('Shift')}`, 'Clutch (hold)'], [`${k('1')}–${k('5')}`, 'Gears'], [k('R'), 'Reverse'], [k('N'), 'Neutral'], [k('I'), 'Engine on · off'], [k('Space'), 'Parking brake on · off']]],
   auto: ['Gearbox <small>· automatic</small>', [[k('D'), 'Drive'], [k('R'), 'Reverse'], [k('N'), 'Neutral'], [k('P'), 'Park'], [k('I'), 'Engine on · off'], [k('Space'), 'Parking brake on · off']]],
   lesson: ['Lessons', [[k('Z'), 'Left indicator'], [k('X'), 'Right indicator'], [k('Q'), 'Check your mirrors']]],
-  game: ['Game', [[k('Tab'), 'Phone'], [k('M'), 'Sound on · off'], [k('H'), 'These controls']]],
+  game: ['Game', [[k('Tab'), 'Main menu'], [k('M'), 'Sound on · off'], [k('H'), 'These controls']]],
 };
 
 // sat nav arrows (stroked, currentColor)
@@ -110,7 +110,7 @@ export class Hud {
     this.controlsEl = $('controls');
     this.controlsBody = $('controls-body');
     this.settingsEl = $('settings-btn');
-    this.onSettings = null; // main.js sets this: opens the phone's Settings tab
+    this.onSettings = null; // main.js sets this: opens the driving menu
     this.lessonStopEl = $('lesson-stop-btn');
     this.onStopLesson = null; // main.js sets this: ends the current lesson/test now and shows the report so far
     this.dockEl = $('controldock');

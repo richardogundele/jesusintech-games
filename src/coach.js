@@ -18,9 +18,9 @@ import { rowOf, adviceFor } from './dl25.js';
 const MPH = 2.23694;
 // each lesson's subject: the event kinds that are the skill, and what the debrief calls them
 export const SKILLS = {
-  moveoff: { focus: ['stop', 'moveoff'], name: 'pull-ups and moving off' },
-  clutch: { focus: ['stop', 'moveoff'], name: 'pull-ups and moving off' },
-  autocontrols: { focus: ['stop', 'moveoff'], name: 'pull-ups and moving off' },
+  moveoff: { focus: ['stop', 'pullup', 'moveoff'], name: 'pull-ups and moving off' },
+  clutch: { focus: ['stop', 'pullup', 'moveoff'], name: 'pull-ups and moving off' },
+  autocontrols: { focus: ['stop', 'pullup', 'moveoff'], name: 'pull-ups and moving off' },
   gears: { focus: ['rb', 'turn', 'emerge'], name: 'junctions in the right gear' },
   junctions: { focus: ['turn', 'emerge', 'cross', 'mini'], name: 'junctions' },
   roundabouts: { focus: ['rb', 'mini'], name: 'roundabouts' },
@@ -43,6 +43,7 @@ const STEPS = {
   diverge: ['lane', 'mirrors', 'signal'],
   laneChange: ['mirrors', 'signal'],
   stop: ['mirrors', 'signal', 'position'],
+  pullup: ['mirrors', 'signal', 'position'],
   pullright: ['mirrors', 'signal', 'look', 'position'],
   moveoff: ['mirrors', 'signal', 'look'],
 };
@@ -140,6 +141,7 @@ const PRAISE = {
   diverge: ['Good: in the left lane in good time, and a signal off.'],
   laneChange: ['Good lane change: mirrors, shoulder, signal, then over.'],
   stop: ['Good stop: close to the kerb.', 'Nicely pulled up.'],
+  pullup: ['Good stop: close to the kerb.'],
   pullright: ['Good: that is the pull-up on the right done.'],
   moveoff: ['Good: mirrors and a look before you moved off.'],
 };
@@ -159,7 +161,7 @@ function prompt(e, want, rbInfo) {
     case 'merge': return 'Up to speed, mirrors, shoulder, signal right, into a gap.';
     case 'diverge': return 'Left lane, mirrors, signal left.';
     case 'laneChange': return `Mirrors, shoulder, ${sig}.`;
-    case 'stop': return 'Mirrors, signal left, close to the kerb.';
+    case 'stop': case 'pullup': return 'Mirrors (Q), signal left (Z), pull up left and handbrake on (Space).';
     case 'pullright': return 'Mirrors, signal right, wait for a gap.';
     default: return '';
   }
@@ -185,7 +187,7 @@ function brief(e, want, rbInfo) {
     case 'merge': return 'On the slip road: build up your speed to match the traffic. Mirrors, then a look over your right shoulder, signal right, and merge into a gap. Don\'t stop on the slip road unless you must.';
     case 'diverge': return 'Our exit is coming up. Be in the left lane in good time, mirrors, signal left at the countdown markers, and keep your speed up until you are on the slip road.';
     case 'laneChange': return `Mirrors, a quick look over your ${e.dir === 'left' ? 'left' : 'right'} shoulder, ${sig(e.dir)}, then move over smoothly.`;
-    case 'stop': return 'Mirrors, signal left, then brake gently and pull up close to the kerb, about a drain\'s width away. Handbrake on once you have stopped.';
+    case 'stop': case 'pullup': return 'Mirrors (Q), signal left (Z), ease to the left kerb and stop, then handbrake on (Space).';
     case 'pullright': return 'Mirrors, signal right, and only cross over when there\'s nothing coming towards you. Pull up close to the right-hand kerb.';
     default: return '';
   }
@@ -262,6 +264,7 @@ export class Coach {
     const run = this.run, s = run.s;
     for (const o of [...this.open]) {
       const e = o.e, end = e.kind === 'rb' ? e.exitS + 12 : e.kind === 'diverge' ? e.s + 115 : e.kind === 'stop' ? (e.done ? s : Infinity)
+        : e.kind === 'pullup' ? (run.done ? s : Infinity)
         : e.kind === 'pullright' ? (e.phase === 'done' ? s : Infinity) : e.kind === 'moveoff' ? (o.tAt + 4 < run.t ? s : Infinity) : (e.lineS ?? e.s) + 14;
       if (s < end) continue;
       this.open.splice(this.open.indexOf(o), 1);
@@ -289,6 +292,11 @@ export class Coach {
     if (o.steps.includes('mirrors')) items.push(`${mirrors ? '✓' : '○'} Mirrors (Q)`);
     if (signal != null && o.steps.includes('signal')) items.push(`${signal ? '✓' : '○'} Signal ${o.want} (${o.want === 'left' ? 'Z' : 'X'})`);
     if (o.steps.includes('signal') && o.want === 'none' && e.kind === 'rb') items.push('✓ No signal yet');
+    if (e.kind === 'stop' || e.kind === 'pullup') {
+      items.push(`${run.lat >= -0.4 ? '✓' : '○'} Close to left kerb`);
+      items.push(`${mph < 0.8 ? '✓' : '○'} Stop (↓/B)`);
+      items.push(`${car.parkingBrake ? '✓' : '○'} Handbrake (Space)`);
+    }
     if (target != null && o.steps.includes('speed') && s < line) items.push(`${s > line - 40 && mph <= target ? '✓' : '○'} ${target <= 7 ? 'Slow right down at the line' : `Under ${target} mph`}`);
     if (o.steps.includes('look') && s < line + 2) items.push(`○ ${e.kind === 'rb' || e.kind === 'mini' ? 'Look right, give way' : e.kind === 'zebra' ? 'Anyone at the crossing?' : e.kind === 'lights' ? 'Ready to stop on red' : 'Look right, left, right'}`);
     if (e.kind === 'rb' && o.want !== 'left' && e.exit >= 2 && s > e.entryS) items.push(`${run.sig.some((x) => x.dir === 'left' && x.s >= e.signalLeftS - 6) ? '✓' : '○'} Signal left after the exit before ours`);

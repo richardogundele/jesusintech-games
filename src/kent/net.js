@@ -718,34 +718,37 @@ export class RoadNet {
     // junction, where the M1 beneath and the slip road over it share (x,z): the car that came up
     // onto the slip stays up, the one underneath stays down.
     const segs = this.grid.near(x, z, 14);
-    let raised = false; // is any road within reach raised at all (nearly always not: then the answer is the ground and there is nothing to blend)
+    const curY = prevY == null ? null : (prevY < terrainY - 1 ? terrainY : prevY);
+    const MAX_CLIMB = 2.5; // a vehicle can never jump straight up > 2.5 m onto an overhead viaduct/bridge
+    let raised = false; // is any raised deck genuinely within blend/gap reach (not merely in the same 100 m grid cell)
+    let gapDeck = -1, gapLat = Infinity; // closest raised deck within a wide elevated junction mouth (<= halfW + 4) matching curY
     for (const { way, i } of segs) {
-      if (way.hasDeck) raised = true;
       const a = way.pts[i], b = way.pts[i + 1];
       const [t, px, pz] = projSeg(a[0], a[1], b[0], b[1], x, z);
       const lat = hypot(x - px, z - pz);
-      if (lat > way.halfW + 1.5) continue;
       const d = way.hasDeck ? this.deckAt(way, way.cum[i] + t * hypot(b[0] - a[0], b[1] - a[1])) : 0;
+      if (d > 0.05 && lat <= way.halfW + 4) {
+        raised = true;
+        if (curY != null && Math.abs(terrainY + d - curY) <= MAX_CLIMB && lat < gapLat) {
+          gapLat = lat; gapDeck = d;
+        }
+      }
+      if (lat > way.halfW + 1.5) continue;
+      // Never pull a ground-level vehicle up onto an overhead bridge or viaduct deck.
+      // Only gate elevated decks (d > 0.05) so ground roads (d === 0) still work on frame 1 when prevY === 0 on a hill.
+      if (curY != null && d > 0.05 && terrainY + d - curY > MAX_CLIMB) continue;
       // Inside a carriageway (lat <= halfW), vertical continuity must dominate so a car in Lane 1 or
       // Lane 3 of a 6 m flyover (lat 1.8-5.5 m) never snaps to a crossing road underneath (lat 0, dh 6 m).
       const excess = Math.max(0, lat - way.halfW);
-      const score = excess * 4 + lat * 0.08 + (prevY == null ? 0 : 2.5 * Math.abs(terrainY + d - prevY));
+      const score = excess * 4 + lat * 0.08 + (curY == null ? 0 : 2.5 * Math.abs(terrainY + d - curY));
       if (score < bestScore) { bestScore = score; best = d; }
     }
     // with no previous height prefer the ground, so static things placed by position stay beneath
     if (prevY == null) return 0;
-    // Nothing was in reach at all. That is a gap in the road's own cover, not open ground: a lane
-    // path crossing a wide junction mouth can sit further than halfW + 1.5 from every centreline,
-    // and on a ramp the ground answer is metres below the deck we are standing on. Dropping to 0
-    // here tore the Eddington ramp open -- one guide-ribbon vertex at 0.2 m, the next at 5.0 m,
-    // drawn as a wall of blue 5 m tall. Hold the height we came in with and let the next point
-    // that does find a road decide.
-    // Bounded by the tallest deck the region actually has, because prevY is not always continuous:
-    // traffic.js only places a car's mesh while it is on screen and feeds that mesh's own y back in
-    // here, so a car returning to view carries a height from wherever it last was. Holding that
-    // unbounded would float it; holding at most a real deck cannot lift anything above a bridge.
-    // Only hold height across a coverage gap when a raised deck is actually nearby; on flat ground always stay at 0
-    if (bestScore === Infinity) return raised ? Math.min(this.maxDeck || 0, Math.max(0, prevY - terrainY)) : 0;
+    // Nothing was within halfW + 1.5. Only hold elevation across a genuine wide elevated junction/ramp
+    // gap (within halfW + 4 of a raised deck matching our current elevation); off-road over houses/grass
+    // away from any raised deck, drop to the ground (0) instead of floating in mid-air.
+    if (bestScore === Infinity) return gapDeck >= 0 ? Math.min(gapDeck, Math.max(0, curY - terrainY)) : 0;
     // ...but if a road IS here and none of it is decked, best stays 0. The road the point is on has
     // been chosen; the height is the surface's there, which is that road's own along its own line
     // and shared with its neighbours where they run together (deckBlend).

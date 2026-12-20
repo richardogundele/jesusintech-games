@@ -1,7 +1,8 @@
 // Game entrance Mode Hub: opens when clicking Start on the title screen (or Main menu from Pause).
 // One honest Driving City: pick Mock Test by road style/challenge, 1-click Real Test (examiner picks
 // the route), Guided Skill Lessons, Free Drive from the house (9 cars), Quizzes, Guides & About.
-import { state } from './state.js';
+import { MenuPanels } from './menu-panels.js';
+import { state, save } from './state.js';
 import { LESSONS } from './lessons.js';
 import { GUIDES } from './guides.js';
 import { DL25_ROWS } from './dl25.js';
@@ -73,12 +74,34 @@ const ICONS = {
   install: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>`,
 };
 
+const tabs = [
+  ['home', 'Drive'], ['practice', 'Lessons'], ['guides', 'Study'],
+  ['profile', 'Profile & results'], ['settings', 'Settings'], ['about', 'About'],
+];
+
 export class Launcher {
   constructor(hooks) {
     this.hooks = hooks;
     this.el = $('launcher');
     this.body = $('launcher-body');
-    this.view = 'home'; // home | practice | guides | about
+    this.view = 'home';
+    this.panels = new MenuPanels(hooks);
+    this.tabs = $('launch-tabs');
+    this.tabs.innerHTML = tabs.map(([id, label]) =>
+      `<button type="button" id="tab-${id}" role="tab" aria-controls="launcher-body" data-act="view" data-id="${id}">${label}</button>`).join('');
+    this.tabs.addEventListener('keydown', e => {
+      const index = tabs.findIndex(([id]) => id === this.view);
+      const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (next === undefined) return;
+      e.preventDefault();
+      this.tabs.children[(next + tabs.length) % tabs.length].click();
+    });
+    this.body.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && e.target.matches('#name-in, #plate-in')) {
+        e.preventDefault();
+        e.target.closest('.plate-row').querySelector('button').click();
+      }
+    });
     this.inGame = false;
     this.mockStyle = 'any';
     this.freeCar = 'learner';
@@ -100,15 +123,43 @@ export class Launcher {
       const act = btn.dataset.act;
       const id = btn.dataset.id;
 
-      if (act === 'trans') {
-        this.hooks.setTrans(id);
+      if (act === 'retest') {
+        const i = id.lastIndexOf(':'); // whole-city route IDs contain colons
+        this.hooks.startTest(id.slice(0, i), 'mock', Number(id.slice(i + 1)));
+        return;
+      }
+      const settings = {
+        trans: () => this.hooks.setTrans(id),
+        cam: () => this.hooks.setCamera(Number(id)),
+        sound: () => this.hooks.toggleSound(),
+        dock: () => this.hooks.setDockVisible(!this.hooks.isDockVisible()),
+        theme: () => { state.theme = id === 'dark' ? 'dark' : 'light'; save(); },
+        name: () => this.hooks.setName($('name-in').value),
+        plate: () => this.hooks.setPlate($('plate-in').value),
+      };
+      if (Object.hasOwn(settings, act)) {
+        const scroll = this.body.scrollTop;
+        const drafts = [...this.body.querySelectorAll('input')].filter(input => input.id !== act + '-in');
+        const message = settings[act]();
+        if (act === 'plate' && message) {
+          const error = this.body.querySelector('.plate-error');
+          error.textContent = message;
+          error.classList.remove('hidden');
+          $('plate-in').focus();
+          return;
+        }
         this.render();
+        for (const input of drafts) $(input.id).value = input.value;
+        this.body.scrollTop = scroll;
+        this.body.querySelector(`[data-act="${act}"]${id ? `[data-id="${id}"]` : ''}`)?.focus({ preventScroll: true });
         return;
       }
       if (act === 'view') {
+        this.noticeText = '';
         this.view = id;
         this.resetArmed = false;
         this.render();
+        this.focusTab();
         return;
       }
       if (act === 'resume') {
@@ -174,7 +225,14 @@ export class Launcher {
     if (opts.notice !== undefined) this.noticeText = opts.notice || '';
     if (!v) this.resetArmed = false;
     this.el.classList.toggle('hidden', !v);
-    if (v) this.render();
+    if (v) {
+      this.render();
+      this.focusTab();
+    }
+  }
+
+  focusTab() {
+    this.tabs.querySelector('[aria-selected="true"]').focus();
   }
 
   back() {
@@ -182,6 +240,7 @@ export class Launcher {
       this.view = 'home';
       this.resetArmed = false;
       this.render();
+      this.focusTab();
       return true;
     }
     if (this.inGame) {
@@ -279,11 +338,22 @@ export class Launcher {
   }
 
   render() {
+    for (const tab of this.tabs.children) {
+      const selected = tab.dataset.id === this.view;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      if (selected) this.body.setAttribute('aria-labelledby', tab.id);
+    }
+    this.el.querySelector('.launch-resume').classList.toggle('hidden', !this.inGame);
     const trans = state.uk.trans;
     const noticeHtml = this.noticeText
       ? `<div class="launch-notice">${esc(this.noticeText)}</div>`
       : '';
-    if (this.view === 'practice') {
+    if (this.view === 'settings' || this.view === 'profile') {
+      const settings = this.view === 'settings';
+      this.body.innerHTML = `<div class="launch-head"><h2 id="launcher-title">${settings ? 'Settings' : 'Profile &amp; results'}</h2></div>
+        <div id="menu-panel">${settings ? this.panels.settings() : this.panels.profile() + this.panels.testHistory()}</div>`;
+    } else if (this.view === 'practice') {
       this.body.innerHTML = noticeHtml + this.renderPractice(trans);
     } else if (this.view === 'guides') {
       this.body.innerHTML = noticeHtml + this.renderGuides();
@@ -316,7 +386,6 @@ export class Launcher {
         </div>
         <div class="launch-head-r">
           ${this.gearboxToggle(trans)}
-          ${this.inGame ? '<button type="button" class="launch-resume" data-act="resume">Resume</button>' : ''}
         </div>
       </div>
 
@@ -425,7 +494,6 @@ export class Launcher {
         </div>
         <div class="launch-head-r">
           ${this.gearboxToggle(trans)}
-          ${this.inGame ? '<button type="button" class="launch-resume" data-act="resume">Resume</button>' : ''}
         </div>
       </div>
       <p class="launch-sub">One skill at a time with your instructor beside you. Showing lessons for ${trans === 'manual' ? 'a manual' : 'an automatic'} car.</p>
@@ -449,7 +517,6 @@ export class Launcher {
           <h2 id="launcher-title">Study guides &amp; quizzes</h2>
         </div>
         <div class="launch-head-r">
-          ${this.inGame ? '<button type="button" class="launch-resume" data-act="resume">Resume</button>' : ''}
         </div>
       </div>
       <p class="launch-sub">Illustrated driving notes and quick drills between drives. Not marked.</p>
@@ -476,7 +543,6 @@ export class Launcher {
           <h2 id="launcher-title">About &amp; Support</h2>
         </div>
         <div class="launch-head-r">
-          ${this.inGame ? '<button type="button" class="launch-resume" data-act="resume">Resume</button>' : ''}
         </div>
       </div>
 

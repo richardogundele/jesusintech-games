@@ -112,7 +112,7 @@ const HOME = { x: 4150, z: -5920 }; // see the report: the DESIGN.md point is in
   const calls = [];
   const hooks = {
     toast: (t, ms) => calls.push(['toast', t, ms]),
-    openPhone: (tab) => calls.push(['openPhone', tab]),
+    openMenu: (tab) => calls.push(['openMenu', tab]),
     quiz: (item) => { calls.push(['quiz', item.title, item.q]); return Promise.resolve(true); },
     logWin: (id) => { calls.push(['logWin', id]); return true; },
     sfx: (k) => calls.push(['sfx', k]),
@@ -178,7 +178,7 @@ const HOME = { x: 4150, z: -5920 }; // see the report: the DESIGN.md point is in
   ok(labels.length === 3, `${labels.length} prompts: ${labels.join(' | ')}`);
   ok(interactions[0].label() === 'Close the garage', 'garage prompt toggles its label');
   console.log('hook calls:', calls.map((c) => c.slice(0, 2).join(':')).join(', '));
-  ok(calls.some((c) => c[0] === 'openPhone' && c[1] === 'profile'), 'laptop opens the profile tab');
+  ok(calls.some((c) => c[0] === 'openMenu' && c[1] === 'profile'), 'laptop opens the profile tab');
   ok(calls.some((c) => c[0] === 'quiz'), 'study runs a quiz item');
   ok(calls.filter((c) => c[0] === 'toast').length >= 1, 'quiz result toasts');
   ok(HIGHWAY_CODE.length === 8 && HIGHWAY_CODE.every((q) => q.a.length === 3 && q.title && q.q), '8 Highway Code items, 3 answers each');

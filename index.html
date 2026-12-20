@@ -63,9 +63,13 @@
     </div>
 
     <!-- Mode Hub (opened from Start, or Esc -> Main menu) -->
-    <div id="launcher" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="launcher-title">
+    <div id="launcher" class="screen hidden" role="dialog" aria-modal="true" aria-label="Driving City menu">
       <div class="launcher-shell glass-strong">
-        <div id="launcher-body"></div>
+        <div class="launch-toolbar">
+          <div id="launch-tabs" role="tablist" aria-label="Driving City"></div>
+          <button type="button" class="launch-resume hidden" data-act="resume">Resume</button>
+        </div>
+        <div id="launcher-body" role="tabpanel"></div>
       </div>
     </div>
 
@@ -194,18 +198,6 @@
       </div>
     </div>
 
-    <!-- Phone -->
-    <div id="phone" class="screen hidden" role="dialog" aria-modal="true" aria-label="Phone">
-      <div class="phone">
-        <div class="phone-head">
-          <div><div class="eyebrow">Driving City</div><div id="phone-sub">UK Driving Practice</div></div>
-          <button class="x" data-close aria-label="Close (Esc or Tab)" title="Close (Esc or Tab)">✕</button>
-        </div>
-        <div id="phone-tabs" role="tablist"></div>
-        <div id="phone-body"></div>
-      </div>
-    </div>
-
     <!-- Quiz / Eyesight / Show Me / Road Signs -->
     <div id="quiz" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="quiz-q">
       <div class="modal quiz">
@@ -229,6 +221,7 @@
           <button id="res-copy" class="btn-ghost" type="button">Copy result</button>
           <button id="res-print" class="btn-ghost" type="button">Print / Save PDF</button>
           <button id="res-retry" class="btn-ghost hidden" type="button">Retry this route</button>
+          <button id="res-menu" class="btn-ghost" type="button">Main menu</button>
           <button id="res-ok" class="btn-primary" type="button">Continue</button>
         </div>
       </div>

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const html = fs.readFileSync(path.join(REPO, 'index.html'), 'utf8');
 const have = new Set([...html.matchAll(/id="([^"]+)"/g)].map((m) => m[1]));
-const files = ['src/main.js', 'src/hud.js', 'src/phone.js', 'src/devtest.js'];
+const files = ['src/main.js', 'src/hud.js', 'src/launcher.js', 'src/menu-panels.js', 'src/devtest.js'];
 for (const f of files) {
   const src = fs.readFileSync(path.join(REPO, f), 'utf8');
   for (const m of src.matchAll(/(?:\bid=|\.id\s*=\s*)(['"])([\w-]+)\1/g)) have.add(m[2]);

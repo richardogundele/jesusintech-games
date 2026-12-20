@@ -44,7 +44,7 @@ const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
 /**
  * buildKentHouse({ scene, colliders, tickers, origin, interactions, hooks, materials, driveEnd })
- * hooks: { toast(text, ms), openPhone(tab), quiz(item), logWin(id), sfx(kind) }, all optional.
+ * hooks: { toast(text, ms), openMenu(tab), quiz(item), logWin(id), sfx(kind) }, all optional.
  * materials: { pbr } (assets.js's pbr) for real textures; omit for flat colours (node check).
  * driveEnd: local z where the drive stub ends (default 48); the road agent joins it there.
  */
@@ -361,8 +361,8 @@ export function buildKentHouse({ scene, colliders, tickers, origin, interactions
     hooks.sfx?.('tick');
   }, { car: true });
   I(8.5, 4.4, 1.6, () => 'Open the laptop', () => {
-    if (hooks.openPhone) hooks.openPhone('profile');
-    else toast('Open your driving profile on the phone (Tab).', 2800);
+    if (hooks.openMenu) hooks.openMenu('profile');
+    else toast('Open your driving profile in the menu (Tab).', 2800);
   });
   I(2, 4.4, 1.6, () => 'Read the Highway Code', () => {
     const item = pick(HIGHWAY_CODE);

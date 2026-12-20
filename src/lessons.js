@@ -82,7 +82,7 @@ const DT1_START = 'Throughout the drive continue ahead, unless traffic signs dir
 const KENT = [
   {
     id: 'moveoff', world: 'kent', route: 'moveoff', cockpit: true, guide: { id: 'moveoff', pages: [1] }, title: 'Moving off and stopping', blurb: 'Quiet straight stretch on Reculver Road: mirrors, signal, move off, three kerbside pull-ups and an angled start behind a parked car.',
-    intro: "Hi {name}, I'm Sarah, your instructor. We're on a quiet stretch of Reculver Road for moving off and stopping. Check your mirrors with Q, signal right with X, then move off and keep to the left.",
+    intro: "Hi {name}, I'm Sarah. Moving off and stopping on Reculver Road. Check mirrors (Q), signal right (X), release the handbrake (Space), and move off smoothly.",
   },
   // the gearbox lessons: only the ones for the car you're learning in are offered (def.trans)
   {
@@ -303,6 +303,8 @@ export class LessonRun {
     if (this.drillQ.length) {
       this.drillQ[0].shown = true;
       if (this.drillQ[0].label) this.drillQ[0].chk = this.check(this.drillQ[0].label, Infinity);
+    } else if (!def.mock && (def.id === 'moveoff' || def.id === 'wm-moveoff')) {
+      this.check('Move off safely: mirrors (Q), signal right (X)', 45);
     }
     // emerging give-way lines: where the route crosses the mouth of the side road
     if (!def.mock) this.guide = guideLine(this.route.pts, world.heightAt);
@@ -323,6 +325,7 @@ export class LessonRun {
 
   say(text) {
     this.text = text;
+    if (this.coach) this.coach.lastSaid = this.t;
     this.hooks.say(text);
   }
 
@@ -413,10 +416,11 @@ export class LessonRun {
     const crossed = (line) => prevS < line && s >= line && (s - prevS) < 80;
 
     // ---- moving off ----
+    this.stopHint = '';
     if (car.drive) this.drills(dt, car, mph);
     if (!this.moved && mph > 2 && car.vF > 0) { // forwards: creeping back in a drill isn't moving off
       this.coach?.movingOff();
-      this.moved = true; this.movedT = this.t;
+      this.moved = true; this.movedT = this.t; this.movedS = s;
       if (!this.mirror.some((m) => this.t - m.t < 10)) this.fault('minor', 'Move off: safety (mirrors)');
       // out into the path of a car coming up behind, less than two seconds away: it has to brake for us
       if (this.kent && this.comingUpBehind(car)) this.fault('serious', 'Move off: safety (pulled out in front of traffic)');
@@ -426,7 +430,7 @@ export class LessonRun {
 
     // ---- events ----
     for (const e of this.events) {
-      const lead = e.kind === 'pullup' ? 70 : e.kind === 'rb' ? 75 : 65;
+      const lead = e.kind === 'pullup' || e.kind === 'stop' ? 95 : e.kind === 'rb' ? 75 : 65;
       if (e.text && !e.said && s > (e.sayS ?? e.s - lead) && this.moved) { // (a counted turn is given before the roads it counts: net.js #countRoads)
         e.said = true;
         this.check(e.text, endOf(e));
@@ -434,7 +438,7 @@ export class LessonRun {
         if (this.kent && this.independent) { if (TALK_ANYWAY.includes(e.kind)) this.say(e.text); }
         else if (this.coach && !this.independent) {
           // a lesson: the direction, then how to do it (coach.js), with the checklist under it
-          const how = this.coach.brief(e, e.kind === 'rb' ? rbApproach(e) : e.kind === 'merge' || e.kind === 'pullright' ? 'right' : e.kind === 'diverge' || e.kind === 'stop' ? 'left' : e.dir);
+          const how = this.coach.brief(e, e.kind === 'rb' ? rbApproach(e) : e.kind === 'merge' || e.kind === 'pullright' ? 'right' : e.kind === 'diverge' || e.kind === 'stop' || e.kind === 'pullup' ? 'left' : e.dir);
           this.say(how ? `${e.text.replace(/ Use the [a-z-]+ lane\./, '')} ${how}` : e.text);
         } else this.say(this.independent && e.kind !== 'baypark' && e.kind !== 'pullup' ? `Sat nav: ${e.text.replace('At the', 'In 200 metres, at the').replace('Take the next', 'In 150 metres, take the next')}` : e.text);
       }
@@ -657,13 +661,14 @@ export class LessonRun {
     const nearBay = end.kind === 'baypark' && end.reverse && end.bay && Math.hypot(car.pos.x - end.bay.x, car.pos.z - end.bay.z) < 3;
     const nearEnd = end.kind === 'baypark' ? parkPhase && (end.reverse ? s > end.revS + 2 && nearBay : s > end.s - 25)
       : end.kind === 'parallel' ? inSpaceArea
-      : s > end.s - 55 && this.dist < 10;
+      : ((end.said && s > end.s - 105) || s > end.s - 55) && this.dist < 10;
     if (nearEnd && (!this.estop || this.estop.state !== 'braking')) {
-      this.stopT = mph < 0.5 ? this.stopT + dt : 0;
+      this.stopT = mph < 0.8 ? this.stopT + dt : 0;
       // the learner gearbox: secure the car (handbrake on) before the lesson ends; 6 s and it ends anyway, with a fault
       const secured = !car.drive || car.parkingBrake || this.stopT > 6;
-      if (car.drive && this.stopT > 1 && !car.parkingBrake && !this.def.mock) this.coachText = 'Handbrake on (Space), please.';
-      if (this.stopT > (end.kind === 'baypark' || end.kind === 'parallel' ? 1.6 : 1.2) && secured) {
+      if (car.drive && this.stopT > 0.35 && !car.parkingBrake && !this.def.mock) this.coachText = 'Good stop — apply handbrake (Space) to finish.';
+      const needEndT = end.kind === 'baypark' || end.kind === 'parallel' ? 1.4 : (car.drive && car.parkingBrake ? 0.35 : 0.75);
+      if (this.stopT > needEndT && secured) {
         if (car.drive && !car.parkingBrake) this.fault('minor', 'Control: parking brake (not applied at the end)');
         this.finish(end, car);
       }
@@ -671,6 +676,15 @@ export class LessonRun {
     if (this.kent) this.satnavUpdate(car);
     if (this.kent && this.def.generated && !parked) this.watchClock(car);
     this.coach?.tick(car, mph);
+    if (this.stopHint && !this.coachText) this.coachText = this.stopHint;
+    if (!this.def.mock && (this.def.id === 'moveoff' || this.def.id === 'wm-moveoff') && this.moved && this.movedS != null && s - this.movedS > 22 && !this.coachText) {
+      const nextPull = this.events.find((e) => (e.kind === 'stop' || e.kind === 'pullup') && !e.done && !e.said && e.s > s + 20);
+      if (nextPull) {
+        if (/Move off|Handbrake on/i.test(this.text)) this.text = 'Keep to the left and hold a steady speed — listen for the next pull-up.';
+        const distM = Math.max(10, Math.round((nextPull.s - s) / 10) * 10);
+        this.coachText = `Keep left · next ${nextPull.angled ? 'angled start' : 'pull-up'} in ~${distM} m`;
+      }
+    }
     for (const c of this.checks) if (c.st === 'now' && this.s > c.endS + 10) c.st = 'ok'; // carried out with nothing marked
     this.hooks.hud({ text: this.text, coach: this.coachText, faults: this.counts(), mock: !!this.def.mock, real: !!this.def.real, checks: this.checks.slice(-5), title: this.independent ? 'Independent driving · follow the sat nav' : this.def.title });
   }
@@ -894,7 +908,16 @@ export class LessonRun {
     // the parking brake: moving with it on; secured at pull-ups and before switching off
     if (d.parkingBrake && mph > 1) { this.fault('minor', 'Control: parking brake (moving with it on)', 'pbmove', 30); tip = 'Handbrake still on! Press Space.'; }
     if (this.pulledUp) {
-      if (mph < 0.5 && d.parkingBrake) this.pulledUp.secured = true;
+      if (mph < 0.8 && d.parkingBrake) {
+        const wasSecured = this.pulledUp.secured;
+        this.pulledUp.secured = true;
+        if (!wasSecured && !mock && this.pulledUp.promptMove && !this.drillQ.length) {
+          this.pulledUp.promptMove = false;
+          this.say(this.pulledUp.angled
+            ? "Handbrake on — good. Move off when you're ready: check mirrors and over your right shoulder for the parked car, signal right, release the handbrake, and steer out smoothly."
+            : "Handbrake on — good. Move off when you're ready: mirrors (Q), signal right (X), release the handbrake (Space), and pull away smoothly.");
+        }
+      }
       if (mph > 2) { if (!this.pulledUp.secured) this.fault('minor', 'Control: parking brake (not applied when you pulled up)'); this.pulledUp = null; }
     }
     if (d.keyOff && !C.keyOff && !d.parkingBrake) this.fault('minor', 'Control: parking brake (not applied before switching off)');
@@ -902,10 +925,22 @@ export class LessonRun {
     if (d.kind === 'auto' && d.gear === 'D' && car.vF < -0.9) this.fault('minor', 'Control: rolled back', 'rollback', 10);
     // the coach's line (lessons only): what to do next with the controls
     if (!mock) {
-      if (!d.engineOn) tip = d.stalled ? 'Stalled: clutch down, neutral (N), handbrake on, then I to restart.' : manual ? 'Engine off: clutch down (C), neutral (N), then I.' : 'Engine off: foot on the brake, P or N, then I.';
-      else if (!this.moved && mph < 0.5 && !this.drillQ.length) tip = manual ? 'Moving off: clutch down (C) · first (1) · gentle gas (A) · find the bite · handbrake off (Space) · mirrors (Q) · signal (X) · clutch up gently'
-        : 'Moving off: foot on the brake (B) · D · handbrake off (Space) · mirrors (Q) · signal (X) · ease off the brake';
-      else if (this.pulledUp && !this.pulledUp.secured && mph < 0.5) tip = manual ? 'Pulled up: handbrake on (Space), then neutral (N).' : 'Pulled up: handbrake on (Space), then N.';
+      if (!d.engineOn) tip = d.stalled ? 'Stalled: clutch down (C/Shift), neutral (N), handbrake on (Space), then I to restart.' : manual ? 'Engine off: clutch down (C/Shift), neutral (N), then I.' : 'Engine off: foot on the brake (↓/B), P or N, then I.';
+      else if (this.pulledUp && !this.pulledUp.secured && mph < 0.8 && !this.drillQ.length) tip = '○ Apply handbrake (Space) to secure the car';
+      else if (!this.moved && mph < 1.5 && !this.drillQ.length) {
+        const gearOk = manual ? d.gear === 1 : d.gear === 'D';
+        const mirOk = this.mirror.some((m) => this.t - m.t < 10);
+        const sigOk = this.afterStop || this.ctlIn?.indicator === 'right' || this.sig.some((x) => x.dir === 'right' && this.t - x.t < 10);
+        const pbOk = !d.parkingBrake;
+        const parts = [
+          `${gearOk ? '✓' : '○'} ${manual ? '1st gear (C+1)' : 'Drive (D)'}`,
+          `${mirOk ? '✓' : '○'} Mirrors (Q)`,
+          ...(!this.afterStop ? [`${sigOk ? '✓' : '○'} Signal right (X)`] : []),
+          `${pbOk ? '✓' : '○'} Handbrake off (Space)`,
+        ];
+        if (gearOk && mirOk && sigOk && pbOk) parts.push(manual ? '→ Gas (↑/A) & lift clutch' : '→ Ease off brake / Gas (↑/A)');
+        tip = parts.join('   ');
+      }
       else if (f.coasting && mph > 8) tip = manual ? 'Coasting: get it in gear and the clutch up.' : 'Coasting in N: select D.';
     }
     this.coachText = tip;
@@ -1093,19 +1128,36 @@ export class LessonRun {
     }
     if (e.kind === 'stop' && !e.done) {
       // pull up on the left when asked, then move off again (an angled start from behind a parked car)
-      const inStopZone = e.angled ? (s > e.s - 30 && s < e.s + 20) : (e.said && s < e.s + 25);
-      if (inStopZone && mph < 0.5 && this.moved) e.stopT = (e.stopT || 0) + dt; else e.stopT = 0;
-      if (e.stopT > 1.2) {
+      const inStopZone = e.angled ? (s > e.s - 35 && s < e.s + 22) : (e.said && s < e.s + 30);
+      if (e.angled && e.said && s <= e.s - 35 && mph < 0.8 && this.moved && !this.def.mock) {
+        this.stopHint = 'Pull forward a little closer behind the parked car ahead.';
+      }
+      if (inStopZone && mph < 0.8 && this.moved) e.stopT = (e.stopT || 0) + dt; else e.stopT = 0;
+      const needStopT = car.drive && car.parkingBrake ? 0.2 : 0.55;
+      if (e.stopT > needStopT) {
         e.done = true;
         if (!signalled('left', e.s - 120, s + 1)) this.fault('minor', 'Signals: necessary (pulling up)');
         if (!mirrors(e.s - 130, s + 1)) this.fault('minor', 'Mirrors: signalling (pulling up)');
         if (this.lat < -0.5) this.fault('minor', 'Positioning: too far from the kerb');
-        this.say(this.def.mock ? this.testStopText(e) : e.angled ? "Thank you. Move off when you're ready. The car in front makes this an angled start, so look round to your right before you pull out." : "Thank you. Move off again when you're ready.");
         this.moved = false; this.afterStop = false;
-        this.stopN++; this.pulledUp = { secured: false };
+        this.stopN++;
         const q = this.def.drills?.[`stop${this.stopN}`];
-        if (q && car.drive) this.drillQ.push(...q.map((k) => ({ k, ...DRILLS[k] })));
-      } else if (s > e.s + 25) { e.done = true; this.fault('minor', 'Control: pulling up (did not stop when asked)'); }
+        const hasDrill = !!(q && car.drive);
+        if (hasDrill) this.drillQ.push(...q.map((k) => ({ k, ...DRILLS[k] })));
+        const alreadySecured = !car.drive || car.parkingBrake;
+        this.pulledUp = { secured: alreadySecured, angled: !!e.angled, promptMove: !alreadySecured && !this.def.mock && !hasDrill };
+        if (this.def.mock) {
+          this.say(this.testStopText(e));
+        } else if (hasDrill) {
+          this.say('Good stop.');
+        } else if (!alreadySecured) {
+          this.say('Good stop — apply the handbrake (Space) to secure the car.');
+        } else {
+          this.say(e.angled
+            ? "Good stop, handbrake on. Move off when you're ready: check mirrors and over your right shoulder for the parked car, signal right, release the handbrake, and steer out smoothly."
+            : "Good stop, handbrake on. Move off when you're ready: mirrors (Q), signal right (X), release the handbrake (Space), and pull away smoothly.");
+        }
+      } else if (s > e.s + 30) { e.done = true; this.fault('minor', 'Control: pulling up (did not stop when asked)'); }
     }
     // the angled start's parked car goes once we're well clear of it: a route that comes back along the same
     // street later has no way round it, and drove into it (Milton Keynes seed 5, 2 km on)

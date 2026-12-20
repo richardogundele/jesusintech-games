@@ -12,7 +12,6 @@ import { REGIONS } from '../tools/regions.mjs';
 import { CITY } from '../tools/driving-city.mjs';
 import { buildCity, setCityHooks } from './worlds/city.js';
 import * as P from './progress.js';
-import { Phone } from './phone.js';
 import { Launcher } from './launcher.js';
 import { SITE, districtName } from './site-config.js';
 // Whitmore (uk) is no longer a place you can go: it stays built only so tools/lesson-check.mjs can
@@ -34,7 +33,7 @@ import { Traffic } from './traffic.js';
 import { adviceFor } from './dl25.js';
 import { nextStep } from './next-step.js';
 import { correctionFor, whatToDoFor } from './coach.js';
-import { initPwa, onPwaChange, pwaStatus, promptInstall } from './pwa.js';
+import { initPwa } from './pwa.js';
 
 initPwa();
 
@@ -216,12 +215,16 @@ document.getElementById('pause-menu')?.addEventListener('click', () => {
   if (!gamePaused) return;
   gamePaused = false;
   document.getElementById('pausescreen')?.classList.add('hidden');
+  openMenu();
+});
+function openMenu(view = 'home') {
+  if (mode !== 'foot' && mode !== 'car') return;
   keys.clear();
   launcherInGame = true;
   hud.clearFaultTip();
   hud.show(false);
-  launcher.show(true, { inGame: true, view: 'home' });
-});
+  launcher.show(true, { inGame: true, view, notice: '' });
+}
 hud.onControlsClose = () => { if (controlsOpen) toggleControls(); };
 
 // ---- your faults: click the tally top left ("3 faults · 1 serious") to see each one, what it was and
@@ -293,9 +296,7 @@ faultsEl.addEventListener('click', (e) => {
   const t = e.target.closest('[data-kind]');
   if (t) { faultsKind = t.dataset.kind; renderFaults(); }
 });
-// the "goals today" chip opens the phone on Today
-hud.onGoals = () => { if (mode === 'foot' || mode === 'car') { phone.tab = 'today'; togglePhone(); } };
-// the top-left Settings button: straight to the phone's Settings tab (manual/auto, which car, plate, theme)
+hud.onGoals = () => openMenu('profile');
 const muteBtn = $('mute-btn');
 function syncMuteBtn(muted) {
   if (!muteBtn) return;
@@ -310,10 +311,7 @@ function toggleSound() {
   hud.toast(m ? 'Sound off' : 'Sound on', 1200);
 }
 muteBtn?.addEventListener('click', (e) => { e.currentTarget.blur(); toggleSound(); });
-hud.onSettings = () => {
-  if (mode === 'phone') { phone.tab = 'settings'; phone.render(); return; }
-  if (mode === 'foot' || mode === 'car') { phone.tab = 'settings'; togglePhone(); }
-};
+hud.onSettings = () => openMenu();
 // the "stop and get my report" button on the lesson card: ends it now (asks twice so one misclick never wipes a drive)
 let stopConfirmTimer = null;
 const resetStopBtn = () => {
@@ -364,7 +362,7 @@ const learnerCar = () => mode === 'car' && car?.drive;
 let lastWasdNudge = 0;
 function trapModalTab(e, el) {
   if (e.code !== 'Tab' || !el || el.classList.contains('hidden')) return false;
-  const focusables = [...el.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+  const focusables = [...el.querySelectorAll('button:not([disabled]):not([tabindex="-1"]), [href], input:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])')]
     .filter((n) => n.offsetParent !== null);
   if (!focusables.length) return false;
   const first = focusables[0], last = focusables[focusables.length - 1];
@@ -373,16 +371,24 @@ function trapModalTab(e, el) {
   return false;
 }
 window.addEventListener('keydown', (e) => {
-  if (e.target?.tagName === 'INPUT') return; // typing on the phone (your number plate): the game keys stay out of it
+  if (launcher.open) {
+    if (e.code === 'Escape' && !e.repeat) { e.preventDefault(); launcher.back(); }
+    else if (e.code === 'Tab') trapModalTab(e, launcher.el);
+    return; // let text fields, selects and tabs handle their native keys
+  }
+  if (e.target?.tagName === 'INPUT') return;
   if (e.code === 'Tab') {
-    if (launcher.open && trapModalTab(e, $('launcher'))) return;
+    if (mode === 'result' && trapModalTab(e, $('result'))) return;
     if (controlsOpen && trapModalTab(e, $('controls'))) return;
     if (faultsOpen && trapModalTab(e, $('faultsscreen'))) return;
     if (gamePaused && trapModalTab(e, $('pausescreen'))) return;
   }
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
-  const tabTogglesPhone = e.code === 'Tab' && !faultsOpen && !controlsOpen && !gamePaused && !launcher.open && (mode === 'foot' || mode === 'car' || mode === 'phone');
-  if (tabTogglesPhone) e.preventDefault();
+  if (e.code === 'Tab' && !faultsOpen && !controlsOpen && !gamePaused && (mode === 'foot' || mode === 'car')) {
+    e.preventDefault();
+    if (!e.repeat) openMenu();
+    return;
+  }
   keys.add(e.code);
   if (e.repeat) return;
   // the fault review (click the tally top left): Esc closes it, nothing else reaches the car meanwhile
@@ -390,11 +396,6 @@ window.addEventListener('keydown', (e) => {
   // H: the controls card (the world waits while it's open); H or Esc closes it
   if (e.code === 'KeyH' && (controlsOpen || (!launcher.open && (mode === 'foot' || mode === 'car')))) { toggleControls(); return; }
   if (controlsOpen) { if (e.code === 'Escape') toggleControls(); return; }
-  // Mode Hub launcher: Esc goes back a view or resumes if opened from in-game; block driving keys while open
-  if (launcher.open) {
-    if (e.code === 'Escape') { e.preventDefault(); launcher.back(); }
-    return;
-  }
   // Esc pauses the world while driving or on foot (and resumes it); while paused, only Esc works
   if (e.code === 'Escape' && (mode === 'car' || mode === 'foot')) { e.preventDefault(); togglePause(); return; }
   if (gamePaused) { if (e.code === 'Escape') togglePause(); return; }
@@ -406,14 +407,13 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyI') press.ignition = true;
     if (e.code === 'Space') press.pbrakeToggle = true;
   }
-  if (tabTogglesPhone && !e.repeat) { togglePhone(); return; } // (P is Park now; Tab stays normal keyboard nav inside dialogs)
   if (mode === 'quiz') {
     const idx = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Numpad1: 0, Numpad2: 1, Numpad3: 2, Numpad4: 3 }[e.code];
     if (idx != null) { $('quiz-a')?.children[idx]?.click(); return; }
     if (e.code === 'Escape' && quizCancel) { e.preventDefault(); quizCancel(); }
     return;
   }
-  if (mode === 'phone' || mode === 'result') { if (e.code === 'Escape') mode === 'phone' ? togglePhone() : closeResult(); return; }
+  if (mode === 'result') { if (e.code === 'Escape') closeResult(); return; }
   if (e.code === 'KeyE') interact();
   if (mode === 'car' && (e.code === 'KeyZ' || e.code === 'KeyX')) {
     const dir = e.code === 'KeyZ' ? 'left' : 'right';
@@ -509,7 +509,6 @@ function interact() {
       car = c;
       mode = 'car';
       player.mesh.visible = false;
-      camMode = 0;
       snapCamera();
       c.setCondition?.(P.carCondition(c.id)); // pick the car up in the state the last crash left it
       if (c.drive) learnerHello(c);
@@ -560,45 +559,6 @@ const fade = async (to) => { $('fade').style.opacity = to; await wait(850); };
 let lastPlace = '';
 let hudSlow = 0;
 let prevMode = 'foot';
-const homeId = () => (HOMES.includes(world.id) ? world.id : HOMES.includes(state.world) ? state.world : 'city');
-
-const phone = new Phone({
-  homeId,
-  sfx: (k) => audio.sfx(k),
-  close: () => togglePhone(),
-  setLook: (l) => { player.mesh.userData.setLook?.(l); save(); },
-  startLesson: (id) => startLesson(id),
-  startTest: (centre, seed, kind) => startTest(centre, seed, kind),
-  signDrill: () => signDrill(10),
-  guide: (id) => { if (mode === 'phone') togglePhone(); if (mode === 'foot' || mode === 'car') showGuide(id, guideHooks); },
-  testAll: () => { if (mode === 'phone') togglePhone(); if (mode === 'foot' || mode === 'car') testEverything(guideHooks, [...TELL_ME, ...SHOW_ME]); },
-  setTrans: (t) => setLearnerTrans(t),
-  inLesson: () => Boolean(lesson),
-  getCamera: () => camMode,
-  setCamera: (m) => {
-    camMode = ((m % 3) + 3) % 3;
-    hud.toast(['Chase view', 'Wide view', 'Bonnet view'][camMode], 1200);
-  },
-  isMuted: () => !!audio.muted,
-  toggleSound: () => toggleSound(),
-  isDockVisible: () => !hud.dockCollapsed,
-  setDockVisible: (v) => hud.setDockCollapsed(!v),
-  openControls: () => {
-    if (mode === 'phone') togglePhone();
-    if (!controlsOpen && (mode === 'foot' || mode === 'car')) toggleControls();
-  },
-  pwaStatus: () => pwaStatus(),
-  installPwa: async () => {
-    const out = await promptInstall();
-    if (out === 'accepted') hud.toast('Driving City installed as a web app', 2600);
-  },
-  setPlate: (text) => setPlate(text),
-  setName: (text) => { state.name = String(text || '').replace(/[<>]/g, '').trim().slice(0, 24); save(); hud.toast(state.name ? `Sarah will call you ${state.name}` : 'Sarah won\'t use a name', 2400); },
-  myPlate: () => myPlate(),
-  goHome: () => goHome(),
-  toast: (t, ms) => hud.toast(t, ms),
-  save,
-});
 
 function ensureCityReady() {
   if (!player.mesh?.parent || world?.id !== 'city') {
@@ -643,7 +603,6 @@ function startFreeDrive(carPick = 'foot') {
       car = chosen;
       mode = 'car';
       player.mesh.visible = false;
-      camMode = 0;
       snapCamera();
       freeExam.reset();
       const boxTip = state.uk.trans === 'auto'
@@ -672,6 +631,19 @@ async function runFromLauncher(fn) {
 }
 
 const launcher = new Launcher({
+  inLesson: () => Boolean(lesson),
+  getCamera: () => camMode,
+  setCamera: (m) => {
+    camMode = ((m % 3) + 3) % 3;
+    hud.toast(['Chase view', 'Wide view', 'Bonnet view'][camMode], 1200);
+  },
+  isMuted: () => !!audio.muted,
+  toggleSound: () => toggleSound(),
+  isDockVisible: () => !hud.dockCollapsed,
+  setDockVisible: (v) => hud.setDockCollapsed(!v),
+  setPlate: (text) => setPlate(text),
+  setName: (text) => { state.name = String(text || '').replace(/[<>]/g, '').trim().slice(0, 24); save(); hud.toast(state.name ? `Sarah will call you ${state.name}` : 'Sarah won\'t use a name', 2400); },
+  myPlate: () => myPlate(),
   setTrans: (t) => {
     if (lesson) { state.uk.trans = t; save(); return; }
     setLearnerTrans(t);
@@ -683,13 +655,13 @@ const launcher = new Launcher({
     hud.show(true);
   },
   startFreeDrive: (carPick) => startFreeDrive(carPick),
-  startTest: (centre, kind) => {
+  startTest: (centre, kind, seed = null) => {
     launcher.show(false);
     launcherInGame = false;
     ensureCityReady();
     state.welcomed = true;
     save();
-    startTest(centre, null, kind);
+    startTest(centre, seed, kind);
   },
   startLesson: (id) => {
     launcher.show(false);
@@ -718,20 +690,6 @@ const launcher = new Launcher({
     save();
   },
 });
-
-function togglePhone() {
-  keys.clear();
-  if (mode === 'phone') {
-    phone.show(false);
-    mode = prevMode;
-    hud.show(true);
-    return;
-  }
-  if (!['foot', 'car'].includes(mode)) return;
-  prevMode = mode;
-  mode = 'phone';
-  phone.show(true);
-}
 
 function closeResult() {
   if (mode !== 'result') return;
@@ -776,6 +734,10 @@ function showDriveResult(r, title = 'Drive report') {
   $('result').classList.remove('hidden');
 }
 $('res-ok').onclick = closeResult;
+$('res-menu').onclick = () => {
+  closeResult();
+  openMenu();
+};
 // "What next" on the result card (next-step.js): a line under the fault count saying what to do and why,
 // and the button in the footer that starts it. null (a free drive, an eyesight fail) hides both.
 let nextAct = null;
@@ -880,7 +842,7 @@ function addNumberPlates(c, text) {
     c.model.body.add(pl);
   }
 }
-/** your registration: made up once, then yours to change on the phone */
+/** your registration: made up once, then yours to change in Settings */
 function myPlate() {
   if (!state.uk.plate) { state.uk.plate = randomPlate(); save(); }
   return state.uk.plate;
@@ -917,7 +879,7 @@ function rebuildLearner(w) {
   if (old && car === old) { c.pos.copy(old.pos); c.sync(0); car = c; }
   return c;
 }
-/** the phone's "Learning in" choice: every learner car already built changes gearbox (and badge) */
+/** the gearbox choice: every learner car already built changes gearbox (and badge) */
 function setLearnerTrans(t) {
   if (lesson && !(import.meta.env.DEV && window.__game?.autoQuiz)) { hud.toast('Finish (or stop) this lesson before you change gearbox', 2600); return; }
   state.uk.trans = t; save();
@@ -925,9 +887,9 @@ function setLearnerTrans(t) {
 }
 function setPlate(text) {
   const t = String(text || '').toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 8);
-  if (t.replace(/ /g, '').length < 2) { hud.toast('A plate needs at least two letters or numbers', 2400); return; }
-  if (lesson && !(import.meta.env.DEV && window.__game?.autoQuiz)) { hud.toast('Finish (or stop) this test before you change the plate', 2600); return; }
-  if (car?.id === 'learner' && car.speedKmh > 5) { hud.toast('Pull over and stop before you change the plate', 2400); return; }
+  if (t.replace(/ /g, '').length < 2) return 'A plate needs at least two letters or numbers.';
+  if (lesson && !(import.meta.env.DEV && window.__game?.autoQuiz)) return 'Finish or stop this test before changing the plate.';
+  if (car?.id === 'learner' && car.speedKmh > 5) return 'Pull over and stop before changing the plate.';
   state.uk.plate = t; save();
   for (const w of Object.values(worlds)) rebuildLearner(w);
   hud.toast(`Your plate is now ${t}`, 2400);
@@ -965,7 +927,7 @@ function speak(text) {
     const u = new SpeechSynthesisUtterance(text);
     if (voice) u.voice = voice;
     u.lang = 'en-GB';
-    u.rate = 1.02;
+    u.rate = 1.08;
     synth.speak(u);
   } catch { /* no speech: the text panel is enough */ }
 }
@@ -1254,13 +1216,12 @@ const guideHooks = {
   sfx: (k) => audio.sfx(k),
   theme: () => (state.theme === 'dark' ? 'dark' : 'light'),
 };
-/** ten road signs to name, from the phone (study at home; not marked) */
+/** ten road signs to name, from the main menu (study at home; not marked) */
 let signDrillActive = false;
 async function signDrill(n = 10) {
   if (signDrillActive) return;
   signDrillActive = true;
-  const returnMode = mode === 'phone' ? prevMode : mode;
-  if (mode === 'phone') { phone.show(false); hud.show(true); }
+  const returnMode = mode;
   mode = 'quiz'; // hold paused across the whole drill so the car never rolls between questions
   keys.clear();
   let right = 0, seen = 0;
@@ -1513,7 +1474,7 @@ async function startTest(centre = 'any', seed = null, kind = 'mock') {
   let whole = centre === 'whole' || centre.startsWith('whole:');
   if (whole && kind === 'real') { whole = false; centre = 'any'; }
   if (centre === 'any') centre = areas[Math.floor(Math.random() * areas.length)];
-  if (!whole && !areas.includes(centre)) { hud.toast("That test centre isn't in Driving City any more. Start a new test from the phone.", 4000); return; }
+  if (!whole && !areas.includes(centre)) { hud.toast("That test centre isn't in Driving City any more. Start a new test from the main menu.", 4000); return; }
   await ensureWorldData('city');
   const w = getWorld('city');
   if (whole) {
@@ -1602,7 +1563,6 @@ async function setUpLesson(id) {
   car = learner;
   mode = 'car';
   player.mesh.visible = false;
-  camMode = 0;
   eyeShot = null; // a cancelled or restarted lesson must not inherit the eyesight shot
   drive.indicator = null;
   for (const k in autoState) delete autoState[k];
@@ -1928,7 +1888,7 @@ function frame() {
 }
 
 function step(dt) {
-  if (mode === 'phone' || mode === 'result' || mode === 'quiz' || mode === 'guide' || controlsOpen || (launcher.open && launcherInGame)) return; // the phone (and modals, the controls card, in-game menu) pause the world
+  if (mode === 'result' || mode === 'quiz' || mode === 'guide' || controlsOpen || (launcher.open && launcherInGame)) return; // pause the world behind dialogs
   elapsed += dt;
   world.tick(elapsed);
   P.tick(dt);
@@ -2115,7 +2075,7 @@ await download('The game', () => loadAll(renderer, (p) => {
 player.mesh = buildPlayer(state.look);
 const houseHooks = {
   toast: (t, ms) => hud.toast(t, ms),
-  openPhone: (tab) => { if (mode !== 'phone') togglePhone(); phone.tab = tab; phone.render(); },
+  openMenu,
   quiz: (item) => quiz(item),
   sfx: (k) => audio.sfx(k),
 };
@@ -2164,7 +2124,7 @@ if (import.meta.env.DEV) {
     get world() { return world; }, get car() { return car; }, get mode() { return mode; },
     get paused() { return gamePaused; }, set paused(v) { gamePaused = !!v; },
     player, keys, camera, pipeline, renderer,
-    state, P, phone, audio, worlds, freeExam, togglePhone, interact, enterWorld, ensureWorldData, hud, startLesson, startTest, setLearnerTrans, goHome,
+    state, P, launcher, audio, worlds, freeExam, openMenu, interact, enterWorld, ensureWorldData, hud, startLesson, startTest, setLearnerTrans, goHome,
     get lesson() { return lesson; }, drive, autoDrive: false,
     async shot(name = 'live', w = 1280, h = 800) {
       const prev = renderer.getSize(new THREE.Vector2());
