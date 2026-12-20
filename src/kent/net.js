@@ -726,20 +726,25 @@ export class RoadNet {
       const a = way.pts[i], b = way.pts[i + 1];
       const [t, px, pz] = projSeg(a[0], a[1], b[0], b[1], x, z);
       const lat = hypot(x - px, z - pz);
+      const rb = way.rb ? this.roundabouts.get(way.rb) : null;
+      const rho = rb ? hypot(x - rb.x, z - rb.z) : 0;
+      const ringSpan = rb ? Math.max(way.halfW, rb.r - rb.island) : way.halfW;
+      const ringOff = rb ? Math.max(0, rb.island - rho, rho - rb.r) : null;
       const d = way.hasDeck ? this.deckAt(way, way.cum[i] + t * hypot(b[0] - a[0], b[1] - a[1])) : 0;
-      if (d > 0.05 && lat <= way.halfW + 4) {
+      if (d > 0.05 && (rb ? (ringOff <= 4 && lat <= ringSpan + 4) : (lat <= way.halfW + 4))) {
         raised = true;
-        if (curY != null && Math.abs(terrainY + d - curY) <= MAX_CLIMB && lat < gapLat) {
-          gapLat = lat; gapDeck = d;
+        const gLat = rb ? ringOff : lat;
+        if (curY != null && Math.abs(terrainY + d - curY) <= MAX_CLIMB && gLat < gapLat) {
+          gapLat = gLat; gapDeck = d;
         }
       }
-      if (lat > way.halfW + 1.5) continue;
+      if (rb ? (ringOff > 1.5 || lat > ringSpan + 2) : lat > way.halfW + 1.5) continue;
       // Never pull a ground-level vehicle up onto an overhead bridge or viaduct deck.
       // Only gate elevated decks (d > 0.05) so ground roads (d === 0) still work on frame 1 when prevY === 0 on a hill.
       if (curY != null && d > 0.05 && terrainY + d - curY > MAX_CLIMB) continue;
       // Inside a carriageway (lat <= halfW), vertical continuity must dominate so a car in Lane 1 or
       // Lane 3 of a 6 m flyover (lat 1.8-5.5 m) never snaps to a crossing road underneath (lat 0, dh 6 m).
-      const excess = Math.max(0, lat - way.halfW);
+      const excess = rb ? ringOff : Math.max(0, lat - way.halfW);
       const score = excess * 4 + lat * 0.08 + (curY == null ? 0 : 2.5 * Math.abs(terrainY + d - curY));
       if (score < bestScore) { bestScore = score; best = d; }
     }
@@ -779,10 +784,15 @@ export class RoadNet {
       const a = way.pts[i], b = way.pts[i + 1];
       const [t, px, pz] = projSeg(a[0], a[1], b[0], b[1], x, z);
       const dc = hypot(x - px, z - pz);
-      if (dc > way.halfW + G) continue;
+      const rb = way.rb ? this.roundabouts.get(way.rb) : null;
+      const rho = rb ? hypot(x - rb.x, z - rb.z) : 0;
+      const ringSpan = rb ? Math.max(way.halfW, rb.r - rb.island) : way.halfW;
+      const ringOff = rb ? Math.max(0, rb.island - rho, rho - rb.r) : null;
+      if (rb ? (ringOff > G || dc > ringSpan + G) : dc > way.halfW + G) continue;
+      const edgeOff = rb ? ringOff : Math.max(0, dc - way.halfW);
       const e = best.get(way);
-      if (!e) best.set(way, [dc, way.cum[i] + t * hypot(b[0] - a[0], b[1] - a[1])]);
-      else if (dc < e[0]) { e[0] = dc; e[1] = way.cum[i] + t * hypot(b[0] - a[0], b[1] - a[1]); }
+      if (!e) best.set(way, [dc, way.cum[i] + t * hypot(b[0] - a[0], b[1] - a[1]), 0, edgeOff]);
+      else if (dc < e[0]) { e[0] = dc; e[1] = way.cum[i] + t * hypot(b[0] - a[0], b[1] - a[1]); e[3] = edgeOff; }
     }
     // the level is that of the nearest centre line within HB of ref, so that two roads asking about the same point get the same answer
     let level = ref, nearest = Infinity;
@@ -794,7 +804,7 @@ export class RoadNet {
     for (const [way, e] of best) {
       const dh = Math.abs(e[2] - level);
       if (dh >= HB) continue;
-      const k = 1 - Math.max(0, e[0] - way.halfW) / G, u = Math.max(0, (dh - HF) / (HB - HF)), w = (k * k * (1 - u * u * (3 - 2 * u))) / (e[0] * e[0] + E2);
+      const k = 1 - e[3] / G, u = Math.max(0, (dh - HF) / (HB - HF)), w = (k * k * (1 - u * u * (3 - 2 * u))) / (e[0] * e[0] + E2);
       sw += w; sh += w * e[2];
     }
     return sw > 0 ? sh / sw : ref;

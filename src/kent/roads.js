@@ -2060,7 +2060,15 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
     const ax = Math.sin(c.yaw), az = Math.cos(c.yaw), reach = c.w / 2 + 0.3;
     for (let t = -c.d / 2; t <= c.d / 2 + 1e-6; t += Math.min(2, c.d / 2 || 1)) {
       const x = c.cx + ax * t, z = c.cz + az * t;
-      if (segsNear(x, z, reach, (w, i) => !c.src.includes(w.id) && nearSeg(w, i, x, z, descOf(view, w).hw + c.w / 2 + 0.3))) return true;
+      const cDeck = c.minY != null ? c.minY - (groundY ? groundY(x, z) : 0) : null;
+      if (segsNear(x, z, reach, (w, i) => {
+        if (c.src.includes(w.id) || !nearSeg(w, i, x, z, descOf(view, w).hw + c.w / 2 + 0.3)) return false;
+        if (cDeck != null) {
+          const wDeck = w.hasDeck || w.deckH ? view.net.deckAt(w, view.net.sAlong(w, x, z)) : 0;
+          if (Math.abs(cDeck - wDeck) > 2.2) return false; // vertically separated (bridge passing over/under w)
+        }
+        return true;
+      })) return true;
     }
     return false;
   };
@@ -2537,11 +2545,11 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       quad(b0, b1, b1t, b0t, dx / L, 0, dz / L);
       // and the car hits it at deck level (never blocking traffic passing underneath, or intruding into a same-level lane at a ramp/roundabout flare)
       if (L < 0.5) continue;
-      const pcx = (x1 + x2) / 2 + nx * (PARAPET_T * 0.5 + 0.55), pcz = (z1 + z2) / 2 + nz * (PARAPET_T * 0.5 + 0.55);
+      const pcx = (x1 + x2) / 2 + nx * (PARAPET_T * 0.5), pcz = (z1 + z2) / 2 + nz * (PARAPET_T * 0.5);
       const onSameLevelLane = (x, z, yRef) => {
         for (const w of cell.ways) {
           if (!w.pts) continue;
-          const q = descOf(view, w), lim = q.hw + 0.65;
+          const q = descOf(view, w), lim = Math.max(0.5, q.hw - 0.25);
           for (let i = 0; i < w.pts.length - 1; i++) {
             const [ax, az] = w.pts[i], [bx, bz] = w.pts[i + 1];
             if (x < Math.min(ax, bx) - lim || x > Math.max(ax, bx) + lim || z < Math.min(az, bz) - lim || z > Math.max(az, bz) + lim) continue;
@@ -2554,7 +2562,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
         }
         for (const rb of cell.rbs || []) {
           const d = Math.hypot(x - rb.x, z - rb.z);
-          if (d < (rb.r || 15) + 1.0 && d > Math.max(0, (rb.island || 4) - 1.0)) {
+          if (d < (rb.r || 15) - 0.25 && d > Math.max(0, (rb.island || 4) + 0.25)) {
             const rws = (rb.ringWays || []).map((id) => view.ways.get(id)).filter(Boolean);
             const rbDeck = rws.length ? Math.max(...rws.map((rw) => (rw.hasDeck || rw.deckH ? view.net.deckAt(rw, view.net.sAlong(rw, x, z)) : 0))) : 0;
             if (Math.abs(rbDeck - yRef) < 2.2) return true;
@@ -2564,7 +2572,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       };
       const g0 = groundY ? groundY(pcx, pcz) : 0;
       const c = { cx: pcx, cz: pcz, w: PARAPET_T, d: L, yaw: Math.atan2(dx, dz), carOnly: true, minY: g0 + my, maxY: g0 + my + h };
-      if (!wayBelow(c.cx, c.cz, my) && !onSameLevelLane(c.cx, c.cz, my)) colliders.push(c);
+      if (!onSameLevelLane(c.cx, c.cz, my)) colliders.push(c);
     }
   }
 

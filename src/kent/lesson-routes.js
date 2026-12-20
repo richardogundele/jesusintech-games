@@ -28,7 +28,19 @@ export const CENTRES = {
  */
 export const KENT_AREAS = { kent: 'herne', canterbury: 'canterbury' };
 /** the test centre for a key: Kent's two by name, anything else (a city region's auto pool) the region's one */
-export function centreOf(net, key) { const c = CENTRES[key]; return (c && net.testCentres.find((t) => c.match.test(t.name))) || net.testCentres[0]; }
+export function centreOf(net, key) {
+  const c = CENTRES[key];
+  if (c) {
+    const hit = net.testCentres.find((t) => c.match.test(t.name));
+    if (hit) return hit;
+  }
+  if (key) {
+    const k = String(key).toLowerCase();
+    const byArea = net.testCentres.find((t) => (t.area || '').toLowerCase() === k || (t.name || '').toLowerCase().includes(k));
+    if (byArea) return byArea;
+  }
+  return net.testCentres[0];
+}
 
 /**
  * The test centre as scenery.js builds it: a 26 x 12 m brick box with its long side along the
@@ -90,7 +102,7 @@ export function outerWays(net) {
 export function buildKentRoute(net, spec, { rnd = Math.random, legs = null } = {}) {
   // the test's one manoeuvre: a bay park at the end, or the pull up on the right and an ordinary pull-up
   if (spec.manoeuvre === 'either') spec = rnd() < 0.5 ? { ...spec, manoeuvre: 'baypark', pullRight: false } : { ...spec, manoeuvre: 'pullright', end: 'pullup', to: spec.pullUpAt, pullRight: true };
-  const tc = centreOf(net, spec.centre || 'herne');
+  const tc = spec.tc || centreOf(net, spec.centre || 'herne');
   const layout = testCentreLayout(net, tc);
   let to = spec.to;
   if ((spec.end === 'baypark' || spec.end === 'course' || spec.byCentre) && layout.lot) {

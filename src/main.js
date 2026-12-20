@@ -205,6 +205,7 @@ function toggleControls() {
 // Esc pauses: the frame loop stops stepping the world while gamePaused is set (it still
 // renders, so you see the frozen scene behind the overlay)
 function togglePause() {
+  if (lessonStarting) return;
   if (!gamePaused && (controlsOpen || launcher.open || !(mode === 'car' || mode === 'foot'))) return; // you can only pause while driving or on foot
   gamePaused = !gamePaused;
   if (gamePaused) keys.clear();
@@ -218,6 +219,7 @@ document.getElementById('pause-menu')?.addEventListener('click', () => {
   openMenu();
 });
 function openMenu(view = 'home') {
+  if (lessonStarting) return;
   if (mode !== 'foot' && mode !== 'car') return;
   keys.clear();
   launcherInGame = true;
@@ -377,6 +379,7 @@ window.addEventListener('keydown', (e) => {
     return; // let text fields, selects and tabs handle their native keys
   }
   if (e.target?.tagName === 'INPUT') return;
+  if (lessonStarting && mode !== 'quiz') return;
   if (e.code === 'Tab') {
     if (mode === 'result' && trapModalTab(e, $('result'))) return;
     if (controlsOpen && trapModalTab(e, $('controls'))) return;
@@ -443,7 +446,7 @@ window.addEventListener('blur', () => keys.clear());
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) return;
   keys.clear();
-  if (!gamePaused && !controlsOpen && !launcher.open && !faultsOpen && (mode === 'car' || mode === 'foot')) {
+  if (!gamePaused && !controlsOpen && !launcher.open && !faultsOpen && !lessonStarting && (mode === 'car' || mode === 'foot')) {
     togglePause();
   }
 });
@@ -498,6 +501,7 @@ function currentPrompt() {
 }
 
 function interact() {
+  if (lessonStarting) return;
   const it = activeInteraction();
   if (it && (mode !== 'car' || car.speedKmh < 40)) {
     if (car) car.park();
@@ -1523,6 +1527,7 @@ async function goCity(id) {
 // come back on in that gap and sit over the eyesight check
 let lessonStarting = false;
 async function startLesson(id) {
+  if (lessonStarting) return;
   lessonStarting = true;
   try { return await setUpLesson(id); } finally { lessonStarting = false; }
 }
@@ -1673,7 +1678,7 @@ async function setUpLesson(id) {
   lesson = new LessonRun(world, def, lessonHooks);
   pre.forEach((cat) => lesson.fault('minor', cat));
   const st = lesson.route.start;
-  car.pos.set(st.x, 0, st.z);
+  car.pos.set(st.x, world.heightAt ? world.heightAt(st.x, st.z) : 0, st.z);
   car.heading = st.heading;
   car.park();
   car.prepare({ engineOn: !def.engineOff, parkingBrake: true }); // handbrake on, out of gear (the clutch lessons start with the engine off)
@@ -1895,8 +1900,8 @@ function step(dt) {
   updateSoundscape();
   if (lesson && mode !== 'car') lesson.cancel('Lesson stopped: you got out of the car');
   if (mode !== 'car') { drive.indicator = null; hud.indicators(false); hud.mirror(false); hud.limit(null); }
-  const obstacle = mode === 'car' ? { x: car.pos.x, z: car.pos.z, r: car.model.radius * 0.6, heading: car.heading, L: car.model.length, W: car.model.width, indicator: drive.indicator }
-    : mode === 'foot' ? { x: player.pos.x, z: player.pos.z, r: 0.5 } : null;
+  const obstacle = mode === 'car' ? { x: car.pos.x, z: car.pos.z, y: car.pos.y, r: car.model.radius * 0.6, heading: car.heading, L: car.model.length, W: car.model.width, indicator: drive.indicator }
+    : mode === 'foot' ? { x: player.pos.x, z: player.pos.z, y: player.pos.y, r: 0.5 } : null;
   world.traffic?.update(dt, obstacle, camera.position);
   world.player = obstacle;
   const input = readInput();

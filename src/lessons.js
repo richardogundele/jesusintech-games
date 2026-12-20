@@ -658,8 +658,10 @@ export class LessonRun {
       const sp = end.space, fx = Math.sin(sp.yaw), fz = Math.cos(sp.yaw), dx = car.pos.x - sp.x, dz = car.pos.z - sp.z;
       inSpaceArea = Math.abs(dx * fx + dz * fz) < sp.len / 2 + 0.6 && Math.abs(dx * fz - dz * fx) < 1.3;
     }
-    const nearBay = end.kind === 'baypark' && end.reverse && end.bay && Math.hypot(car.pos.x - end.bay.x, car.pos.z - end.bay.z) < 3;
-    const nearEnd = end.kind === 'baypark' ? parkPhase && (end.reverse ? s > end.revS + 2 && nearBay : s > end.s - 25)
+    const kentBays = this.kent && end.kind === 'baypark' ? (this.route.layout?.bays?.length ? this.route.layout.bays : (end.bay ? [end.bay] : [])) : null;
+    const inLotArea = this.kent ? (parkPhase || !!this.route.layout?.inLot?.(car.pos.x, car.pos.z)) : parkPhase;
+    const nearAnyBay = kentBays ? kentBays.some((b) => Math.hypot(car.pos.x - b.x, car.pos.z - b.z) < 2.2) : false;
+    const nearEnd = end.kind === 'baypark' ? (this.kent ? (inLotArea && nearAnyBay) : (parkPhase && s > end.s - 25))
       : end.kind === 'parallel' ? inSpaceArea
       : ((end.said && s > end.s - 105) || s > end.s - 55) && this.dist < 10;
     if (nearEnd && (!this.estop || this.estop.state !== 'braking')) {
@@ -1401,11 +1403,13 @@ export class LessonRun {
     if (!end.marked) {
       end.marked = true;
       if (end.kind === 'baypark') {
-        const inBay = this.kent ? this.inKentBay(car, end.bay)
+        const bays = this.kent ? (this.route.layout?.bays?.length ? this.route.layout.bays : (end.bay ? [end.bay] : [])) : null;
+        const matchedBay = this.kent ? bays.find((b) => this.inKentBay(car, b)) : null;
+        const inBay = this.kent ? !!matchedBay
           : BAYS.some((b) => Math.abs(car.pos.x - b.x) < 0.55 && Math.abs(car.pos.z - b.z) < 0.9) && Math.abs(Math.cos(car.heading)) > 0.96;
         if (!inBay) this.fault('serious', 'Manoeuvres: bay park accuracy (not inside the bay)');
         // reversed in: it has to be facing out (the bay's heading is nose in)
-        else if (end.reverse && Math.cos(car.heading - end.bay.heading) > -0.9) this.fault('serious', 'Manoeuvres: reverse park (not reversed in: facing into the bay)');
+        else if (end.reverse && Math.cos(car.heading - matchedBay.heading) > -0.9) this.fault('serious', 'Manoeuvres: reverse park (not reversed in: facing into the bay)');
         if (this.dirChanges > 2) this.fault('minor', 'Manoeuvres: control (too many shunts)');
       } else if (end.kind === 'parallel') {
         // inside the lines: along the space with room at each end, within half a metre of its

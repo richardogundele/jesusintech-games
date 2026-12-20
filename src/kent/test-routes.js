@@ -306,9 +306,19 @@ export function signsStretch(net, route, sMin, sMax, home = null) {
     if (names.length && (!best || run.list.length > best.list.length)) best = { names: run.names.slice(), list: run.list.slice() };
   }
   if (!best) return null;
-  const s0 = Math.max(sMin, best.list[0].entryS - 260), s1 = Math.min(sMax, best.list[best.list.length - 1].exitS + 600);
+  const firstRb = best.list[0], lastRb = best.list[best.list.length - 1];
+  const inBest = new Set(best.list);
+  const dirEvents = route.events.filter((e) => (e.kind === 'turn' || e.kind === 'emerge' || e.kind === 'mini' || (e.kind === 'rb' && !inBest.has(e))));
+  let s0 = Math.max(sMin, firstRb.entryS - 260);
+  let s1 = Math.min(sMax, lastRb.exitS + 600);
+  for (const e of dirEvents) {
+    const eEnd = e.exitS ?? e.s;
+    const eStart = e.sayS ?? (e.entryS ?? e.s) - 90;
+    if (eEnd < firstRb.entryS) s0 = Math.max(s0, eEnd + 15);
+    else if ((e.entryS ?? e.s) > lastRb.exitS) s1 = Math.min(s1, eStart);
+  }
   const target = best.names.find((n) => n !== home) || best.names[0]; // "the signs for Beltinge", not for the town you're already in
-  return s1 - s0 > 700 ? { target, s0, s1, rbs: best.list.length } : null;
+  return s1 - s0 > 450 ? { target, s0, s1, rbs: best.list.length } : null;
 }
 
 
@@ -455,7 +465,7 @@ export function generateTest(net, centreKey, seed, opts = {}) {
     const parts = tourOrder([...(main ? [main] : []), ...(ring && ring !== main ? [ring] : []), ...chosen, ...(home ? [home] : [])].map((part) => ({ part, vias: partVias(part, rnd) })), sense);
     const used = parts.map((c) => c.part.key);
     const vias = [...pool.first, ...parts.flatMap((c) => c.vias), ...(pool.last || [])].filter((v, i, a) => v !== a[i - 1]);
-    const spec = { centre: centreKey, start: pool.start, vias, stops, angled: true, noUturn: true, avoid: P.avoid, ...(man === 'baypark' ? { end: 'baypark', bayFrom: 38 } : { to: pool.pullUpAt, pullRight: true }) };
+    const spec = { centre: centreKey, tc: pool.tc || layout.tc, start: pool.start, vias, stops, angled: true, noUturn: true, avoid: P.avoid, ...(man === 'baypark' ? { end: 'baypark', bayFrom: 38 } : { to: pool.pullUpAt, pullRight: true }) };
     cur = { spec, parts, man, stops };
     // cheap first: a quick guess at the minutes says too short or too long before the lane path is built
     // (ending where buildKentRoute will: short of the car park entrance for the bay park)
@@ -504,7 +514,7 @@ export function generateTest(net, centreKey, seed, opts = {}) {
     const s0 = firstStop.s + 5, s1 = Math.max(s0 + 1500, route.length * 0.8);
     // DVSA uses traffic signs on roughly one test in five; where the route has no signed stretch, the sat nav
     const signs = rnd() < (opts.signsRate ?? 0.3) ? signsStretch(net, route, s0, s1, pool.name) : null;
-    const indep = signs ? { mode: 'signs', target: signs.target, s0, s1: signs.s1 } : { mode: 'satnav', s0, s1 };
+    const indep = signs ? { mode: 'signs', target: signs.target, s0: signs.s0, s1: signs.s1 } : { mode: 'satnav', s0, s1 };
     return { spec, route, meta: { seed, timeK: pool.timeK, wholeCity: !!pool.wholeCity, lastVias: (pool.last || []).length, centre: centreKey, centreName: pool.name, world: pool.world || 'kent', stretches: parts.map((c) => c.part.name), manoeuvre: man, stops, indep, minutes: +mins.toFixed(1), attempts: attempt + 1, length: Math.round(route.length) } };
   }
 }

@@ -164,10 +164,15 @@ export class KentTraffic {
       me.revT = v > 0.3 && obstacle.heading != null && vx * Math.sin(obstacle.heading) + vz * Math.cos(obstacle.heading) < 0 ? 0 : (me.revT ?? 99) + dt;
     } else if (!obstacle) me.v = 0;
     me.x = obstacle ? obstacle.x : null; me.z = obstacle ? obstacle.z : null;
+    if (obstacle && obstacle.y != null) {
+      const terr = this.groundY ? this.groundY(obstacle.x, obstacle.z, null) : 0;
+      me.deck = Math.max(0, obstacle.y - terr);
+    } else me.deck = 0;
     me.ind = obstacle?.indicator ?? null; // what the player is signalling (read on a roundabout: leaving at the next exit)
     if (obstacle?.L) { me.L = obstacle.L; me.W = obstacle.W; me.hx = Math.sin(obstacle.heading); me.hz = Math.cos(obstacle.heading); }
     if (dt > 0) {
       this.#peds(dt);
+      for (let i = 0; i < this.cars.length; i++) this.cars[i].deck = this.#carDeck(this.cars[i]);
       for (let i = 0; i < this.cars.length; i++) this.cars[i].want = this.#plan(this.cars[i], obstacle);
       for (let i = 0; i < this.cars.length; i++) this.#move(this.cars[i], dt);
     }
@@ -345,7 +350,7 @@ export class KentTraffic {
       if (out && !out.drop) { out.drop = true; this.stats.squeezed = (this.stats.squeezed || 0) + 1; }
     }
     for (let b = 0; b < cars.length && !(A.ghost > 0); b++) {
-      const B = cars[b]; if (B === A) continue;
+      const B = cars[b]; if (B === A || Math.abs((A.deck || 0) - (B.deck || 0)) > 2.5) continue;
       const dx = B.x - A.x, dz = B.z - A.z, d2 = dx * dx + dz * dz;
       if (d2 > reach) continue;
       if (dx * A.fx + dz * A.fz < -3) continue; // behind me: it's their job to look
@@ -431,7 +436,7 @@ export class KentTraffic {
       if (near) nudge = Math.max(nudge, NUDGE);
     }
     // the player, and anyone walking on the carriageway
-    if (obstacle && !(A.ghost > 0)) {
+    if (obstacle && !(A.ghost > 0) && Math.abs((A.deck || 0) - (this.me.deck || 0)) <= 2.5) {
       const dx = obstacle.x - A.x, dz = obstacle.z - A.z, d2 = dx * dx + dz * dz;
       if (d2 < reach) {
         // the player's car as its box when main.js says which way it faces (a circle is too fat side-on)
@@ -627,7 +632,7 @@ export class KentTraffic {
       if (byMe && gMe < 8 && v < 0.3 && A.stopT > 25 && me.v < 0.3 && !A.held && obstacle.heading != null && (A.fx * Math.sin(obstacle.heading) + A.fz * Math.cos(obstacle.heading) < 0.5 || behindMe > -((obstacle.L || 4.2) / 2 + A.L / 2 - 1))) { if ((this.#unseen(A) || A.stopT > 40) && !A.drop) { A.drop = true; this.stats.squeezed = (this.stats.squeezed || 0) + 1; this.stats.squeezedMe = (this.stats.squeezedMe || 0) + 1; } } // (stuck behind the player with no way past: taken away out of sight, not driven through it)
     }
     for (let p = 0; p < this.peds.length; p++) {
-      const q = this.peds[p]; if (!q.inRoad) continue;
+      const q = this.peds[p]; if (!q.inRoad || Math.abs((A.deck || 0) - this.#pedDeck(q)) > 2.5) continue;
       const dx = q.x - A.x, dz = q.z - A.z, d2 = dx * dx + dz * dz;
       if (d2 > reach) continue;
       const arc = this.#onPath(A, q.x, q.z, 1, 0, 0.4, 0.4, 0.4, Math.sqrt(d2), s + look + 3);
@@ -641,11 +646,21 @@ export class KentTraffic {
     return want;
   }
 
+  /** interpolated deck height along a car's path at its current s */
+  #carDeck(A) {
+    if (!A.pdeck || A.n <= 1) return 0;
+    const i0 = Math.max(0, Math.min(A.n - 2, A.idx)), i1 = i0 + 1;
+    const span = A.ps[i1] - A.ps[i0];
+    const f = span > 1e-5 ? Math.max(0, Math.min(1, (A.s - A.ps[i0]) / span)) : 0;
+    return A.pdeck[i0] + (A.pdeck[i1] - A.pdeck[i0]) * f;
+  }
+  #pedDeck(p) { return p.way?.hasDeck ? this.net.deckAt(p.way, p.s) : 0; }
   /** position and heading from s: on the polyline, facing a pursuit point just ahead, eased kerbwards */
   #pose(A, dt) {
     const n = A.n, ps = A.ps, px = A.px, pz = A.pz, i = A.idx;
     const L = ps[i + 1] - ps[i], t = L > 0 ? Math.min(1, (A.s - ps[i]) / L) : 0;
     A.x = px[i] + (px[i + 1] - px[i]) * t; A.z = pz[i] + (pz[i + 1] - pz[i]) * t;
+    A.deck = this.#carDeck(A);
     // the pursuit point is close (1.5 m + 0.1 s): the body follows the bend instead of snapping round
     // at the points, and a longer look would swing the nose across the next lane on tight bends
     const target = A.s + 1.5 + 0.1 * A.v;
@@ -664,7 +679,7 @@ export class KentTraffic {
     const cars = this.cars;
     for (let b = 0; b < cars.length; b++) {
       const B = cars[b];
-      if (B === A || Math.abs(B.x - A.x) > 7 || Math.abs(B.z - A.z) > 7) continue;
+      if (B === A || Math.abs((A.deck || 0) - (B.deck || 0)) > 2.5 || Math.abs(B.x - A.x) > 7 || Math.abs(B.z - A.z) > 7) continue;
       const next = boxDepth(A.x, A.z, A.fx, A.fz, A.L, A.W, B);
       if (next > 0 && (any || next > boxDepth(ox, oz, ofx, ofz, A.L, A.W, B) + 1e-4)) return B.id;
     }
@@ -673,7 +688,7 @@ export class KentTraffic {
   /** is A's box touching the player's car? */
   #overPlayer(A) {
     const me = this.me;
-    if (me.x == null || !me.L || Math.abs(me.x - A.x) > 7 || Math.abs(me.z - A.z) > 7) return false;
+    if (me.x == null || !me.L || Math.abs((A.deck || 0) - (me.deck || 0)) > 2.5 || Math.abs(me.x - A.x) > 7 || Math.abs(me.z - A.z) > 7) return false;
     return boxDepth(A.x, A.z, A.fx, A.fz, A.L, A.W, { x: me.x, z: me.z, fx: me.hx, fz: me.hz, L: me.L, W: me.W }) > 0;
   }
   /** can A drive the next 10 m of its path without its box touching B's box where B stands? */
@@ -736,6 +751,7 @@ export class KentTraffic {
       const ex = ax - B.x, ez = az - B.z;
       if (ex * ex + ez * ez > (DB + 4) * (DB + 4)) continue;
       for (let j = B.idx + 1; j < m && B.ps[j] - B.s <= DB; j += 2) {
+        if (A.pdeck && B.pdeck && Math.abs(A.pdeck[i] - B.pdeck[j]) > 2.5) continue;
         const dx = B.px[j] - ax, dz = B.pz[j] - az;
         if (dx * dx + dz * dz >= R2) continue;
         const dA = A.ps[i] - A.s, dB = B.ps[j] - B.s;
@@ -931,9 +947,9 @@ export class KentTraffic {
       if (lat > 4.5 || al < dFrom - 6) return false;
       return al < dTo + 8 ? v >= QUEUE_V : (al - dTo) / v < mine;
     };
-    for (const B of this.cars) if (B !== A && test(B.x, B.z, B.fx, B.fz, B.v)) return true;
+    for (const B of this.cars) if (B !== A && Math.abs((A.deck || 0) - (B.deck || 0)) <= 2.5 && test(B.x, B.z, B.fx, B.fz, B.v)) return true;
     const me = this.me;
-    if (obstacle && me.x != null && me.hx != null && test(me.x, me.z, me.hx, me.hz, me.v)) return true;
+    if (obstacle && me.x != null && me.hx != null && Math.abs((A.deck || 0) - (me.deck || 0)) <= 2.5 && test(me.x, me.z, me.hx, me.hz, me.v)) return true;
     return false;
   }
   /** the car ahead (last frame's) is inside the junction d m ahead, or not far enough past it for me to clear the box (`across`: the junction's own length, round a ring) */
@@ -958,7 +974,7 @@ export class KentTraffic {
     const cars = this.cars, r2 = r * r * k * k;
     for (let b = 0; b < cars.length; b++) {
       const B = cars[b];
-      if (B === A || B.minorNode === nodeId || B.minorNode2 === nodeId) continue; // itself giving way here, at this node or at the one its own line answers for
+      if (B === A || B.minorNode === nodeId || B.minorNode2 === nodeId || Math.abs((A.deck || 0) - (B.deck || 0)) > 2.5) continue; // itself giving way here, at this node or at the one its own line answers for
       if (B.v < 0.3 && this.#waitsOn(B, A)) continue; // it's waiting for me to get my nose out of its way, or queued behind someone who is
       if (yaw != null && B.fx * ox + B.fz * oz > -0.5) continue; // not oncoming
       if (atLights && B.held && B.ev[B.evI]?.kind === 'lights') continue; // standing at its own red light
@@ -980,7 +996,7 @@ export class KentTraffic {
     }
     // the player coming along the main road (not behind me on my own road, nor waiting at this junction)
     const me = this.me;
-    if (me.x != null && me.v > 1.5 && A.fx * me.fx + A.fz * me.fz < 0.7 && (yaw == null || me.fx * ox + me.fz * oz <= -0.5)) {
+    if (me.x != null && me.v > 1.5 && Math.abs((A.deck || 0) - (me.deck || 0)) <= 2.5 && A.fx * me.fx + A.fz * me.fz < 0.7 && (yaw == null || me.fx * ox + me.fz * oz <= -0.5)) {
       const dx = nx - me.x, dz = nz - me.z, d2 = dx * dx + dz * dz, rr = me.v * 5.5;
       if ((d2 <= r * r || d2 <= rr * rr) && dx * me.fx + dz * me.fz > -2) { A.busyBy = 'me'; return true; }
     }
@@ -1092,11 +1108,11 @@ export class KentTraffic {
       const near = len(p.x - cam.x, p.z - cam.z) < PED_HIDE;
       m.visible = near;
       if (!near) continue;
-      const out = this.#pushOut(p.x, p.z), px = out ? out.x : p.x, pz = out ? out.z : p.z;
+      const deckY = this.#pedDeck(p);
+      const out = this.#pushOut(p.x, p.z, 0.42, deckY), px = out ? out.x : p.x, pz = out ? out.z : p.z;
       // Compute exact surface height directly from terrain + this pedestrian's own road deck
       // (feeding m.position.y + Y_PAVE back into deckNear ratcheted pavement pedestrians into the sky)
       const baseY = this.groundY ? this.groundY(px, pz, null) : 0;
-      const deckY = p.way?.hasDeck ? this.net.deckAt(p.way, p.s) : 0;
       m.position.set(px, baseY + deckY + (p.inRoad ? 0.02 : Y_PAVE), pz);
       m.rotation.y = p.heading;
       m.userData.animate?.(p.speed, dt);
@@ -1661,9 +1677,10 @@ export class KentTraffic {
    *  bodywork are they moved the shortest way out of it, so they walk around the car and along it
    *  rather than through it. Keeping the timing untouched matters: people's steps feed the same
    *  random stream as the traffic, so halting them would reshuffle every car on the map. */
-  #pushOut(x, z, pad = 0.42) {
+  #pushOut(x, z, pad = 0.42, deck = null) {
     const me = this.#meBox();
     if (!me || Math.abs(me.x - x) > 7 || Math.abs(me.z - z) > 7) return null;
+    if (deck != null && Math.abs(deck - (me.deck || 0)) > 2.5) return null;
     const dx = x - me.x, dz = z - me.z;
     const f = dx * me.hx + dz * me.hz, t = dx * me.hz - dz * me.hx; // along the car, across it
     const hl = me.L / 2 + pad, hw = me.W / 2 + pad;
