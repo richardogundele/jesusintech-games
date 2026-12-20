@@ -866,7 +866,18 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
     return null;
   };
   const FUEL_BOXES = [[0, 0, 17.4, 10.4], [0, -12, 11.4, 7.4]], SHOP_BOXES = [[0, 0, 44, 30]]; // as buildLandmarks draws them: canopy and kiosk; the stand-in store
-  for (const tc of data.testCentres || []) { clear(tc.x, tc.z, 32); addLm({ type: 'testCentre', x: tc.x, z: tc.z, name: tc.name }); }
+  for (const tc of data.testCentres || []) {
+    clear(tc.x, tc.z, 32);
+    const hit = nearestRoad(tc.x, tc.z, 120);
+    if (hit && hit.dist <= 30) {
+      const roadYaw = Math.atan2(hit.dir[0], hit.dir[1]), toRoad = [hit.px - tc.x, hit.pz - tc.z];
+      const c = Math.cos(roadYaw + Math.PI / 2), s = Math.sin(roadYaw + Math.PI / 2);
+      const nz = [s, c], sgn = Math.sign(nz[0] * toRoad[0] + nz[1] * toRoad[1]) || 1;
+      const back = 34 - hit.dist;
+      clear(tc.x - nz[0] * sgn * back, tc.z - nz[1] * sgn * back, 34);
+    }
+    addLm({ type: 'testCentre', x: tc.x, z: tc.z, name: tc.name });
+  }
   for (const lm of data.landmarks || []) {
     const name = lm.name || '', cat = lm.cat || lm.category || '';
     if (cat === 'cathedral') { clear(lm.x, lm.z, 110); addLm({ type: 'cathedral', x: lm.x, z: lm.z, name }); }
@@ -2212,14 +2223,16 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
         // brick box with its long side along the road, the sign facing it, bays in front.
         // The whole site (building, car park, bay lines) is planted at the ground height of its
         // centre: it is the first thing you see in every city, so it must not float or sink.
-        const ly = groundY ? groundY(lm.x, lm.z) : 0;
-        g.box(lm.x, ly, lm.z, 26, 4.2, 12, roadYaw + Math.PI / 2, brick);
-        g.box(lm.x, ly + 4.2, lm.z, 26.6, 0.3, 12.6, roadYaw + Math.PI / 2, dark);
-        cs.add(lm.x, lm.z, 26, 12, roadYaw + Math.PI / 2);
         const c = Math.cos(roadYaw + Math.PI / 2), s = Math.sin(roadYaw + Math.PI / 2);
         // which of the two long faces looks at the road
         const nz = [s, c], sgn = Math.sign(nz[0] * toRoad[0] + nz[1] * toRoad[1]) || 1;
-        const fx = lm.x + nz[0] * sgn * 6.05, fz = lm.z + nz[1] * sgn * 6.05;
+        const back = hit && hit.dist <= 30 ? 34 - hit.dist : 0;
+        const bx = lm.x - nz[0] * sgn * back, bz = lm.z - nz[1] * sgn * back;
+        const ly = groundY ? groundY(bx, bz) : 0;
+        g.box(bx, ly, bz, 26, 4.2, 12, roadYaw + Math.PI / 2, brick);
+        g.box(bx, ly + 4.2, bz, 26.6, 0.3, 12.6, roadYaw + Math.PI / 2, dark);
+        cs.add(bx, bz, 26, 12, roadYaw + Math.PI / 2);
+        const fx = bx + nz[0] * sgn * 6.05, fz = bz + nz[1] * sgn * 6.05;
         // Kent's two centres by name; a city region's centre is "Mill Hill (London)" etc.
         const city = /canterbury/i.test(lm.name) ? 'Canterbury' : /herne/i.test(lm.name) ? 'Herne Bay' : (lm.name || 'DVSA').replace(/\s*\(.*\)\s*$/, '');
         if (hasDOM) {
@@ -2229,12 +2242,12 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
           sign.geometry.userData.owned = true; sign.material.userData.owned = true;
           out.add(sign);
         }
-        if (hit && hit.dist > 30) {
+        if (hit && hit.dist + back > 30) {
           // a small car park between the building and the road, 12 bays facing the building
           // Paint on the land, draped over it like the roads: as one flat slab at the building's height
           // it was buried wherever the ground rose across its 40 x 20 m (at Herne Bay the whole aisle and
           // the road-side half were grass), and the bay parks and the parking practice drove over grass.
-          const lx = lm.x + nz[0] * sgn * 17.5, lz = lm.z + nz[1] * sgn * 17.5, yaw = roadYaw + Math.PI / 2;
+          const lx = bx + nz[0] * sgn * 17.5, lz = bz + nz[1] * sgn * 17.5, yaw = roadYaw + Math.PI / 2;
           const pk = new GB({ uv: false, color: true });
           const sheet = (cx, cz, w, d, y, col) => { const cs2 = Math.cos(yaw), sn = Math.sin(yaw), P = (ax, az) => [cx + ax * cs2 + az * sn, cz - ax * sn + az * cs2]; pk.cap([P(-w / 2, -d / 2), P(-w / 2, d / 2), P(w / 2, d / 2), P(w / 2, -d / 2)], y, col); };
           sheet(lx, lz, 40, 20, 0.02, new THREE.Color(0x55575a));

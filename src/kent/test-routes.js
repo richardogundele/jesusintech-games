@@ -88,7 +88,7 @@ const POOLS = {
   // Way, the Ten Perch Road roundabouts, Oxford Road, a way home round the Dover Road roundabout (the
   // careful driver can't go all the way round one)
   canterbury: {
-    name: 'Canterbury', start: CT_NW, timeK: 1.0, avoid: ['Upper Chantry Lane', 'Stanmore Court', 'Nunnery Fields', 'Oaten Hill', 4621741], first: [40], last: [1690], pullUpAt: { x: -800, z: 5068 }, bay: false, quick: [1.006, 0.027, 2.394], window: [14.3, 15.7],
+    name: 'Canterbury', start: CT_NW, timeK: 1.0, avoid: ['Upper Chantry Lane', 'Stanmore Court', 'Nunnery Fields', 'Oaten Hill', 4621741], first: [40], last: [1690], pullUpAt: { x: -800, z: 5068 }, bay: true, quick: [1.006, 0.027, 2.394], window: [14.3, 15.7],
     mains: {},
     // the way home: every route ends north-west bound on New Dover Road past 1690 (Ersham Road), so it
     // comes back from the south, never past the centre and round a turning circle
@@ -425,7 +425,7 @@ export function generateTest(net, centreKey, seed, opts = {}) {
   if (!pool) throw new Error(`no test centre ${centreKey}`);
   if (typeof centreKey !== 'string') centreKey = pool.key || 'auto';
   const rnd = seeded(seed * 7919 + 17);
-  const layout = testCentreLayout(net, pool.tc || centreOf(net, centreKey)), lot = !!layout.lot;
+  const layout = testCentreLayout(net, pool.endTc || pool.tc || centreOf(net, centreKey)), lot = !!layout.lot;
   const P = prepare(net, pool);
   const pickOne = (a) => a[Math.floor(rnd() * a.length)];
   const roadMains = P.mains.filter((m) => m.kind !== 'ring'), ringMains = P.mains.filter((m) => m.kind === 'ring');
@@ -461,15 +461,22 @@ export function generateTest(net, centreKey, seed, opts = {}) {
     while (chosen.length < k && queue.length) { const part = queue.splice(Math.floor(rnd() * queue.length), 1)[0]; if (!chosen.some((c) => c.area === part.area)) chosen.push(part); }
     const sense = rnd() < 0.5 ? 1 : -1;
     const man = pool.bay && lot && rnd() < 0.5 ? 'baypark' : 'pullright';
+    const useLot = lot && pool.bay !== false;
+    const bayOff = useLot ? (pool.bayFrom ?? -layout.parallel.D * 38) : null;
     const stops = rnd() < 0.5 ? 2 : 1;
     const parts = tourOrder([...(main ? [main] : []), ...(ring && ring !== main ? [ring] : []), ...chosen, ...(home ? [home] : [])].map((part) => ({ part, vias: partVias(part, rnd) })), sense);
     const used = parts.map((c) => c.part.key);
     const vias = [...pool.first, ...parts.flatMap((c) => c.vias), ...(pool.last || [])].filter((v, i, a) => v !== a[i - 1]);
-    const spec = { centre: centreKey, tc: pool.tc || layout.tc, start: pool.start, vias, stops, angled: true, noUturn: true, avoid: P.avoid, ...(man === 'baypark' ? { end: 'baypark', bayFrom: 38 } : { to: pool.pullUpAt, pullRight: true }) };
+    const spec = {
+      centre: centreKey, tc: pool.tc || layout.tc, ...(pool.endTc ? { endTc: pool.endTc } : {}),
+      start: pool.start, vias, stops, angled: true, noUturn: true, avoid: P.avoid,
+      ...(useLot ? { end: 'baypark', bayFrom: bayOff } : { to: pool.pullUpAt }),
+      ...(man === 'pullright' ? { pullRight: true } : {}),
+    };
     cur = { spec, parts, man, stops };
     // cheap first: a quick guess at the minutes says too short or too long before the lane path is built
     // (ending where buildKentRoute will: short of the car park entrance for the bay park)
-    const end = spec.to || layout.at(spec.bayFrom, layout.roadDist - 17.5);
+    const end = spec.to || layout.at(spec.bayFrom ?? 38, layout.roadDist - 17.5);
     let r0 = null;
     try { r0 = net.route({ x: spec.start.x, z: spec.start.z, maxD: 30 }, end, { via: vias, noUturn: true, avoid: P.avoid, legs, maxLeg }); } catch { r0 = null; }
     const quick = r0 ? quickMinutes(r0, pool.quick) * pool.timeK : null;

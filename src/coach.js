@@ -299,7 +299,7 @@ export class Coach {
     }
     if (target != null && o.steps.includes('speed') && s < line) items.push(`${s > line - 40 && mph <= target ? '✓' : '○'} ${target <= 7 ? 'Slow right down at the line' : `Under ${target} mph`}`);
     if (o.steps.includes('look') && s < line + 2) items.push(`○ ${e.kind === 'rb' || e.kind === 'mini' ? 'Look right, give way' : e.kind === 'zebra' ? 'Anyone at the crossing?' : e.kind === 'lights' ? 'Ready to stop on red' : 'Look right, left, right'}`);
-    if (e.kind === 'rb' && o.want !== 'left' && e.exit >= 2 && s > e.entryS) items.push(`${run.sig.some((x) => x.dir === 'left' && x.s >= e.signalLeftS - 6) ? '✓' : '○'} Signal left after the exit before ours`);
+    if (e.kind === 'rb' && o.want !== 'left' && e.exit >= 2 && s > e.entryS) items.push(`${run.sig.some((x) => x.dir === 'left' && x.s >= Math.max(e.entryS - 2, e.signalLeftS - 12)) ? '✓' : '○'} Signal left after the exit before ours`);
     run.coachText = items.join('   ');
   }
 

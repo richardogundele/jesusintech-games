@@ -55,9 +55,12 @@ export function testCentreLayout(net, tc) {
   const yaw = roadYaw + Math.PI / 2, c = Math.cos(yaw), s = Math.sin(yaw);
   const nz = [s, c], sgn = Math.sign(nz[0] * toRoad[0] + nz[1] * toRoad[1]) || 1;
   const n = [nz[0] * sgn, nz[1] * sgn], u = [c, -s];
-  const out = { tc, hit, u, n, yaw, roadDist: hit ? hit.dist : 0, lot: null, bays: [] };
-  if (hit && hit.dist > 30) {
-    const lx = tc.x + n[0] * 17.5, lz = tc.z + n[1] * 17.5;
+  const back = hit && hit.dist <= 30 ? 34 - hit.dist : 0;
+  const bx = tc.x - n[0] * back, bz = tc.z - n[1] * back;
+  const roadDist = hit ? hit.dist + back : 0;
+  const out = { tc, hit, u, n, yaw, roadDist, back, building: { x: bx, z: bz }, lot: null, bays: [] };
+  if (hit && roadDist > 30) {
+    const lx = bx + n[0] * 17.5, lz = bz + n[1] * 17.5;
     out.lot = { x: lx, z: lz, w: 40, d: 20 }; // w along u, d along n
     const head = Math.atan2(-n[0], -n[1]); // nose in, towards the building
     for (let i = 0; i < 11; i++) {
@@ -100,20 +103,38 @@ export function outerWays(net) {
  * 'stop' / 'pullright' events, and a 'baypark' end with the bay.
  */
 export function buildKentRoute(net, spec, { rnd = Math.random, legs = null } = {}) {
-  // the test's one manoeuvre: a bay park at the end, or the pull up on the right and an ordinary pull-up
-  if (spec.manoeuvre === 'either') spec = rnd() < 0.5 ? { ...spec, manoeuvre: 'baypark', pullRight: false } : { ...spec, manoeuvre: 'pullright', end: 'pullup', to: spec.pullUpAt, pullRight: true };
+  // every test, mock, practice and skill lesson finishes in the test centre car park
+  if (spec.manoeuvre === 'either') spec = rnd() < 0.5
+    ? { ...spec, manoeuvre: 'baypark', end: 'baypark', bayFrom: spec.bayFrom ?? 38, pullRight: false }
+    : { ...spec, manoeuvre: 'pullright', end: 'baypark', bayFrom: spec.bayFrom ?? 38, pullRight: true };
   const tc = spec.tc || centreOf(net, spec.centre || 'herne');
-  const layout = testCentreLayout(net, tc);
-  let to = spec.to;
-  if ((spec.end === 'baypark' || spec.end === 'course' || spec.byCentre) && layout.lot) {
-    // finish on the road short of the car park entrance, travelling with the car park on the left
-    // (byCentre: a lesson that ends with an ordinary pull-up there instead of going in)
-    const lane = layout.roadDist - 17.5; // road centreline n offset from the lot centre
-    to = layout.at(spec.bayFrom ?? 38, lane); // bayFrom: + is up the road on the side we come from
+  const layout = testCentreLayout(net, spec.endTc || tc);
+  let to = spec.to, bayOff = null, lane = 0;
+  const toLot = (spec.end === 'baypark' || spec.end === 'course' || spec.byCentre) && layout.lot;
+  if (toLot) {
+    // finish on the road short of the car park entrance (approaching toward it)
+    lane = layout.roadDist - 17.5; // road centreline n offset from the lot centre
+    bayOff = spec.bayFrom ?? (-layout.parallel.D * 38);
+    to = layout.at(bayOff, lane);
   }
-  const route = net.route({ x: spec.start.x, z: spec.start.z, maxD: 30, ...(spec.start.fx != null ? { fx: spec.start.fx, fz: spec.start.fz } : {}) }, to, { via: spec.vias || [], noUturn: !!spec.noUturn, avoid: [...(spec.avoid || []), ...outerWays(net)], legs }); // legs: test-routes.js remembers legs across its tries
+  const startArg = { x: spec.start.x, z: spec.start.z, maxD: 30, ...(spec.start.fx != null ? { fx: spec.start.fx, fz: spec.start.fz } : {}) };
+  const routeOpts = { via: spec.vias || [], noUturn: !!spec.noUturn, avoid: [...(spec.avoid || []), ...outerWays(net)], legs };
+  let route = net.route(startArg, to, routeOpts); // legs: test-routes.js remembers legs across its tries
   if (!route) throw new Error(`no route for ${spec.id || 'lesson'}`);
-  const lp = net.lanePath(route, { end: spec.end === 'baypark' || spec.end === 'parallel' || spec.end === 'course' ? 'pullup' : spec.end || 'pullup' });
+  let lp = net.lanePath(route, { end: spec.end === 'baypark' || spec.end === 'parallel' || spec.end === 'course' ? 'pullup' : spec.end || 'pullup' });
+  const duOf = (arr) => {
+    if (arr.length < 2) return 0;
+    const a = arr[Math.max(0, arr.length - 6)], b = arr[arr.length - 1];
+    return (b.x - a.x) * layout.u[0] + (b.z - a.z) * layout.u[1];
+  };
+  if (spec.end === 'baypark' && layout.lot && bayOff != null && bayOff * duOf(lp.pts) > 0) {
+    let r2 = null;
+    try { r2 = net.route(startArg, layout.at(-bayOff, lane), routeOpts); } catch { r2 = null; }
+    if (r2) {
+      const lp2 = net.lanePath(r2, { end: 'pullup' });
+      if ((-bayOff) * duOf(lp2.pts) < 0) { route = r2; lp = lp2; }
+    }
+  }
   const pts = lp.pts;
   let events = lp.events.filter((e) => e.kind !== 'pullup' || (spec.end !== 'baypark' && spec.end !== 'course'));
   fixLines(net, pts, events);
@@ -317,17 +338,26 @@ function addBayPark(out, layout, rnd, reverse = false) {
   // a bay well inside the car park (the eyesight car takes one near the end)
   const pick = layout.bays.filter((b) => b.o * dirU > -6 && b.o * dirU < 8);
   const bay = pick[Math.floor(rnd() * pick.length)] || layout.bays[5];
-  const entryU = -16 * dirU, aisleN = 3.2, bayN = -4;
+  let entryU = -16 * dirU;
+  const aisleN = 3.2, bayN = -4, turnDir = dirU === layout.parallel.D ? 'left' : 'right';
   // Forward: along the aisle and nose in. Reverse: along the aisle past the bay, a metre further
   // from the bays for room, stop, then back into it. The reversing leg is part of the path, marked
   // rev, so s still grows along it: the lesson tracks the car into the bay, the autopilot reverses
   // along it, and the end is the bay itself.
   const revStop = bay.o + 7.5 * dirU, revN = aisleN + 2.2; // stopped well out from the bays: a longer straight run back into one
+  let preEntry;
+  if (lastL.u * dirU > -18) {
+    entryU = Math.max(-16, Math.min(16, lastL.u + 6 * dirU));
+    preEntry = [[lastL.u, lane], [entryU + 2 * dirU, aisleN + 1.5]];
+  } else {
+    preEntry = [[lastL.u, lane], [entryU - 5 * dirU, lane], [entryU + 2 * dirU, aisleN + 1.5]];
+  }
   const corners = (reverse
-    ? [[lastL.u, lane], [entryU - 5 * dirU, lane], [entryU + 2 * dirU, aisleN + 1.5], [entryU + 6 * dirU, revN], [revStop, revN]]
-    : [[lastL.u, lane], [entryU - 5 * dirU, lane], [entryU + 2 * dirU, aisleN + 1.5], [entryU + 6 * dirU, aisleN], [bay.o - 5.8 * dirU, aisleN], [bay.o, aisleN - 5.6], [bay.o, bayN]]
+    ? [...preEntry, [entryU + 6 * dirU, revN], [revStop, revN]]
+    : [...preEntry, [entryU + 6 * dirU, aisleN], [bay.o - 5.8 * dirU, aisleN], [bay.o, aisleN - 5.6], [bay.o, bayN]]
   ).map(([uo, no]) => layout.at(uo, no));
-  const raw = roundCorners(corners, reverse ? [0, 4, 4, 3, 0] : [0, 4, 4, 3, 5.4, 0, 0]);
+  const radii = preEntry.length === 2 ? (reverse ? [0, 4, 3, 0] : [0, 4, 3, 5.4, 0, 0]) : (reverse ? [0, 4, 4, 3, 0] : [0, 4, 4, 3, 5.4, 0, 0]);
+  const raw = roundCorners(corners, radii);
   const s0 = last.s;
   let s = s0, prev = last;
   const meta = { way: last.way, lane: 1, rb: null, road: { lanes: 1, limit: 10, nsl: false, dual: false, rb: null } };
@@ -350,8 +380,8 @@ function addBayPark(out, layout, rnd, reverse = false) {
   pts.push(...tail);
   out.length = s;
   events.push(reverse
-    ? { kind: 'baypark', s, bay, reverse: true, revS, entryS: s0 + 6, text: 'At the end of the road, turn left into the test centre car park. Drive past a bay, stop, and reverse into it, please.' }
-    : { kind: 'baypark', s, bay, entryS: s0 + 6, text: 'At the end of the road, turn left into the test centre car park, and drive forward into a bay, please.' });
+    ? { kind: 'baypark', s, bay, dir: turnDir, reverse: true, revS, entryS: s0 + 6, text: `At the end of the road, turn ${turnDir} into the test centre car park. Drive past a bay, stop, and reverse into it, please.` }
+    : { kind: 'baypark', s, bay, dir: turnDir, entryS: s0 + 6, text: `At the end of the road, turn ${turnDir} into the test centre car park, and drive forward into a bay, please.` });
   out.bay = bay;
 }
 /**
@@ -520,6 +550,7 @@ export function shiftSpec(spec, [dx, dz]) {
 // Vias are graph node ids or points on two-way roads; shiftSpec moves them to Herne Bay's city offset.
 const HB_EAST  = { x: 3335, z: -4743.2 };                     // The Boulevard, eastbound kerb, outside the test centre
 const REC_NE   = { x: 3130, z: -4870, fx: 0.65, fz: -0.76 };  // Reculver Road straight, heading NE (quiet residential)
+const REC_SW   = { x: 3568, z: -5343, fx: -0.65, fz: 0.76 };  // Reculver Road straight, heading SW back toward Herne Bay TC
 const KINGS_J  = { x: 2005, z: -5435, fx: -0.95, fz: -0.3 };  // King's Road inside Herne Bay town (55 m to first junction)
 const KINGS_X  = { x: 2110, z: -5400, fx: -0.95, fz: -0.3 };  // King's Road just east of first zebra (100 m to first crossing)
 const RB_START = { x: 3320, z: -4746, fx: -1, fz: 0 };        // Approaching Margate Rd / Altira rings (56 m to first roundabout)
@@ -527,27 +558,23 @@ const EDD_APP  = { x: 2256, z: -4406 };                       // Approach to Edd
 const SEAV_MAN = { x: 3320, z: -5570, fx: 0.7, fz: 0.7 };     // Sea View Road residential straight -> pull up on right, emergency stop, bay park
 const CT_NW    = { x: -815, z: 5060 };                        // New Dover Road, north-west bound kerb, by the Canterbury centre
 export const KENT_ROUTES = {
-  // 1. Moving off and stopping: quiet Reculver Road straight — 3 pull-ups (1 angled start behind a parked car) + final pull-up, 0 roundabouts
-  moveoff: { centre: 'herne', start: REC_NE, vias: [1089], to: { x: 3920, z: -5560 }, stops: 3, angled: true },
-  // 2. Gearbox / controls: quiet straight Reculver Road (655 m, 0 roundabouts) — 2 guaranteed stops for drills + final pull-up
-  clutch: { centre: 'herne', start: REC_NE, vias: [], to: { x: 3568, z: -5343 }, stops: 2 },
-  autocontrols: { centre: 'herne', start: REC_NE, vias: [], to: { x: 3568, z: -5343 }, stops: 2 },
-  // Gears (manual): Reculver Road, Mickleburgh Hill, A299 link up to 40, Eddington rings (change down, block change), A299 at 70 in fifth, off at Margate Rd
-  gears: { centre: 'herne', start: HB_EAST, vias: [{ x: 3300, z: -4746 }, 1000, 1179, 466, 469, 1723], to: { x: 3420, z: -4743.5 } },
-  // 3. Junctions: starts RIGHT inside Herne Bay town grid (55 m to first junction) — 21 real turns, T-junctions, crossroads & mini roundabout
-  junctions: { centre: 'herne', start: KINGS_J, vias: [996, 997, 1000, 1274, 2612, 2613, 1179, 999, 2008, 1003, 1720, 4685, 1709], to: { x: 2048, z: -5650 } },
-  // 4. Roundabouts: starts 56 m before the first Margate Road ring -> Altira -> Eddington multi-lane rings -> Greenhill -> Sea Street (7 roundabouts)
-  roundabouts: { centre: 'herne', start: RB_START, vias: [4403, 121, 4066, 4214, 4217, 3300, 4224], to: { x: 975.9, z: -5500.1 } },
-  // 5. Crossings and lights: starts RIGHT on King's Road (100 m to Zebra #1) -> 5 zebras and 5 sets of crossing lights:
-  // King's Road and its two zebras, Station Road, the pelican, toucan and pelican on the way to the High Street, its
-  // lights and pelican, round by North Street and Prospect Hill, then west along Central Parade's three zebras.
-  // (It went up and down Station Road and the High Street to meet the same lights again, by turning round in the road
-  // three times: a U-turn in 14 m, called "follow the road round to the right", one of them into a car waiting at the lights.)
-  crossings: { centre: 'herne', start: KINGS_X, vias: [996, 1085, 1179, 999, 1003, 1719, 1710, 1720, 4015, 4683, 4848, 2453], to: { x: 1300, z: -5771 } },
-  // 6. Dual carriageways: starts right approaching Eddington Junction -> Eddington rings -> A299 slip road merge at 70 mph -> diverge at Margate Road -> Boulevard
-  dual: { centre: 'herne', start: EDD_APP, vias: [121, 466, 469, 1723], to: { x: 3420, z: -4743.5 } },
-  // 7. Emergency stop and manoeuvres: Sea View Rd (pull up on right & reverse 2 car lengths @160 m) -> Reculver Rd straight (Emergency stop!) -> Herne Bay test centre forward bay park (1.64 km total)
-  manoeuvres: { centre: 'herne', start: SEAV_MAN, vias: [1089, 4495], end: 'pullup', byCentre: true, bayFrom: 38, pullRight: true },
+  // 1. Moving off and stopping: quiet Reculver Road straight — 3 pull-ups (1 angled start behind a parked car), ending in the test centre car park
+  moveoff: { centre: 'herne', start: REC_NE, vias: [1089, 4495], end: 'baypark', bayFrom: 38, stops: 3, angled: true },
+  // 2. Gearbox / controls: quiet straight Reculver Road — 2 guaranteed stops for drills, ending in the test centre car park
+  clutch: { centre: 'herne', start: REC_SW, vias: [1089], end: 'baypark', bayFrom: 38, stops: 2 },
+  autocontrols: { centre: 'herne', start: REC_SW, vias: [1089], end: 'baypark', bayFrom: 38, stops: 2 },
+  // Gears (manual): Reculver Road, Mickleburgh Hill, A299 link up to 40, Eddington rings (change down, block change), A299 at 70 in fifth, off at Margate Rd, into the car park
+  gears: { centre: 'herne', start: HB_EAST, vias: [{ x: 3300, z: -4746 }, 1000, 1179, 466, 469, 1723], end: 'baypark', bayFrom: 38 },
+  // 3. Junctions: starts RIGHT inside Herne Bay town grid (55 m to first junction) — ~21 turns, T-junctions, crossroads & mini roundabout, ending in the car park
+  junctions: { centre: 'herne', start: KINGS_J, vias: [996, 997, 1000, 1274, 2612, 2613, 1179, 999, 2008, 1003, 1720, 4685, 1709], end: 'baypark', bayFrom: 38 },
+  // 4. Roundabouts: starts 56 m before the first Margate Road ring -> Altira -> Eddington multi-lane rings -> Greenhill -> Sea Street, ending in the car park
+  roundabouts: { centre: 'herne', start: RB_START, vias: [4403, 121, 4066, 4214, 4217, 3300, 4224], end: 'baypark', bayFrom: 38 },
+  // 5. Crossings and lights: starts RIGHT on King's Road (100 m to Zebra #1) -> 5 zebras and 5 sets of crossing lights, ending in the car park
+  crossings: { centre: 'herne', start: KINGS_X, vias: [996, 1085, 1179, 999, 1003, 1719, 1710, 1720, 4015, 4683, 4848, 2453], end: 'baypark', bayFrom: 38 },
+  // 6. Dual carriageways: starts right approaching Eddington Junction -> Eddington rings -> A299 slip road merge at 70 mph -> diverge at Margate Road -> test centre car park
+  dual: { centre: 'herne', start: EDD_APP, vias: [121, 466, 469, 1723], end: 'baypark', bayFrom: 38 },
+  // 7. Emergency stop and manoeuvres: Sea View Rd (pull up on right & reverse 2 car lengths) -> Reculver Rd straight (Emergency stop!) -> Herne Bay test centre forward bay park
+  manoeuvres: { centre: 'herne', start: SEAV_MAN, vias: [1089, 4495], end: 'baypark', bayFrom: 38, pullRight: true },
   // 8 and 9. Bay parking, forward in and reverse in: the same last stretch to the test centre, into its car park
   baypark: { centre: 'herne', start: SEAV_MAN, vias: [4495], end: 'baypark', bayFrom: 38 },
   revbay: { centre: 'herne', start: SEAV_MAN, vias: [4495], end: 'baypark', bayFrom: 38, reverse: true },
@@ -556,9 +583,9 @@ export const KENT_ROUTES = {
   // the Herne Bay test: A299 both ways, Eddington, Greenhill, Sea Street, the town, Beltinge, Mickleburgh Hill
   // the Canterbury test: St George's Place lights, the ring road clockwise (St George's, Rhodaus Town,
   // Wincheap, Rheims Way, the London Road roundabout), St Peter's Place, Kingsmead, the A28 Sturry Road
-  // dual carriageway, the three-lane Northgate and Chaucer roundabouts, back down New Dover Road.
+  // dual carriageway, the three-lane Northgate and Chaucer roundabouts, back down New Dover Road into the car park.
   // (The A2 has no junction to turn at inside the map: its next ones, Bridge and Harbledown, are off it.)
-  'mock-canterbury': { centre: 'canterbury', start: CT_NW, vias: [41, 209, 384, 185, 502, 453, 3572, 100, 223, { x: -177, z: 3440 }, 224, 99, 96, 198, 42, 4289, 4290], to: { x: -800, z: 5068 }, stops: 2, angled: true, pullRight: true },
+  'mock-canterbury': { centre: 'canterbury', start: CT_NW, vias: [41, 209, 384, 185, 502, 453, 3572, 100, 223, { x: -177, z: 3440 }, 224, 99, 96, 198, 42, 4289, 4290], end: 'baypark', stops: 2, angled: true, pullRight: true },
   // the Herne Bay test: Reculver Road and Beltinge, Central Parade's zebras, the town's 20 mph streets,
   // King's Road, Sea Street and its lights, the Greenhill roundabout, the A2990, Eddington B and A, the
   // A299 at 70, off at Margate Road. One manoeuvre, picked on the day: the bay park at the end, or

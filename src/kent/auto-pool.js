@@ -177,7 +177,8 @@ export function wholeCityPool(net, tcA, tcB, { idA = '', idB = '', boundsA = nul
     mains: { ...A.mains, ...tail(B.mains, 'b:') },
     loops: { ...A.loops, ...tail(B.loops, 'b:') },
     pullUpAt: B.pullUpAt,
-    bay: false,                                   // the bay park is back in the town you left
+    endTc: B.tc,
+    bay: !!B.bay,                                 // end in the destination town's test centre car park
     relaxRb: A.relaxRb && B.relaxRb,
     // a drive across the city is the two towns plus the link road between them: measured, not guessed
     window: window || [26, 42],

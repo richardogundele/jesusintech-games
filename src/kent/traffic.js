@@ -62,7 +62,7 @@ const PAVE_OFF = KERB_W + PAVE_W / 2; // pavement centre beyond the carriageway 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 // not Math.hypot: V8 allocates for its arguments on every call, and this runs hundreds of times a frame
 const len = (x, z) => Math.sqrt(x * x + z * z);
-const paveOk = (w) => !!w.pave && !w.rb && w.cls !== 'service' && !w.link && w.limit < 50;
+const paveOk = (w) => !!w.pave && !w.rb && !w.hasDeck && w.cls !== 'service' && !w.link && w.limit < 50;
 
 // A walker's skinned meshes come with culling off (their bind-pose bounds are no use once the bones
 // move), so every walker within PED_HIDE was drawn, behind the camera too: some fifty detailed
@@ -1113,9 +1113,16 @@ export class KentTraffic {
       // Compute exact surface height directly from terrain + this pedestrian's own road deck
       // (feeding m.position.y + Y_PAVE back into deckNear ratcheted pavement pedestrians into the sky)
       const baseY = this.groundY ? this.groundY(px, pz, null) : 0;
-      m.position.set(px, baseY + deckY + (p.inRoad ? 0.02 : Y_PAVE), pz);
-      m.rotation.y = p.heading;
-      m.userData.animate?.(p.speed, dt);
+      const targetKerbY = p.inRoad ? 0.02 : Y_PAVE;
+      p.visKerbY = p.visKerbY == null ? targetKerbY : p.visKerbY + (targetKerbY - p.visKerbY) * Math.min(1, dt * 10);
+      if (p.visHeading == null) p.visHeading = p.heading;
+      else {
+        const dh = Math.atan2(Math.sin(p.heading - p.visHeading), Math.cos(p.heading - p.visHeading));
+        p.visHeading += dh * Math.min(1, dt * 8);
+      }
+      m.position.set(px, baseY + deckY + p.visKerbY, pz);
+      m.rotation.y = p.visHeading;
+      m.userData.animate?.(Math.min(p.speed, p.v * 1.2), dt);
     }
   }
 
@@ -1599,6 +1606,7 @@ export class KentTraffic {
       p.bounceT = t; p.dir = -p.dir; p.plan = null; p.lastRec = null;
       if (p.way === w) p.s = s0;
       this.stats.pedTurnedBack = (this.stats.pedTurnedBack || 0) + 1;
+      p.speed = 0;
       return;
     }
     this.#stepTo(p, tx, tz, dt, true);
@@ -1659,7 +1667,7 @@ export class KentTraffic {
   }
   /** move towards a target point at no more than a brisk walk (corners are cut, not jumped) */
   #stepTo(p, tx, tz, dt, face) {
-    const dx = tx - p.x, dz = tz - p.z, d = len(dx, dz), max = Math.max(2.2, p.v * 2) * dt;
+    const dx = tx - p.x, dz = tz - p.z, d = len(dx, dz), max = p.v * 1.18 * dt;
     if (d > 25) { p.x = tx; p.z = tz; p.speed = p.v; return; }
     const k = d > max ? max / d : 1;
     p.x += dx * k; p.z += dz * k;
@@ -1774,6 +1782,7 @@ export class KentTraffic {
       const f = wayFrame(w, p.s, p.i);
       p.x = f.x + f.dz * p.side * p.off; p.z = f.z - f.dx * p.side * p.off;
       p.heading = Math.atan2(f.dx * p.dir, f.dz * p.dir); p.speed = p.v;
+      p.visHeading = p.heading; p.visKerbY = Y_PAVE;
       if (p.mesh) {
         const baseY = this.groundY ? this.groundY(p.x, p.z, null) : 0;
         const deckY = w.hasDeck ? this.net.deckAt(w, p.s) : 0;
@@ -1800,7 +1809,7 @@ export class KentTraffic {
   #newPed() {
     const mesh = this.buildPedestrian ? this.buildPedestrian(this.pedPool.length + this.peds.length) : null;
     if (mesh) { mesh.visible = false; cullAsPerson(mesh); this.scene.add(mesh); }
-    return { mesh, k: this.pedPool.length + this.peds.length, x: 0, z: 0, heading: 0, v: 1.3, speed: 0, way: null, i: 0, s: 0, dir: 1, side: 1, off: 4, offFar: 4, state: 'walk', rec: null, rec2: null, side2: 1, lastRec: null, plan: null, lat: 0, t: 0, inRoad: false, dead: false, onIsland: false, bounceT: -99 };
+    return { mesh, k: this.pedPool.length + this.peds.length, x: 0, z: 0, heading: 0, visHeading: null, visKerbY: Y_PAVE, v: 1.3, speed: 0, way: null, i: 0, s: 0, dir: 1, side: 1, off: 4, offFar: 4, state: 'walk', rec: null, rec2: null, side2: 1, lastRec: null, plan: null, lat: 0, t: 0, inRoad: false, dead: false, onIsland: false, bounceT: -99 };
   }
 
   dispose() {

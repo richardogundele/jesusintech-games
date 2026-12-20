@@ -81,12 +81,12 @@ const DT1_START = 'Throughout the drive continue ahead, unless traffic signs dir
 // test centre; `route` names its entry in KENT_ROUTES.
 const KENT = [
   {
-    id: 'moveoff', world: 'kent', route: 'moveoff', cockpit: true, guide: { id: 'moveoff', pages: [1] }, title: 'Moving off and stopping', blurb: 'Quiet straight stretch on Reculver Road: mirrors, signal, move off, three kerbside pull-ups and an angled start behind a parked car.',
+    id: 'moveoff', world: 'kent', route: 'moveoff', cockpit: true, guide: { id: 'moveoff', pages: [1] }, title: 'Moving off and stopping', blurb: 'Quiet straight stretch on Reculver Road: mirrors, signal, move off, three kerbside pull-ups, an angled start, finishing in the test centre car park.',
     intro: "Hi {name}, I'm Sarah. Moving off and stopping on Reculver Road. Check mirrors (Q), signal right (X), release the handbrake (Space), and move off smoothly.",
   },
   // the gearbox lessons: only the ones for the car you're learning in are offered (def.trans)
   {
-    id: 'clutch', world: 'kent', route: 'clutch', trans: 'manual', engineOff: true, cockpit: true, guide: { id: 'moveoff', pages: [0, 2] }, title: 'Clutch control', blurb: 'Quiet straight stretch: start the engine, find the biting point, move off and stop, plus a deliberate stall and calm recovery.',
+    id: 'clutch', world: 'kent', route: 'clutch', trans: 'manual', engineOff: true, cockpit: true, guide: { id: 'moveoff', pages: [0, 2] }, title: 'Clutch control', blurb: 'Quiet straight stretch: start the engine, find the biting point, move off and stop, a deliberate stall and recovery, finishing in the test centre car park.',
     intro: "Hi {name}, I'm Sarah. Today it's all about the clutch on this quiet stretch of Reculver Road. The engine's off and the handbrake's on.",
     drills: { start: ['start', 'bite', 'biteDown'], stop2: ['stall', 'recover'] },
     tasks: ['start', 'bite', 'biteDown', 'stall', 'recover'],
@@ -97,7 +97,7 @@ const KENT = [
     tasks: ['up4', 'down', 'block'],
   },
   {
-    id: 'autocontrols', world: 'kent', route: 'autocontrols', trans: 'auto', engineOff: true, cockpit: true, title: 'Automatic controls', blurb: 'Quiet straight stretch: P, R, N and D, creeping at walking pace with just the brake, reversing a car length, and the handbrake at every stop.',
+    id: 'autocontrols', world: 'kent', route: 'autocontrols', trans: 'auto', engineOff: true, cockpit: true, title: 'Automatic controls', blurb: 'Quiet straight stretch: P, R, N and D, creeping at walking pace with just the brake, reversing a car length, handbrake at every stop, finishing in the test centre car park.',
     intro: "Hi {name}, I'm Sarah. We're on a quiet straight road with no roundabouts. An automatic has no clutch: P to park, R reverse, N neutral, D drive. In D it creeps on its own, so cover the brake.",
     drills: { start: ['astart', 'select', 'creep'], stop1: ['handbrake', 'reverse', 'select2'], stop2: ['secureP', 'select2'] },
     tasks: ['astart', 'select', 'creep', 'handbrake', 'reverse', 'select2', 'secureP'],
@@ -119,8 +119,8 @@ const KENT = [
     intro: "Dual carriageways today: Eddington Junction is right ahead, then straight onto the A299 at 70 mph. Match traffic speed on the slip road, keep left unless overtaking, and use mirrors and signals before every lane change.",
   },
   {
-    id: 'manoeuvres', world: 'kent', route: 'manoeuvres', title: 'Emergency stop and pull up on the right', blurb: 'A short loop: pull up on the right and reverse two car lengths, then an emergency stop on the straight, and pull up on the left by the test centre.', estop: 1,
-    intro: "Two test skills on one short loop: first, pull up on the right when it's safe and reverse about two car lengths; then, on the straight, a quick emergency stop when I say 'Stop!'. We finish pulling up on the left by the test centre.",
+    id: 'manoeuvres', world: 'kent', route: 'manoeuvres', title: 'Emergency stop and pull up on the right', blurb: 'A short loop: pull up on the right and reverse two car lengths, then an emergency stop on the straight, finishing in the test centre car park.', estop: 1,
+    intro: "Two test skills on one short loop: first, pull up on the right when it's safe and reverse about two car lengths; then, on the straight, a quick emergency stop when I say 'Stop!'. We finish in a bay at the test centre car park.",
   },
   {
     id: 'baypark', world: 'kent', route: 'baypark', title: 'Bay park: forward in', blurb: 'Into the Herne Bay test centre car park and nose first into a bay: slow, steer late, finish straight between the lines.',
@@ -151,28 +151,28 @@ const KENT = [
 ];
 const WHITMORE = [
   {
-    id: 'wm-moveoff', world: 'uk', practice: true, title: 'Moving off and stopping', blurb: 'Mirrors, signal, move off, keep left, pull up at the kerb.',
-    stops: ['TC', { x: -130, z: 0 }],
-    intro: "Hi {name}, I'm Sarah, your instructor. Today: moving off and stopping. Check your mirrors with Q, signal right with X, then move off and keep to the left.",
+    id: 'wm-moveoff', world: 'uk', practice: true, title: 'Moving off and stopping', blurb: 'Mirrors, signal, move off, keep left, finish in a test centre bay.',
+    stops: ['TC', { x: -130, z: 0 }, 'J1', 'CLT', 'J3', 'RB', ...INTO_BAY], end: 'baypark',
+    intro: "Hi {name}, I'm Sarah, your instructor. Today: moving off and stopping. Check your mirrors with Q, signal right with X, then move off and keep to the left. We finish in the test centre car park.",
   },
   {
-    id: 'wm-junctions', world: 'uk', practice: true, title: 'Junctions', blurb: 'Turning into side roads and emerging at give-way lines.',
-    stops: ['TC', 'J1', 'CLT', 'J3', { x: 0, z: 90 }],
+    id: 'wm-junctions', world: 'uk', practice: true, title: 'Junctions', blurb: 'Turning into side roads, emerging at give-way lines, finishing in a test centre bay.',
+    stops: ['TC', 'J1', 'CLT', 'J3', 'RB', ...INTO_BAY], end: 'baypark',
     intro: 'Junctions today. Mirrors, signal, then slow down before the turn. At the give-way lines, look both ways and only go when it is clear.',
   },
   {
-    id: 'wm-roundabouts', world: 'uk', practice: true, title: 'Roundabouts', blurb: 'Give way to traffic from the right; signal for your exit.',
-    stops: [{ x: 0, z: 150 }, 'RB', 'J5', 'RVE', 'J4', 'RB', { x: 250, z: 0 }],
+    id: 'wm-roundabouts', world: 'uk', practice: true, title: 'Roundabouts', blurb: 'Give way to traffic from the right; signal for your exit; finish in a test centre bay.',
+    stops: [{ x: 0, z: 150 }, 'RB', 'J5', 'RVE', 'J4', 'RB', ...INTO_BAY], end: 'baypark',
     intro: 'Roundabouts. Give way to traffic coming from your right. Signal left for the first exit, nothing for straight on, right for the third.',
   },
   {
-    id: 'wm-crossings', world: 'uk', practice: true, title: 'Crossings and lights', blurb: 'Zebra crossings, puffin lights and speed limits.',
-    stops: ['TC', 'J1', 'RB', { x: 250, z: 0 }],
+    id: 'wm-crossings', world: 'uk', practice: true, title: 'Crossings and lights', blurb: 'Zebra crossings, puffin lights, speed limits, finishing in a test centre bay.',
+    stops: ['TC', 'J1', 'RB', ...INTO_BAY], end: 'baypark',
     intro: 'Pedestrian crossings and traffic lights. If someone is waiting at the zebra, stop and let them cross. Stop at a red light behind the white line.',
   },
   {
-    id: 'wm-dual', world: 'uk', practice: true, title: 'Dual carriageways and country roads', blurb: 'The A30 bypass at 70, Moor Lane at 60, two big roundabouts, lane discipline.',
-    stops: ['TC', 'J1', 'RB', 'J4', 'RVW', 'RB2', 'RB3', 'MLN', 'EEND', { x: 160, z: 0 }],
+    id: 'wm-dual', world: 'uk', practice: true, title: 'Dual carriageways and country roads', blurb: 'The A30 bypass at 70, Moor Lane at 60, two big roundabouts, lane discipline, finishing in a test centre bay.',
+    stops: ['TC', 'J1', 'RB', 'J4', 'RVW', 'RB2', 'RB3', 'MLN', 'EEND', 'RB', ...INTO_BAY], end: 'baypark',
     intro: "Today we're leaving town. The white sign with a black bar means the national speed limit: 70 on a dual carriageway, 60 on a single road. Keep to the left lane unless you're overtaking, and check your mirrors and signal before you change lanes.",
   },
   {
@@ -281,7 +281,8 @@ export class LessonRun {
     this.idx = 0;
     this.lat = 0;
     this.dist = 0;
-    this.sig = [];        // { dir, s, t } samples while an indicator is on
+    this.sig = [];        // { dir, s, t, fresh } samples while an indicator is on
+    this.lastInd = null;
     this.mirror = [];     // { s, t } mirror checks
     this.cool = {};
     this.timers = {};
@@ -312,10 +313,11 @@ export class LessonRun {
     if (this.kent) {
       // each event remembers where the manoeuvre before it ended, so a signal still on from that one
       // (a left signal leaving one roundabout, a turn just before) isn't read as a signal for this one
-      let prevEnd = 25; // the right signal for moving off
+      let prevEnd = 25, prevRef = 5; // the right signal for moving off
       for (const e of this.events) {
         e.prevEnd = prevEnd;
-        if (MANOEUVRES.includes(e.kind)) prevEnd = endOf(e);
+        e.prevRef = prevRef;
+        if (MANOEUVRES.includes(e.kind)) { prevEnd = endOf(e); prevRef = e.exitS ?? e.s; }
       }
       // the parked car an angled start pulls up behind
       for (const e of this.events) if (e.parked && !e.parked.existing) e.parkedH = hooks.parkedCar?.(e.parked);
@@ -342,9 +344,8 @@ export class LessonRun {
     if (open) { open.st = 'bad'; open.why ||= cat; if (sev !== 'minor') open.sev = sev; }
     if (!this.def.real) this.hooks.flash?.(`${SEV[sev]}: ${cat}`, sev, cat); // the real test keeps it for the debrief
     this.coach?.onFault(this.faults[this.faults.length - 1]); // a lesson: say what went wrong and why
-    // Only a dangerous fault ends a test, mock or real (Richard, 2 Dec 2026), as a DVSA examiner stops a
-    // test for safety: a serious fault is a fail, marked on the sheet, and the drive goes on to the end.
-    if (sev === 'dangerous' && this.isTest() && !this.endNow) this.endNow = 'danger'; // ends the test (handled next frame in update)
+    // Any dangerous fault immediately shuts down the run (practice, lesson, mock, or real exam) for safety.
+    if (sev === 'dangerous' && !this.endNow) this.endNow = 'danger';
   }
 
   /** time-based "condition held for n seconds" helper */
@@ -408,9 +409,13 @@ export class LessonRun {
     const prevS = this.s;
     this.track(car);
     const s = this.s, mph = Math.abs(car.vF) * MPH;
-    if (ctl.indicator && (!this.sig.length || this.t - this.sig[this.sig.length - 1].t > 0.25)) this.sig.push({ dir: ctl.indicator, s, t: this.t });
+    const lastSig = this.sig[this.sig.length - 1];
+    const freshInd = !!ctl.indicator && ctl.indicator !== this.lastInd;
+    this.lastInd = ctl.indicator || null;
+    if (ctl.indicator && (freshInd || !lastSig || this.t - lastSig.t > 0.25)) this.sig.push({ dir: ctl.indicator, s, t: this.t, fresh: freshInd });
     if (ctl.mirrorPressed) this.mirror.push({ s, t: this.t });
     const signalled = (dir, s0, s1) => this.sig.some((x) => x.dir === dir && x.s >= s0 && x.s <= s1);
+    const freshSignal = (dir, s0, s1) => this.sig.some((x) => x.dir === dir && x.fresh && x.s >= s0 && x.s <= s1);
     const anySignal = (s0, s1) => this.sig.find((x) => x.s >= s0 && x.s <= s1)?.dir;
     const mirrors = (s0, s1) => this.mirror.some((m) => m.s >= s0 && m.s <= s1);
     const crossed = (line) => prevS < line && s >= line && (s - prevS) < 80;
@@ -438,7 +443,7 @@ export class LessonRun {
         if (this.kent && this.independent) { if (TALK_ANYWAY.includes(e.kind)) this.say(e.text); }
         else if (this.coach && !this.independent) {
           // a lesson: the direction, then how to do it (coach.js), with the checklist under it
-          const how = this.coach.brief(e, e.kind === 'rb' ? rbApproach(e) : e.kind === 'merge' || e.kind === 'pullright' ? 'right' : e.kind === 'diverge' || e.kind === 'stop' || e.kind === 'pullup' ? 'left' : e.dir);
+          const how = this.coach.brief(e, e.kind === 'rb' ? rbApproach(e) : e.kind === 'baypark' ? (e.dir || 'left') : e.kind === 'merge' || e.kind === 'pullright' ? 'right' : e.kind === 'diverge' || e.kind === 'stop' || e.kind === 'pullup' ? 'left' : e.dir);
           this.say(how ? `${e.text.replace(/ Use the [a-z-]+ lane\./, '')} ${how}` : e.text);
         } else this.say(this.independent && e.kind !== 'baypark' && e.kind !== 'pullup' ? `Sat nav: ${e.text.replace('At the', 'In 200 metres, at the').replace('Take the next', 'In 150 metres, take the next')}` : e.text);
       }
@@ -454,8 +459,10 @@ export class LessonRun {
         const ref = e.s;
         const want = e.kind === 'rb' ? rbApproach(e) : e.dir;
         // Kent: only look back as far as the end of the manoeuvre before (adjacent rings, turn after turn)
-        const back = (d) => (this.kent ? Math.max(ref - d, e.prevEnd) : ref - d);
-        if (want !== 'none' && !signalled(want, back(85), ref + 3)) this.fault('minor', 'Signals: necessary');
+        const back = (d) => (this.kent ? Math.max(ref - d, Math.min(e.prevEnd, ref - 10)) : ref - d);
+        const sigEnd = ref + 9;
+        const hasSig = signalled(want, back(85), sigEnd) || (this.kent && freshSignal(want, Math.max(ref - 95, e.prevRef ?? 5), sigEnd));
+        if (want !== 'none' && !hasSig) this.fault('minor', 'Signals: necessary');
         const other = want === 'left' ? 'right' : want === 'right' ? 'left' : null;
         const wrong = want === 'none' ? anySignal(back(60), ref) : signalled(other, back(60), ref + 1) ? other : null;
         if (wrong) {
@@ -616,6 +623,7 @@ export class LessonRun {
       // pavement walkers cut across the mouths of side roads and can step against a car edging up to a line)
       if (this.kent ? (p.inRoad && dp < 1.6 && mph > 3) || (touching(car, p) && mph > 8) : dp < 1.6 && mph > 3) { this.lastExtra = { ped: [+p.x.toFixed(1), +p.z.toFixed(1)], kind: p.kind }; this.fault('dangerous', 'Pedestrian put at risk', 'ped', 6); }
     }
+    if (this.endNow) { this.endOnFault(car, this.endNow); return; }
     const waitingAhead = this.events.some((e) => (this.kent ? WAIT_KENT : WAIT_WM).includes(e.kind) && s > (e.lineS ?? e.entryS ?? e.s) - 45 && s < (e.lineS ?? e.entryS ?? e.s) + 4)
       || (this.kent && (here.man || parkPhase || this.meetWait || this.queued(car) || this.estop?.state === 'braking'));
     if (this.held('slow', this.moved && !waitingAhead && !pullingUp && !nearJ && !parked && mph < Math.min(8, limit * 0.3), dt, 12)) this.fault('minor', 'Progress: undue hesitation', 'slow', 25);
@@ -823,7 +831,8 @@ export class LessonRun {
     }
     const keep = this.events.filter((e) => e.s < at), fresh = r.events.map((e) => ({ ...e, text: dt1Text(e, !!this.def.mock) }));
     let prevEnd = keep.reduce((m, e) => (MANOEUVRES.includes(e.kind) ? Math.max(m, endOf(e)) : m), 0);
-    for (const e of fresh) { e.prevEnd = prevEnd; if (MANOEUVRES.includes(e.kind)) prevEnd = endOf(e); }
+    let prevRef = keep.reduce((m, e) => (MANOEUVRES.includes(e.kind) ? Math.max(m, e.exitS ?? e.s) : m), 5);
+    for (const e of fresh) { e.prevEnd = prevEnd; e.prevRef = prevRef; if (MANOEUVRES.includes(e.kind)) { prevEnd = endOf(e); prevRef = e.exitS ?? e.s; } }
     this.route = { ...r, pts: [...old.pts.slice(0, iAt + 1), ...r.pts.slice(1)], events: [...old.events.filter((e) => e.s < at), ...r.events], layout: old.layout };
     this.events = [...keep, ...fresh];
     this.endEv = fresh.find((e) => e.kind === 'pullup' || e.kind === 'baypark' || e.kind === 'parallel') || this.endEv;
@@ -1101,10 +1110,11 @@ export class LessonRun {
       if (!e.exDone && s > e.exitS + 8 && s < e.exitS + 35 && here.road?.lanes >= 2 && !here.rb && this.dist < 6
         && this.held(`ex${e.entryS}`, this.carLane(here) !== Math.min(e.exitLane, here.road.lanes), dt, 1)) { e.exDone = true; this.fault('minor', 'Positioning: lane discipline (leaving the roundabout)'); }
       // past the exit before yours: mirrors and a left signal for your exit
-      if (!e.exitSigDone && s > e.exitS + 6) {
+      if (!e.exitSigDone && s > e.exitS + 10) {
         e.exitSigDone = true;
-        if (e.exit >= 2 && !signalled('left', e.signalLeftS - 6, e.exitS + 4)) this.fault('minor', 'Signals: necessary (signal left for your exit)');
-        if (e.exit >= 2 && !mirrors(e.signalLeftS - 16, e.exitS + 4)) this.fault('minor', 'Mirrors: change direction (leaving the roundabout)');
+        const exitSigStart = Math.max(e.entryS - 2, e.signalLeftS - 12);
+        if (e.exit >= 2 && !signalled('left', exitSigStart, e.exitS + 9)) this.fault('minor', 'Signals: necessary (signal left for your exit)');
+        if (e.exit >= 2 && !mirrors(Math.max(e.entryS - 10, e.signalLeftS - 20), e.exitS + 9)) this.fault('minor', 'Mirrors: change direction (leaving the roundabout)');
       }
     }
     if (e.kind === 'merge') {
@@ -1126,10 +1136,10 @@ export class LessonRun {
       // leaving: in lane 1 in good time (e.s is 100 m before the slip road), signal left, mirrors
       const node = e.s + 100;
       if (!e.posDone && crossed(e.s + 30)) { e.posDone = true; if (here.road?.lanes >= 2 && this.dist < 6 && this.carLane(here) !== 1) this.fault('minor', 'Positioning: lane discipline (late for the slip road)'); }
-      if (!e.marked && s > node + 6) {
+      if (!e.marked && s > node + 10) {
         e.marked = true;
-        if (!signalled('left', e.s - 60, node + 3)) this.fault('minor', 'Signals: necessary (leaving the carriageway)');
-        if (!mirrors(e.s - 100, node + 3)) this.fault('minor', 'Mirrors: change direction (leaving the carriageway)');
+        if (!signalled('left', e.s - 60, node + 9)) this.fault('minor', 'Signals: necessary (leaving the carriageway)');
+        if (!mirrors(e.s - 100, node + 9)) this.fault('minor', 'Mirrors: change direction (leaving the carriageway)');
       }
     }
     if (e.kind === 'stop' && !e.done) {
@@ -1365,8 +1375,8 @@ export class LessonRun {
     // the end is the new route's end: left pointing at the old one's pull-up, which lay further on than
     // the new route goes, the test never saw the car arrive and never finished
     this.endEv = this.events.find((e) => e.kind === 'pullup' || e.kind === 'baypark' || e.kind === 'parallel') || this.endEv;
-    let prevEnd = sNow;
-    for (const e of this.events) { e.prevEnd = prevEnd; if (MANOEUVRES.includes(e.kind)) prevEnd = endOf(e); }
+    let prevEnd = sNow, prevRef = sNow;
+    for (const e of this.events) { e.prevEnd = prevEnd; e.prevRef = prevRef; if (MANOEUVRES.includes(e.kind)) { prevEnd = endOf(e); prevRef = e.exitS ?? e.s; } }
     this.viaS = viaPositions(this.route);
     this.spec = { ...this.spec, vias };
     this.idx = 0;
@@ -1467,9 +1477,10 @@ export class LessonRun {
   endOnFault(car, kind) {
     // a serious fault ends it too: a real examiner drives on to the end, but Richard wants the
     // ride cancelled the moment the test is failed, so the report comes there and then
+    const what = this.def.mock ? 'the test' : 'this practice';
     this.say(kind === 'danger'
-      ? 'That is a dangerous fault, so I am going to stop the test here for safety. Pull up on the left when it is safe, and I will give you your report.'
-      : 'That is a serious fault, which means the test is failed, so I am going to stop here. Pull up on the left when it is safe, and I will give you your report.');
+      ? `That is a dangerous fault, so I am going to stop ${what} here for safety. Here is your report.`
+      : `That is a serious fault, which means ${what} is failed, so I am going to stop here. Here is your report.`);
     this.report(car, kind);
   }
 
@@ -1601,7 +1612,7 @@ function dt1Text(e, test) {
     case 'rb': { const ord = ORDW[e.exit - 1] || `${e.exit}th`; return `At the roundabout ${e.dir === 'left' ? 'turn left please' : e.dir === 'right' ? 'turn right please' : 'follow the road ahead'} (it is the ${ord} exit).${lane}`; }
     case 'stop': return test ? (e.angled ? 'Pull up on the left just before you get to the next parked car, please.' : 'Pull up on the left at a safe place, please.') : e.text;
     case 'pullright': return test ? 'Pull up on the right when it is safe to do so, please.' : e.text;
-    case 'baypark': return test ? 'At the end of the road turn left into the test centre car park, please. I would like you to drive forward into a convenient parking bay, either to the left or the right. Finish within one of the bays.' : e.text;
+    case 'baypark': return test ? `At the end of the road turn ${e.dir === 'right' ? 'right' : 'left'} into the test centre car park, please. I would like you to drive forward into a convenient parking bay, either to the left or the right. Finish within one of the bays.` : e.text;
     case 'parallel': return e.text;
     case 'pullup': return test ? 'Pull up on the left at a safe place, please.' : e.text;
   }
@@ -2146,7 +2157,7 @@ function signalFor(e, s) {
     case 'stop': return !e.done && at(e.s - 70, e.s + 20) ? 'left' : null;
     case 'pullright': return !e.phase && at(e.s - 60, e.stopS + 20) ? 'right' : null;
     case 'pullup': return at(e.s - 70, e.s + 1) ? 'left' : null;
-    case 'baypark': return at(e.entryS - 60, e.entryS + 10) ? 'left' : null;
+    case 'baypark': return at(e.entryS - 60, e.entryS + 10) ? (e.dir === 'right' ? 'right' : 'left') : null;
   }
   return null;
 }

@@ -915,7 +915,7 @@ function updateIndicators(dt, dHeading) {
     // at the next roundabout, straight on, and that was "Signals: correctly".
     const way = drive.indicator === 'left' ? 1 : -1; // left turns raise the heading; positive steer is right
     drive.turned += Math.max(0, way * Math.atan2(Math.sin(dHeading), Math.cos(dHeading)));
-    if (drive.turned > 0.6 && way * car.steer > -0.04) drive.indicator = null;
+    if (drive.turned > 0.72 && way * car.steer > -0.04) drive.indicator = null;
   }
   drive.blink += dt;
   const lit = drive.indicator && drive.blink % 0.8 < 0.4;
@@ -1325,8 +1325,8 @@ const lessonHooks = {
     save();
     if (r.passed) P.emit('lesson');
     $('res-name').textContent = r.mock ? `${r.title} · ${r.trans === 'manual' ? 'manual' : 'automatic'}` : `Lesson · ${r.title}`;
-    $('res-medal').textContent = r.terminated === 'danger' ? 'TEST STOPPED · DANGEROUS FAULT'
-      : r.terminated === 'serious' ? 'TEST STOPPED · SERIOUS FAULT'
+    $('res-medal').textContent = r.terminated === 'danger' ? (r.mock ? 'TEST STOPPED · DANGEROUS FAULT' : 'STOPPED · DANGEROUS FAULT')
+      : r.terminated === 'serious' ? (r.mock ? 'TEST STOPPED · SERIOUS FAULT' : 'STOPPED · SERIOUS FAULT')
       : r.terminated === 'player' ? 'STOPPED EARLY · REPORT SO FAR'
       : !r.passed ? 'NOT PASSED'
       : r.real ? (uk.licence === 'full' ? 'PASSED · FULL UK LICENCE' : 'PASSED · AUTOMATIC LICENCE')
