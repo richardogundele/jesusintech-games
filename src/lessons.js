@@ -854,11 +854,29 @@ export class LessonRun {
     const step = this.drillQ[0];
     if (!step) return;
     if (!step.shown) {
+      if (step.k === 'reverse') {
+        const behind = this.carBehind(car, 9);
+        if (behind) {
+          this.stopHint = behind === 'parked'
+            ? 'Parked car behind you — ease forward a little for clear space, then reverse.'
+            : 'Car behind you — hold the brake and wait for it to clear behind.';
+          if (!step.waitSaid) {
+            this.say(behind === 'parked'
+              ? "There's a parked car right behind us. Ease forward a few metres into clear space first."
+              : "Hold on — there's a car right behind us. Wait on the brake until it clears, then we'll reverse.");
+            step.waitSaid = true;
+          }
+          return;
+        }
+      }
       step.shown = true;
       this.drillS = this.s;
       this.creepT = 0;
       this.say(step.text);
       if (step.label) step.chk = this.check(step.label, Infinity);
+    }
+    if (step.k === 'reverse' && this.carBehind(car, 7)) {
+      this.stopHint = 'Car behind — hold the brake until it is clear behind.';
     }
     if (step.k === 'creep' && mph > 1.5 && mph < 5.5 && car.drive.throttle < 0.05) this.creepT += dt;
     if (!['creep', 'reverse', 'select2'].includes(step.k) && mph > 4) {
@@ -876,6 +894,25 @@ export class LessonRun {
   }
   /** someone close by on the road: a stall here holds them up or puts them at risk */
   trafficNear(car, r) { return (this.world.traffic?.cars || []).some((c) => Math.hypot(c.x - car.pos.x, c.z - car.pos.z) < r); }
+  /** any live traffic car (or parked car) directly behind us within `range` m in our lane */
+  carBehind(car, range = 9) {
+    const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
+    const hl = (car.model?.length || 4.1) / 2;
+    const myDeck = this.world.net?.deckNear && this.world.heightAt ? (car.pos.y - this.world.heightAt(car.pos.x, car.pos.z, null)) : 0;
+    const hit = (x, z, len = 4.6, deck = 0) => {
+      if (Math.abs(deck - myDeck) > 2.5) return false;
+      const dx = x - car.pos.x, dz = z - car.pos.z;
+      const al = dx * fx + dz * fz, lat = Math.abs(dx * fz - dz * fx);
+      return lat < 2.4 && al < -(hl + len / 2 - 0.5) && al > -(hl + len / 2 + range);
+    };
+    if ((this.world.traffic?.cars || []).some((c) => hit(c.x, c.z, c.L || 4.6, c.deck || 0))) return 'traffic';
+    if (this.world.net?.parked) {
+      for (const c of this.world.net.parked.near(car.pos.x, car.pos.z, hl + range + 5)) {
+        if (hit(c.x, c.z, c.len || 4.6, 0)) return 'parked';
+      }
+    }
+    return null;
+  }
   /**
    * DVSA control faults for the gearbox (DT1 annex 6: coasting is "running on in neutral or with the
    * clutch depressed"; wrong gear; the parking brake), and the coach's tips in lessons (not tests).

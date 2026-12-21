@@ -373,7 +373,8 @@ async function runLesson(def, s0, bad = null, maxSec = 3600) {
     if (run.waiting) { await null; await null; }
     elapsed += dt;
     world.tick(elapsed);
-    const obstacle = { x: car.pos.x, z: car.pos.z, y: car.pos.y, r: car.model.radius * 0.6, heading: car.heading, L: car.model.length, W: car.model.width, indicator: drive.indicator };
+    const reversing = car.gear === 'R' || (!car.drive && car.vF < -0.2) || run?.drill === 'reverse' || !!run?.drillQ?.some((d) => d.k === 'reverse');
+    const obstacle = { x: car.pos.x, z: car.pos.z, y: car.pos.y, r: car.model.radius * 0.6, heading: car.heading, L: car.model.length, W: car.model.width, indicator: drive.indicator, reversing };
     world.traffic.update(dt, obstacle, { x: car.pos.x, z: car.pos.z });
     world.player = obstacle;
     // --detour s: at s, put the car on a road off the route (as if it took a wrong turn) to test rerouting

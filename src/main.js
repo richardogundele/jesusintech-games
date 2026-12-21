@@ -1905,7 +1905,8 @@ function step(dt) {
   updateSoundscape();
   if (lesson && mode !== 'car') lesson.cancel('Lesson stopped: you got out of the car');
   if (mode !== 'car') { drive.indicator = null; hud.indicators(false); hud.mirror(false); hud.limit(null); }
-  const obstacle = mode === 'car' ? { x: car.pos.x, z: car.pos.z, y: car.pos.y, r: car.model.radius * 0.6, heading: car.heading, L: car.model.length, W: car.model.width, indicator: drive.indicator }
+  const reversing = mode === 'car' && (car.gear === 'R' || (!car.drive && car.vF < -0.2) || lesson?.drill === 'reverse' || !!lesson?.drillQ?.some((d) => d.k === 'reverse'));
+  const obstacle = mode === 'car' ? { x: car.pos.x, z: car.pos.z, y: car.pos.y, r: car.model.radius * 0.6, heading: car.heading, L: car.model.length, W: car.model.width, indicator: drive.indicator, reversing }
     : mode === 'foot' ? { x: player.pos.x, z: player.pos.z, y: player.pos.y, r: 0.5 } : null;
   world.traffic?.update(dt, obstacle, camera.position);
   world.player = obstacle;

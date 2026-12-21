@@ -50,7 +50,7 @@ const STOP_BRAKE = 3.5;   // m/s2 to stop at a line
 const FOLLOW_BRAKE = 5;   // m/s2 at most behind a car
 const ACCEL = 2.4, MAX_BRAKE = 9;
 const GAP = 1.6;          // bumper to bumper in a queue (m)
-const MANOEUVRE_GAP = 7; // extra room left behind a learner reversing into a parking space (m)
+const MANOEUVRE_GAP = 10; // extra room left behind a learner reversing or in a reverse drill (m)
 const EXIT_CLEAR = false;  // traffic waits at a junction line unless there is room to come out the other side (see #exitBlocked)
 const GIVE_WAY_AT_PARKED = true; // traffic waits short of a run of parked cars for oncoming traffic (see #plan)
 const QUEUE_V = 2;       // slower than this beside a run of parked cars is a queue shuffling forward, not a car coming through (m/s)
@@ -161,7 +161,7 @@ export class KentTraffic {
       if (v > 0.3) { me.fx = vx / v; me.fz = vz / v; }
       me.stillT = me.v < 0.3 ? (me.stillT || 0) + dt : 0; // how long the player has stood: parked, not waiting at a junction
       // and how long since it last moved backwards (reversing into a parking space: give it room)
-      me.revT = v > 0.3 && obstacle.heading != null && vx * Math.sin(obstacle.heading) + vz * Math.cos(obstacle.heading) < 0 ? 0 : (me.revT ?? 99) + dt;
+      me.revT = obstacle.reversing || (v > 0.3 && obstacle.heading != null && vx * Math.sin(obstacle.heading) + vz * Math.cos(obstacle.heading) < 0) ? 0 : (me.revT ?? 99) + dt;
     } else if (!obstacle) me.v = 0;
     me.x = obstacle ? obstacle.x : null; me.z = obstacle ? obstacle.z : null;
     if (obstacle && obstacle.y != null) {
@@ -524,6 +524,7 @@ export class KentTraffic {
           // place): after a few seconds back off a couple of metres to give it room, as a driver would
           const me = this.me;
           if (v < 0.3 && A.stopT > 4 && me.v < 0.3 && obstacle.heading != null && A.fx * Math.sin(obstacle.heading) + A.fz * Math.cos(obstacle.heading) < -0.5 && g < 8 && A.backUp <= 0 && !A.noRoom) A.backUp = 2.5;
+          if (manoeuvring && v < 1.5 && g < 0 && !A.noRoom && A.backUp <= 0) A.backUp = Math.min(8, Math.max(2.5, -g + 1.5));
         }
       }
       // Near field, exactly. The test above measures the path's points against the player's centre,
@@ -1016,7 +1017,7 @@ export class KentTraffic {
     const os = A.s, oi = A.idx, oa = A.aim, ox = A.x, oz = A.z, oh = A.heading, ofx = A.fx, ofz = A.fz, on = A.nudge;
     let back = 0;
     if (A.backUp > 0 && dt > 0) { // reversing out of a jam, slowly
-      back = Math.min(A.backUp, 0.8 * dt, A.s);
+      back = Math.min(A.backUp, 1.4 * dt, A.s);
       A.s -= back; A.v = 0;
       while (A.idx > 0 && ps[A.idx] > A.s) A.idx--;
       A.aim = A.idx + 1;
