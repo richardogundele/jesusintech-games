@@ -2052,7 +2052,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       const g0 = groundY ? groundY(x, z) : 0;
       const dk = view.net.deckAt ? view.net.deckAt(p.way, view.net.sAlong(p.way, x, z)) : 0;
       return [g0 + dk, g0 + dk + 1.0];
-    }), uvWorld, trunk: p.d.cls === 'trunk' || p.d.cls === 'motorway' });
+    }), uvWorld, trunk: p.d.cls === 'trunk' || p.d.cls === 'motorway', rbs: cell.rbs, net: view.net });
   }
   // Bridges are drawn at grade for now, so a parapet or reservation barrier can lie across a road
   // that really passes under or over it: drop any such box that overlaps another way's carriageway.
@@ -2168,38 +2168,25 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       if (!ring.some((w) => w.hasDeck) && !up.has(ck(rb.x, rb.z))) return null;
       const preps = ring.map((w) => prepWay(view, w));
       const ringAt = (x, z) => { let bd = Infinity, h = 0; for (const p of preps) { const q = sNearest(p, x, z); if (q.dist < bd) { bd = q.dist; h = p.way.hasDeck ? N.deckAt(p.way, q.s) : 0; } } return h; };
-      // Pre-sample the ring deck height at 72 evenly-spaced angles around mid-carriageway and apply gentle
-      // circular Gaussian smoothing so sparse OSM ring nodes and multi-way joins never create sharp creases.
+      const rbH = (x, z) => (rb.deckProfile && N.rbDeckAt ? N.rbDeckAt(rb, x, z) : ringAt(x, z));
       const r = num(rb.r, 15), lanes = Math.max(1, num(rb.lanes, 1)), island = Math.max(1.5, Math.min(r - 3, num(rb.island, r - lanes * num(rb.laneW, r < 12 ? LW_RING_SMALL : LW))));
-      const NS = 72, midR = (island + r) / 2, TAU = Math.PI * 2;
-      let profile = new Float64Array(NS);
-      for (let k = 0; k < NS; k++) {
-        const a = (k / NS) * TAU, rx = rb.x + Math.cos(a) * midR, rz = rb.z + Math.sin(a) * midR;
-        profile[k] = up.has(ck(rx, rz)) ? N.deckBlend(rx, rz, ringAt(rx, rz), segsAt(rx, rz)) : 0;
-      }
-      for (let pass = 0; pass < 3; pass++) {
-        const nxt = new Float64Array(NS);
-        for (let k = 0; k < NS; k++) nxt[k] = 0.25 * profile[(k + NS - 1) % NS] + 0.5 * profile[k] + 0.25 * profile[(k + 1) % NS];
-        profile = nxt;
-      }
+      const NS = 24, TAU = Math.PI * 2;
       let hc = 0;
-      for (let k = 0; k < NS; k++) hc += profile[k];
+      for (let k = 0; k < NS; k++) {
+        const a = (k / NS) * TAU, rx = rb.x + Math.cos(a) * island, rz = rb.z + Math.sin(a) * island;
+        hc += up.has(ck(rx, rz)) ? N.deckBlend(rx, rz, rbH(rx, rz), segsAt(rx, rz)) : 0;
+      }
       hc /= NS;
-      const smoothAt = (dx, dz) => {
-        const a = ((Math.atan2(dz, dx) % TAU) + TAU) % TAU;
-        const f = (a / TAU) * NS, i0 = Math.floor(f) % NS, i1 = (i0 + 1) % NS, u = f - Math.floor(f);
-        return profile[i0] + (profile[i1] - profile[i0]) * u;
-      };
       return (x, z) => {
+        if (!up.has(ck(x, z))) return 0;
         const dx = x - rb.x, dz = z - rb.z, rho = Math.hypot(dx, dz);
         if (rho < 1e-6) return hc;
-        const sh = smoothAt(dx, dz);
-        if (rho < island - 0.01) return hc + (sh - hc) * (rho / island);
-        if (rho <= r + 3.5) return sh;
-        const raw = up.has(ck(x, z)) ? N.deckBlend(x, z, ringAt(x, z), segsAt(x, z)) : 0;
-        if (rho >= r + 9.5) return raw;
-        const t = (rho - (r + 3.5)) / 6.0;
-        return sh + (raw - sh) * t;
+        if (rho < island - 0.01) {
+          const ex = rb.x + (dx / rho) * island, ez = rb.z + (dz / rho) * island;
+          const eh = up.has(ck(ex, ez)) ? N.deckBlend(ex, ez, rbH(ex, ez), segsAt(ex, ez)) : 0;
+          return hc + (eh - hc) * (rho / island);
+        }
+        return N.deckBlend(x, z, rbH(x, z), segsAt(x, z));
       };
     }
     return null;
@@ -3311,8 +3298,28 @@ function findPartner(view, cell, p) {
 }
 
 /** grass central reservation between two carriageways' offside edges, with kerbs and a steel barrier on trunk roads */
-function drawReservation(p, partner, { batch, near, inBox, obbAlong, uvWorld, trunk }) {
-  const track = edgeTrack(partner, 0, 1, -1, partner.len, 3);
+function drawReservation(p, partner, { batch, near, inBox, obbAlong, uvWorld, trunk, rbs = [], net = null }) {
+  const trimBounds = (wp) => {
+    let a0 = 0, a1 = wp.len;
+    for (const arm of wp.ringArms || []) {
+      if (arm.sN < wp.len * 0.5) a0 = Math.max(a0, arm.sN + arm.trim);
+      else a1 = Math.min(a1, arm.sN - arm.trim);
+    }
+    return [a0, a1];
+  };
+  const [s0, s1] = trimBounds(p);
+  const [ps0, ps1] = trimBounds(partner);
+  if (s1 <= s0 + 1 || ps1 <= ps0 + 1) return;
+  const track = edgeTrack(partner, ps0, 1, -1, ps1, 3);
+  const inRb = (x, z, sP) => {
+    for (const rb of rbs) {
+      if (Math.hypot(x - rb.x, z - rb.z) >= num(rb.r, 15) + 0.6) continue;
+      const dp = p.way.hasDeck && net?.deckAt ? net.deckAt(p.way, sP) : 0;
+      const dr = rb.deckProfile && net?.rbDeckAt ? net.rbDeckAt(rb, x, z) : 0;
+      if (Math.abs(dp - dr) < 2.2) return true;
+    }
+    return false;
+  };
   const G = batch('grass');
   const A = [], Bp = [], mids = [];
   let run = [];
@@ -3343,11 +3350,11 @@ function drawReservation(p, partner, { batch, near, inBox, obbAlong, uvWorld, tr
     run = [];
   };
   for (const f of p.frames) {
-    if (!inBox(f.x, f.z)) { flush(); continue; }
+    if (!inBox(f.x, f.z) || f.s < s0 - 0.1 || f.s > s1 + 0.1) { flush(); continue; }
     const a = offsetPt(f, -f.hwR);
     const q = nearestOn(track, a[0], a[1]);
     const ok = q && q.dist < 32 && q.dist > 0.4 && (q.tx * f.tx + q.tz * f.tz) < -0.3 && ((q.x - f.x) * f.nx + (q.z - f.z) * f.nz) < 0;
-    if (!ok) { flush(); continue; }
+    if (!ok || inRb(a[0], a[1], f.s) || inRb(q.x, q.z, f.s) || inRb((a[0] + q.x) * 0.5, (a[1] + q.z) * 0.5, f.s)) { flush(); continue; }
     run.push([a, [q.x, q.z]]);
   }
   flush();

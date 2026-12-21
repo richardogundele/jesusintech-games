@@ -1763,6 +1763,7 @@ let camYaw = 0;
 let eyeShot = null;
 const desired = new THREE.Vector3();
 const look = new THREE.Vector3();
+const camLook = new THREE.Vector3();
 
 function camRig() {
   if (eyeShot) { desired.copy(eyeShot.pos); look.copy(eyeShot.look); return { fov: eyeShot.fov, snap: true }; }
@@ -1810,9 +1811,10 @@ function snapCamera() {
   camYaw = car ? car.heading : player.heading;
   const r = camRig();
   camera.position.copy(desired);
+  camLook.copy(look);
   camera.fov = r.fov;
   camera.updateProjectionMatrix();
-  camera.lookAt(look);
+  camera.lookAt(camLook);
 }
 
 function updateCamera(dt) {
@@ -1821,8 +1823,8 @@ function updateCamera(dt) {
   diff = Math.atan2(Math.sin(diff), Math.cos(diff));
   camYaw += diff * Math.min(1, dt * (car ? 3.2 : 5));
   const r = camRig();
-  if (r.snap) camera.position.copy(desired);
-  else camera.position.lerp(desired, 1 - Math.exp(-dt * 9));
+  if (r.snap) { camera.position.copy(desired); camLook.copy(look); }
+  else { camera.position.lerp(desired, 1 - Math.exp(-dt * 9)); camLook.lerp(look, 1 - Math.exp(-dt * 14)); }
   if (camShake > 0.002) {
     const a = camShake * 0.28;
     camera.position.x += (Math.random() - 0.5) * a;
@@ -1832,7 +1834,7 @@ function updateCamera(dt) {
   }
   camera.fov += (r.fov - camera.fov) * Math.min(1, dt * 3);
   camera.updateProjectionMatrix();
-  camera.lookAt(look);
+  camera.lookAt(camLook);
 }
 
 // ---------- on foot ----------

@@ -537,7 +537,47 @@ export class RoadNet {
     }
     // The roads that run onto a deck ramp down from those heights. Not along the decks themselves:
     // a deck is laid by its span, and a node lifted over a dip mid-span must not lift its banks.
+    const ground = groundHeight(this.data.terrain);
+    this._ground = ground;
     const nodeH = spread(deckSeeds((w, i) => this.nodeDeck.get(w.nodes[i])), false);
+    // Level compact elevated roundabouts (not explicit bridge/viaduct rings or huge motorway gyratories)
+    // so the ring sits flat instead of tilting sharply across its diameter as deck height decays.
+    for (let pass = 0; pass < 3; pass++) {
+      const rbSeeds = [];
+      for (const rb of this.roundabouts.values()) {
+        if (rb.r > 36) continue;
+        const ringWays = (rb.ringWays || []).map((id) => this.ways.get(id)).filter(Boolean);
+        if (!ringWays.length || ringWays.some((w) => w.deckH > 0)) continue;
+        const nids = new Set(rb.ringNodes || []);
+        for (const w of ringWays) for (const nid of w.nodes || []) if (nid) nids.add(nid);
+        let maxD = 0, peakW = -Infinity;
+        for (const nid of nids) {
+          const nd = this.nodes.get(nid);
+          if (!nd) continue;
+          const d = nodeH.get(nid) || 0, g = ground(nd.x, nd.z);
+          if (d > maxD) maxD = d;
+          if (d > 0.01 && g + d > peakW) peakW = g + d;
+        }
+        if (maxD < 0.4) continue;
+        const cap = maxD + 1.5;
+        rb.leveled = true;
+        for (const nid of nids) {
+          const nd = this.nodes.get(nid);
+          if (!nd) continue;
+          const d0 = nodeH.get(nid) || 0, g = ground(nd.x, nd.z);
+          const target = Math.max(d0, Math.min(cap, Math.max(0, peakW - g)));
+          if (target > d0 + 1e-4) {
+            nodeH.set(nid, target);
+            let ramp = 110;
+            for (const r of nd.ways || []) if (r.way) ramp = Math.max(ramp, rampLen(r.way));
+            rbSeeds.push({ nid, h: target, ramp });
+          }
+        }
+      }
+      if (!rbSeeds.length) break;
+      const rbH = spread(rbSeeds, false);
+      for (const [nid, h] of rbH) if (h > (nodeH.get(nid) || 0)) nodeH.set(nid, h);
+    }
     // ...and every node on such a ramp is as high as the ramp is there. nodeDeck held the nodes of
     // the bridges alone, and the road builder lifts a junction by its node's height: so on every
     // ramp the junctions stayed on the ground under the roads that met at them.
@@ -605,6 +645,38 @@ export class RoadNet {
       if (samples.every((s) => s[1] <= 0)) { w.deck = null; w.hasDeck = false; continue; }
       w.deck = (s) => interp(samples, s);
       w.hasDeck = true;
+    }
+    // Build a smooth angular deck profile for every roundabout with any raised ring way so
+    // physics and rendering read the ring continuously instead of stepping across polygon chords.
+    const NS = 72, TAU = Math.PI * 2;
+    for (const rb of this.roundabouts.values()) {
+      const ringWays = (rb.ringWays || []).map((id) => this.ways.get(id)).filter(Boolean);
+      if (!ringWays.some((w) => w.hasDeck)) continue;
+      const midR = (rb.island + rb.r) / 2;
+      let profile = new Float64Array(NS);
+      for (let k = 0; k < NS; k++) {
+        const a = (k / NS) * TAU, rx = rb.x + Math.cos(a) * midR, rz = rb.z + Math.sin(a) * midR;
+        let bd = Infinity, d = 0;
+        for (const w of ringWays) {
+          for (let i = 0; i < w.pts.length - 1; i++) {
+            const p0 = w.pts[i], p1 = w.pts[i + 1];
+            const [t, px, pz] = projSeg(p0[0], p0[1], p1[0], p1[1], rx, rz);
+            const dc = hypot(rx - px, rz - pz);
+            if (dc < bd) {
+              bd = dc;
+              d = w.hasDeck ? this.deckAt(w, w.cum[i] + t * hypot(p1[0] - p0[0], p1[1] - p0[1])) : 0;
+            }
+          }
+        }
+        profile[k] = rb.leveled ? ground(rx, rz) + d : d;
+      }
+      for (let pass = 0; pass < 2; pass++) {
+        const nxt = new Float64Array(NS);
+        for (let k = 0; k < NS; k++) nxt[k] = 0.25 * profile[(k + NS - 1) % NS] + 0.5 * profile[k] + 0.25 * profile[(k + 1) % NS];
+        profile = nxt;
+      }
+      rb.deckProfile = profile;
+      rb.profileIsWorldY = !!rb.leveled;
     }
   }
   /**
@@ -705,6 +777,15 @@ export class RoadNet {
   }
   /** deck height (0 on the ground) at arc length s along a way */
   deckAt(way, s) { return way.deck ? way.deck(Math.max(0, Math.min(way.len, s))) : 0; }
+  /** smooth angular deck height for an elevated roundabout ring at world point (x, z) */
+  rbDeckAt(rb, x, z) {
+    if (!rb?.deckProfile) return 0;
+    const NS = rb.deckProfile.length, TAU = Math.PI * 2;
+    const a = ((Math.atan2(z - rb.z, x - rb.x) % TAU) + TAU) % TAU;
+    const f = (a / TAU) * NS, i0 = Math.floor(f) % NS, i1 = (i0 + 1) % NS, u = f - Math.floor(f);
+    const val = rb.deckProfile[i0] + (rb.deckProfile[i1] - rb.deckProfile[i0]) * u;
+    return rb.profileIsWorldY ? Math.max(0, val - (this._ground ? this._ground(x, z) : 0)) : val;
+  }
   /**
    * The deck under a world point. Where a bridge crosses another road both carriageways contain
    * the point, so the caller passes its current height and the deck that keeps it closest wins:
@@ -730,7 +811,7 @@ export class RoadNet {
       const rho = rb ? hypot(x - rb.x, z - rb.z) : 0;
       const ringSpan = rb ? Math.max(way.halfW, rb.r - rb.island) : way.halfW;
       const ringOff = rb ? Math.max(0, rb.island - rho, rho - rb.r) : null;
-      const d = way.hasDeck ? this.deckAt(way, way.cum[i] + t * hypot(b[0] - a[0], b[1] - a[1])) : 0;
+      const d = rb && rb.deckProfile ? this.rbDeckAt(rb, x, z) : (way.hasDeck ? this.deckAt(way, way.cum[i] + t * hypot(b[0] - a[0], b[1] - a[1])) : 0);
       if (d > 0.05 && (rb ? (ringOff <= 4 && lat <= ringSpan + 4) : (lat <= way.halfW + 4))) {
         raised = true;
         const gLat = rb ? ringOff : lat;
@@ -797,7 +878,8 @@ export class RoadNet {
     // the level is that of the nearest centre line within HB of ref, so that two roads asking about the same point get the same answer
     let level = ref, nearest = Infinity;
     for (const [way, e] of best) {
-      e[2] = way.hasDeck ? this.deckAt(way, e[1]) : 0;
+      const rb = way.rb ? this.roundabouts.get(way.rb) : null;
+      e[2] = rb && rb.deckProfile ? this.rbDeckAt(rb, x, z) : (way.hasDeck ? this.deckAt(way, e[1]) : 0);
       if (e[0] < nearest && Math.abs(e[2] - ref) < HB) { nearest = e[0]; level = e[2]; }
     }
     let sw = 0, sh = 0;

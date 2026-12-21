@@ -360,7 +360,12 @@ export class Car {
     const accel = (this.vF - prevVF) / Math.max(dt, 1e-4);
     this.accelSmoothed += (accel - this.accelSmoothed) * Math.min(1, dt * 6);
     this.slip = Math.abs(vR);
-    this.pos.y = world.heightAt ? world.heightAt(this.pos.x, this.pos.z, this.pos.y) : 0; // sit on the road: hills, and a flyover's deck
+    const targetY = world.heightAt ? world.heightAt(this.pos.x, this.pos.z, this.pos.y) : 0; // sit on the road: hills, and a flyover's deck
+    if (dt > 0 && Math.abs(targetY - this.pos.y) < 0.8) {
+      this.pos.y += (targetY - this.pos.y) * (1 - Math.exp(-dt * 28));
+    } else {
+      this.pos.y = targetY;
+    }
     this.sync(dt);
     return { hit, impact };
   }

@@ -30,6 +30,9 @@ export class FreeExam {
     this.jnAt = -99; this.jn = null; // the junction ahead, looked up on a throttle
     this.wrongDist = 0; this.taughtOneWay = false; // metres driven against a one-way street
     this.lastLimit = null;
+    this.prevLim = null;
+    this.limDropT = -99;
+    this.prevVF = null;
   }
 
   get counts() {
@@ -61,8 +64,12 @@ export class FreeExam {
     const mph = car.speedKmh * MPH;
     // the limit at the car, or a sensible 30 where a world doesn't post one
     const limit = world.speedLimitAt?.(car.pos.x, car.pos.z) ?? 30;
-    if (this.held('vfast', mph > limit + 10, dt, 0.8)) { this.timers.fast = 0; this.fault('serious', 'Speed (well over the limit)', 'vspeed', 12); }
-    else if (this.held('fast', mph > limit + 2, dt, 1.2)) this.fault('minor', `Speed (over ${Math.round(limit)})`, 'speed', 10);
+    if (this.prevLim != null && limit < this.prevLim) this.limDropT = this.t;
+    this.prevLim = limit;
+    const slowingAfterDrop = this.t - this.limDropT < 3.5 && (car.accelSmoothed < -0.5 || car.vF < (this.prevVF ?? car.vF) - 0.01);
+    this.prevVF = car.vF;
+    if (this.held('vfast', !slowingAfterDrop && mph > limit + 10, dt, 1.0)) { this.timers.fast = 0; this.fault('serious', 'Speed (well over the limit)', 'vspeed', 12); }
+    else if (this.held('fast', !slowingAfterDrop && mph > limit + 3, dt, 1.5)) this.fault('minor', `Speed (over ${Math.round(limit)})`, 'speed', 10);
     // collisions (impact comes from the car's crash response)
     if (res?.impact > 6) this.fault('dangerous', 'Control: collision', 'crash', 3);
     else if (res?.hit || res?.impact > 3) this.fault('serious', 'Control: hit something', 'hit', 3);
@@ -160,7 +167,7 @@ export class FreeExam {
   routines(dt, car, world, ctx = {}) {
     const mph = car.speedKmh * MPH, v = car.vF;
     const sinceMirror = this.t - this.mirrorAt;
-    const fresh = sinceMirror < 4; // a check still counts as "just looked" for four seconds
+    const fresh = sinceMirror < 8; // a check still counts as "just looked" for eight seconds
 
     // ---- POM: moving off ----
     const stopped = Math.abs(v) < 0.4;
@@ -201,7 +208,9 @@ export class FreeExam {
     if (net && net.nearest && Math.abs(v) > 2) {
       const h = net.nearest(car.pos.x, car.pos.z, 12);
       const w2 = h && h.way;
-      const signed = w2 && h.dist < w2.halfW && w2.oneway && !w2.rb && !w2.link && !w2.dual && !w2.nsl
+      const hY = w2 && (world.heightAt ? world.heightAt(car.pos.x, car.pos.z, null) : 0) + (w2.hasDeck ? net.deckAt(w2, h.s) : 0);
+      const sameLevel = !w2 || Math.abs((car.pos.y || 0) - hY) <= 2.5;
+      const signed = sameLevel && w2 && h.dist < w2.halfW && w2.oneway && !w2.rb && !w2.link && !w2.dual && !w2.nsl
         && w2.limit <= 40 && ONE_WAY_CLS.has(w2.cls) && w2.len >= 25;
       // the dot is against the way's own direction; the sign of vF handles driving in reverse
       const facing = signed ? (h.dir[0] * Math.sin(car.heading) + h.dir[1] * Math.cos(car.heading)) * Math.sign(v) : 0;

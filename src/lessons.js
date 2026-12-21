@@ -283,6 +283,9 @@ export class LessonRun {
     this.dist = 0;
     this.sig = [];        // { dir, s, t, fresh } samples while an indicator is on
     this.lastInd = null;
+    this.prevLimit = null;
+    this.limitDropT = -99;
+    this.prevVF = null;
     this.mirror = [];     // { s, t } mirror checks
     this.cool = {};
     this.timers = {};
@@ -463,14 +466,31 @@ export class LessonRun {
         const sigEnd = ref + 9;
         const hasSig = signalled(want, back(85), sigEnd) || (this.kent && freshSignal(want, Math.max(ref - 95, e.prevRef ?? 5), sigEnd));
         if (want !== 'none' && !hasSig) this.fault('minor', 'Signals: necessary');
+        const heldSig = (dir, s0, s1) => {
+          const xs = this.sig.filter((x) => x.dir === dir && x.s >= s0 && x.s <= s1);
+          return xs.length > 0 && xs[xs.length - 1].t - xs[0].t >= 0.6;
+        };
         const other = want === 'left' ? 'right' : want === 'right' ? 'left' : null;
-        const wrong = want === 'none' ? anySignal(back(60), ref) : signalled(other, back(60), ref + 1) ? other : null;
+        const wBack = back(45);
+        let wrong = null;
+        if (want === 'none') {
+          wrong = heldSig('left', wBack, ref - 2) ? 'left' : heldSig('right', wBack, ref - 2) ? 'right' : null;
+        } else if (other) {
+          const oSigs = this.sig.filter((x) => x.dir === other && x.s >= wBack && x.s <= ref + 1);
+          if (oSigs.length) {
+            const lastO = oSigs[oSigs.length - 1];
+            const heldLong = lastO.t - oSigs[0].t >= 0.6;
+            const corrected = this.sig.some((x) => x.dir === want && x.s >= wBack && x.s <= ref + 1 && x.t > lastO.t);
+            const stillOn = lastO.s > ref - 5;
+            if ((heldLong && !corrected) || stillOn) wrong = other;
+          }
+        }
         if (wrong) {
           // still flashing from the turn before (never cancelled) rather than a wrong signal given here: say so
-          const leftOn = this.sig.some((x) => x.dir === wrong && x.s < back(60) && x.s > back(60) - 10);
+          const leftOn = this.sig.some((x) => x.dir === wrong && x.s < wBack && x.s > wBack - 10);
           this.fault('minor', leftOn ? `Signals: correctly (${wrong} indicator left on)` : 'Signals: correctly');
         }
-        if (!mirrors(ref - 120, ref + 2)) this.fault('minor', 'Mirrors: change direction');
+        if (!mirrors(ref - 120, ref + 9)) this.fault('minor', 'Mirrors: change direction');
       }
       // emerging: you must slow right down (or stop) in the last 15 m to look properly
       const giveWay = e.kind === 'emerge' || (this.kent && e.kind === 'cross');
@@ -505,7 +525,7 @@ export class LessonRun {
       if (this.kent && e.kind === 'rb' && e.seenRing == null && s > e.entryS - 3) e.seenRing = this.rbConflict({ pos: posAtS(this, e.entryS + 1.7) }, 18, e.rb);
       if (e.kind === 'rb' && !e.entryDone && crossed(e.entryS + 1.7)) {
         e.entryDone = true;
-        if (mph > 16) this.fault('minor', 'Junctions: approach speed');
+        if (mph > 21) this.fault('minor', 'Junctions: approach speed');
         if (this.rbConflict(car, 18, this.kent ? e.rb : e.node) && (!this.kent || e.seenRing)) this.fault('serious', 'Junctions: observation (did not give way to the right)');
       }
       if (this.kent) { this.kentEvent(e, car, s, mph, dt, crossed, signalled, mirrors); continue; }
@@ -522,8 +542,12 @@ export class LessonRun {
     // ---- continuous marking ----
     // Kent: the limit of the road the route is on (nearest() can't tell a bridge from the road under it)
     const limit = this.kent && this.dist < 6 ? this.route.pts[this.idx].road?.limit ?? this.world.speedLimitAt(car.pos.x, car.pos.z) : this.world.speedLimitAt(car.pos.x, car.pos.z);
-    if (this.held('fast', mph > limit + 2, dt, 1.5)) this.fault('minor', 'Speed', 'speed', 12);
-    if (this.held('vfast', mph > limit + 10, dt, 1.0)) this.fault('serious', 'Speed (well over the limit)', 'vspeed', 15);
+    if (this.prevLimit != null && limit < this.prevLimit) this.limitDropT = this.t;
+    this.prevLimit = limit;
+    const slowingAfterDrop = this.t - this.limitDropT < 3.5 && (car.accelSmoothed < -0.5 || car.vF < (this.prevVF ?? car.vF) - 0.01);
+    this.prevVF = car.vF;
+    if (this.held('fast', !slowingAfterDrop && mph > limit + 3, dt, 1.8)) this.fault('minor', 'Speed', 'speed', 12);
+    if (this.held('vfast', !slowingAfterDrop && mph > limit + 10, dt, 1.2)) this.fault('serious', 'Speed (well over the limit)', 'vspeed', 15);
     const nearJ = this.nearJunction();
     const pullingUp = s > this.route.length - 60;
     const here = this.route.pts[this.idx];
@@ -554,15 +578,18 @@ export class LessonRun {
     }
     // clearance past the cars parked along the street: a door's width is the standard, and a hand's
     // width is a scrape waiting to happen (the route itself passes them with 0.6 m to spare)
-    if (this.kent && this.world.net?.parked && !parkPhase && mph > 3 && this.t - (this.clearT || -9) > 0.25) { // (not during a manoeuvre: parking is done inches from them)
+    const nearAngledStop = this.events.some((e) => e.kind === 'stop' && e.angled && Math.abs(s - e.s) < 25);
+    if (this.kent && this.world.net?.parked && !parkPhase && !nearAngledStop && mph > 5 && this.t - (this.clearT || -9) > 0.25) { // (not during a manoeuvre: parking is done inches from them)
       this.clearT = this.t;
       const fx = Math.sin(car.heading), fz = Math.cos(car.heading), hw = car.model.width / 2, hl = car.model.length / 2;
       for (const c of this.world.net.parked.near(car.pos.x, car.pos.z, 8)) {
+        const cY = this.world.heightAt ? this.world.heightAt(c.x, c.z, null) : 0;
+        if (Math.abs((car.pos.y || 0) - cY) > 2.5) continue;
         const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz, la = Math.abs(dx * fz - dz * fx);
         if (Math.abs(al) > hl + c.len / 2) continue;
         const gap = la - hw - 0.95;
-        if (gap < 0.15) this.fault('serious', 'Clearance: too close to a parked car', 'clear', 10);
-        else if (gap < 0.35) this.fault('minor', 'Clearance: passing parked cars', 'clear', 10);
+        if (gap < 0.10) this.fault('serious', 'Clearance: too close to a parked car', 'clear', 10);
+        else if (gap < 0.30 && mph > 10) this.fault('minor', 'Clearance: passing parked cars', 'clear', 10);
       }
     }
     if (this.kent && !parkPhase) this.meeting(dt, car, mph);
@@ -618,6 +645,7 @@ export class LessonRun {
     if (car.drive) this.controlFaults(dt, car, mph, nearJ);
     if (ctl.hit) this.fault('dangerous', 'Control: collision', 'hit', 5);
     for (const p of this.people()) {
+      if (p.y != null && Math.abs((car.pos.y || 0) - p.y) > 2.5) continue;
       const dp = Math.hypot(p.x - car.pos.x, p.z - car.pos.z);
       // Kent: someone crossing close in front, or anyone the car runs into at more than a crawl (KentTraffic's
       // pavement walkers cut across the mouths of side roads and can step against a car edging up to a line)
@@ -625,13 +653,17 @@ export class LessonRun {
     }
     if (this.endNow) { this.endOnFault(car, this.endNow); return; }
     const waitingAhead = this.events.some((e) => (this.kent ? WAIT_KENT : WAIT_WM).includes(e.kind) && s > (e.lineS ?? e.entryS ?? e.s) - 45 && s < (e.lineS ?? e.entryS ?? e.s) + 4)
-      || (this.kent && (here.man || parkPhase || this.meetWait || this.queued(car) || this.estop?.state === 'braking'));
+      || (this.kent && (here.man || parkPhase || this.meetWait || this.queued(car) || this.estop?.state === 'braking'))
+      || this.drillQ.length > 0 || this.events.some((e) => e.kind === 'pullright' && e.said && e.phase !== 'done');
     if (this.held('slow', this.moved && !waitingAhead && !pullingUp && !nearJ && !parked && mph < Math.min(8, limit * 0.3), dt, 12)) this.fault('minor', 'Progress: undue hesitation', 'slow', 25);
 
     // ---- no entry: the wrong way along a one-way street (only off the route: the route itself is legal) ----
     if (this.kent && this.dist > 4 && mph > 2) {
       const h = this.world.net.nearest(car.pos.x, car.pos.z, 8);
-      if (h && h.way.oneway && !h.way.rb && h.dist < h.way.halfW && h.dir[0] * Math.sin(car.heading) + h.dir[1] * Math.cos(car.heading) < -0.5) this.fault('serious', 'Response to signs and signals: traffic signs (no entry: wrong way down a one-way street)', 'noentry', 30);
+      if (h && h.way.oneway && !h.way.rb && h.dist < h.way.halfW && h.dir[0] * Math.sin(car.heading) + h.dir[1] * Math.cos(car.heading) < -0.5) {
+        const hY = (this.world.heightAt ? this.world.heightAt(car.pos.x, car.pos.z, null) : 0) + (h.way.hasDeck ? this.world.net.deckAt(h.way, h.s) : 0);
+        if (Math.abs((car.pos.y || 0) - hY) <= 2.5) this.fault('serious', 'Response to signs and signals: traffic signs (no entry: wrong way down a one-way street)', 'noentry', 30);
+      }
     }
     // ---- off route ----
     if (this.kent && this.dist < 6) this.goodS = s;
@@ -999,7 +1031,7 @@ export class LessonRun {
   }
 
   people() {
-    if (this.kent) return (this.world.traffic?.peds || []).map((p) => ({ x: p.x, z: p.z, kind: p.inRoad ? 'in the road' : 'pavement', inRoad: p.inRoad }));
+    if (this.kent) return (this.world.traffic?.peds || []).map((p) => ({ x: p.x, z: p.z, y: p.mesh ? p.mesh.position.y : (this.world.heightAt ? this.world.heightAt(p.x, p.z, null) : 0), kind: p.inRoad ? 'in the road' : 'pavement', inRoad: p.inRoad }));
     const list = [];
     for (const c of this.world.crossers || []) list.push({ x: c.mesh.position.x, z: c.mesh.position.z, kind: c.state });
     for (const p of this.world.traffic?.peds || []) list.push({ x: p.x, z: p.z, kind: 'pavement' });
@@ -1111,6 +1143,25 @@ export class LessonRun {
     const net = this.world.net, sw = net.sAlong(w, car.pos.x, car.pos.z), c = net.pointAt(w, sw), d = net.dirAt(w, sw);
     return w.halfW - ((car.pos.x - c[0]) * d[1] - (car.pos.z - c[1]) * d[0]) * ((here.dir ?? 1) < 0 ? -1 : 1);
   }
+  /** true when the car's nearside edge lies across an intersecting road's mouth (open tarmac, no kerb) */
+  inSideRoadMouth(car, w) {
+    const net = this.world.net;
+    if (!net?.grid) return false;
+    const fx = Math.sin(car.heading), fz = Math.cos(car.heading), hw = (car.model?.width || 1.9) / 2;
+    const lx = car.pos.x + fz * hw, lz = car.pos.z - fx * hw;
+    const myDeck = this.world.heightAt ? (car.pos.y - this.world.heightAt(car.pos.x, car.pos.z, null)) : 0;
+    for (const { way: o, i } of net.grid.near(lx, lz, 14)) {
+      if (o === w || o.id === w.id || o.cls === 'service') continue;
+      const a = o.pts[i], b = o.pts[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((lx - a[0]) * dx + (lz - a[1]) * dz) / L2));
+      const d = Math.hypot(lx - a[0] - dx * t, lz - a[1] - dz * t);
+      if (d >= o.halfW + 1.0) continue;
+      const oDeck = o.hasDeck ? net.deckAt(o, o.cum[i] + Math.sqrt(L2) * t) : 0;
+      if (Math.abs(oDeck - myDeck) > 2.5) continue;
+      return true;
+    }
+    return false;
+  }
   laneW(here) {
     const w = this.world.net.ways.get(here.way);
     return !w ? LW : w.oneway ? w.width / Math.max(1, w.lanesF) : w.halfW / Math.max(1, (here.dir ?? 1) < 0 ? w.lanesB : w.lanesF);
@@ -1144,8 +1195,8 @@ export class LessonRun {
         if (this.held(`ring${e.entryS}`, k !== e.ringLane && laneAt(p.x, p.z) === e.ringLane, dt, 1.2)) { e.ringDone = true; this.fault('minor', 'Positioning: lane discipline (on the roundabout)'); }
       }
       // leaving: the exit lane
-      if (!e.exDone && s > e.exitS + 8 && s < e.exitS + 35 && here.road?.lanes >= 2 && !here.rb && this.dist < 6
-        && this.held(`ex${e.entryS}`, this.carLane(here) !== Math.min(e.exitLane, here.road.lanes), dt, 1)) { e.exDone = true; this.fault('minor', 'Positioning: lane discipline (leaving the roundabout)'); }
+      if (!e.exDone && s > e.exitS + 14 && s < e.exitS + 38 && here.road?.lanes >= 2 && !here.rb && this.dist < 6
+        && this.held(`ex${e.entryS}`, this.carLane(here) !== Math.min(e.exitLane, here.road.lanes), dt, 1.5)) { e.exDone = true; this.fault('minor', 'Positioning: lane discipline (leaving the roundabout)'); }
       // past the exit before yours: mirrors and a left signal for your exit
       if (!e.exitSigDone && s > e.exitS + 10) {
         e.exitSigDone = true;
@@ -1192,7 +1243,9 @@ export class LessonRun {
         e.done = true;
         if (!signalled('left', e.s - 120, s + 1)) this.fault('minor', 'Signals: necessary (pulling up)');
         if (!mirrors(e.s - 130, s + 1)) this.fault('minor', 'Mirrors: signalling (pulling up)');
-        if (this.lat < -0.5) this.fault('minor', 'Positioning: too far from the kerb');
+        const wStop = this.world.net?.ways.get(here.way);
+        const stopKerbGap = wStop ? this.edgeGap(car, here, wStop) - (car.model?.width || 1.9) / 2 : -this.lat;
+        if (stopKerbGap > 0.85) this.fault('minor', 'Positioning: too far from the kerb');
         this.moved = false; this.afterStop = false;
         this.stopN++;
         const q = this.def.drills?.[`stop${this.stopN}`];
@@ -1283,8 +1336,9 @@ export class LessonRun {
       // and the edge as measured from the car: a lane change's diagonal is labelled with one lane but lies
       // between two, so a car holding the left lane through one was "off the carriageway" (Birmingham seed 4)
       const gap = lane === 1 && this.lat > kerb - 0.8 ? this.edgeGap(car, here, w) : Infinity;
-      if (lane === 1 && this.held('kerb', this.lat > kerb - 0.8 && gap < 0.8, dt, 0.2)) this.fault('minor', 'Control: steering (ran onto the edge line)', 'kerb', 8);
-      if (lane === 1 && this.held('pave', this.lat > kerb + 0.05 && gap < -0.05, dt, 0.3)) this.fault('serious', 'Control: steering (left the carriageway)', 'pave', 10);
+      const inMouth = gap < 0.8 && this.inSideRoadMouth(car, w);
+      if (lane === 1 && this.held('kerb', this.lat > kerb - 0.8 && gap < 0.8 && !inMouth, dt, 0.2)) this.fault('minor', 'Control: steering (ran onto the edge line)', 'kerb', 8);
+      if (lane === 1 && this.held('pave', this.lat > kerb + 0.05 && gap < -0.05 && !inMouth, dt, 0.3)) this.fault('serious', 'Control: steering (left the carriageway)', 'pave', 10);
       return;
     }
     this.lane = null;
@@ -1292,13 +1346,14 @@ export class LessonRun {
     if (nearJ || here.man || inPullRight) return;
     // one lane each way (or a one-lane one-way street): keep left of the centre line, off the kerb
     const k = here.lane || 1, off = w.halfW - (k - 0.5) * this.laneW(here); // lane centre from the centreline, + = left of travel
-    const kerb = w.halfW - off - (here.off || 0);
-    if (!w.oneway) {
+    if (!w.oneway && !here.parked && !this.parkedAhead(car, 22)) {
       if (this.held('wide', this.lat < -(off - 0.35), dt, 2)) this.fault('minor', 'Positioning: normal driving', 'pos', 10);
       if (this.held('wrong', this.lat < -(off + 0.75), dt, 1.5)) this.fault('serious', 'Positioning: driving on the wrong side', 'pos2', 12);
     }
-    if (this.held('kerb', this.lat > kerb - 0.8, dt, 0.15)) this.fault('minor', 'Control: steering (hit the kerb)', 'kerb', 8);
-    if (this.held('pave', this.lat > kerb + 0.05, dt, 0.3)) this.fault('serious', 'Control: steering (mounted the pavement)', 'pave', 10);
+    const gap = this.edgeGap(car, here, w);
+    const inMouth = gap < 0.75 && this.inSideRoadMouth(car, w);
+    if (this.held('kerb', gap < 0.75 && !inMouth, dt, 0.15)) this.fault('minor', 'Control: steering (hit the kerb)', 'kerb', 8);
+    if (this.held('pave', gap < -0.05 && !inMouth, dt, 0.3)) this.fault('serious', 'Control: steering (mounted the pavement)', 'pave', 10);
   }
   /**
    * Traffic on the main road coming to this junction: moving, within r m (or `secs` s) of the node,
@@ -1484,7 +1539,11 @@ export class LessonRun {
       } else {
         if (!signalled(this.sig, 'left', end.s - 110)) this.fault('minor', 'Signals: necessary (pulling up)');
         if (!this.mirror.some((m) => m.s >= end.s - 120)) this.fault('minor', 'Mirrors: signalling (pulling up)');
-        if (this.lat < -0.4) this.fault('minor', 'Positioning: too far from the kerb');
+        if (this.kent) {
+          const here = this.route.pts[this.idx], wEnd = this.world.net?.ways.get(here?.way);
+          const kerbGap = wEnd ? this.edgeGap(car, here, wEnd) - (car.model?.width || 1.9) / 2 : -this.lat;
+          if (kerbGap > 0.85) this.fault('minor', 'Positioning: too far from the kerb');
+        } else if (this.lat < -0.4) this.fault('minor', 'Positioning: too far from the kerb');
       }
     }
     this.report(car, false);
@@ -1626,7 +1685,7 @@ const SATNAV = ['turn', 'emerge', 'cross', 'mini', 'rb', 'merge', 'diverge'];
 /** a person touching the car's body (its box, with a hand's width to spare) */
 function touching(car, p) {
   const fx = Math.sin(car.heading), fz = Math.cos(car.heading), dx = p.x - car.pos.x, dz = p.z - car.pos.z;
-  return Math.abs(dx * fx + dz * fz) < car.model.length / 2 + 0.15 && Math.abs(dx * fz - dz * fx) < car.model.width / 2 + 0.15;
+  return Math.abs(dx * fx + dz * fz) < car.model.length / 2 && Math.abs(dx * fz - dz * fx) < car.model.width / 2;
 }
 // every arc length an event carries, for a route that takes over part way along another (reroute,
 // spliceRoute). laneChangeS was not among them: a roundabout met after a reroute kept its "change lane
