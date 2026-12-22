@@ -1129,6 +1129,201 @@ function ringCross(p, arm, R, off) {
   return { t: hi, pt: at(hi)[0] };
 }
 
+/** is (x, z) inside the polygon pts (even-odd)? */
+function inPoly(pts, x, z) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, zi] = pts[i], [xj, zj] = pts[j];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * The tarmac a roundabout lays beyond its circle, arm by arm: the cap between the arm's trimmed end
+ * and the circle (out to where each of its edges reaches the ring), its bell mouths (ringFillet)
+ * and the arm's own ribbon on from its trim. drawRoundabout draws the caps and the bell mouths from
+ * here, and wayCuts and the ring's own kerb ask covers() so that nothing of a kerb, a footway or an
+ * edge line is laid on it: the kerb of an arm ran on across the mouth of the next arm where two meet
+ * the ring close together, the ring's kerb ended in a tab inside a mouth wider than the two points
+ * its edges reach the circle at, and the edge lines of two one-way arms crossed on the tarmac between
+ * them. Each arm: the ringArm record with p (its prepWay), key 'way:node', fe (the frame at its trim),
+ * cl / cr (its corners there), mouthLeft / mouthRight (where its kerb lines reach the ring, or the
+ * corners where those are nearer), cap and fans (polygons), bb (their bounds).
+ */
+const RIB_REACH = 45;
+const TARMAC = new WeakMap();
+function ringTarmac(view, rb) {
+  if (TARMAC.has(rb)) return TARMAC.get(rb);
+  const cx = rb.x, cz = rb.z, r = num(rb.r, 15), TAU = 2 * Math.PI;
+  const angleOf = (q) => Math.atan2(q[1] - cz, q[0] - cx);
+  const segs = Math.max(64, Math.round(r * 6));
+  const arcPts = (rad, a0, a1) => { const n = Math.max(2, Math.ceil(Math.abs(a1 - a0) / (TAU / segs))); const out = []; for (let k = 0; k <= n; k++) out.push([cx + Math.cos(a0 + ((a1 - a0) * k) / n) * rad, cz + Math.sin(a0 + ((a1 - a0) * k) / n) * rad]); return out; };
+  const T = { arms: [], covers: null, kerbRuns: null, paveRuns: null };
+  TARMAC.set(rb, T);
+  const ringWays = (rb.ringWays || []).map((id) => view.ways.get(id)).filter(Boolean);
+  const nodeIds = new Set([...(rb.ringNodes || []), ...(rb.arms || []).map((a) => a.node)]);
+  for (const w of ringWays) for (const nid of w.nodes || []) if (nid) nodeIds.add(nid);
+  const seen = new Set();
+  for (const nid of nodeIds) {
+    const node = view.nodes.get(nid);
+    if (!node) continue;
+    for (const wid of node.wayIds) {
+      const w = view.ways.get(wid);
+      if (!w || view.ringWayRb.get(wid) || !w.pts || seen.has(`${wid}:${nid}`)) continue;
+      seen.add(`${wid}:${nid}`);
+      const ap = prepWay(view, w);
+      const arm = ap.ringArms.find((x) => x.nid === nid);
+      if (!arm) continue;
+      const a = { ...arm, p: ap, key: `${wid}:${nid}` };
+      const fe = frameAt(ap.frames, a.sN + a.dir * a.trim);
+      const cl = offsetPt(fe, fe.hwL), cr = offsetPt(fe, -fe.hwR);
+      const leftCorner = a.dir === -1 ? cr : cl, rightCorner = a.dir === -1 ? cl : cr; // the arm's own left / right
+      // the mouth's corners: where each edge reaches the ring, if that is nearer the ring than where the ribbon stops
+      const xl = ringCross(ap, a, r, (f) => f.hwL), xr = ringCross(ap, a, r, (f) => -f.hwR);
+      const mL = xl.t < a.trim ? xl.pt : cl, mR = xr.t < a.trim ? xr.pt : cr;
+      const fans = [];
+      for (const side of [1, -1]) {
+        const F = ringFillet(view, ap, a, side);
+        if (!F.u) continue;
+        // (the curve's angles round O, for the kerb on it: from TA the short way to TB, as filletArc)
+        const b0 = Math.atan2(F.TA[1] - F.O[1], F.TA[0] - F.O[0]);
+        let db = Math.atan2(F.TB[1] - F.O[1], F.TB[0] - F.O[0]) - b0; while (db > Math.PI) db -= TAU; while (db < -Math.PI) db += TAU;
+        fans.push({ F, side, arc: filletArc(F), pts: [F.P0, ...filletArc(F)], b0, db });
+      }
+      // a bell mouth whose square corner lies back behind the node (an arm that comes in at a slant, one
+      // edge still outside the ring at its node): the mouth runs on to that corner, so the ground between
+      // the edge carried on, the curve and the ring is the arm's tarmac too (it was bare: under the ring's
+      // footway, laid on the road there, until that gave way to the arm). Without a bell mouth on that
+      // side there's no kerb to border the edge carried on, and the mouth stops at the node as before.
+      const corner = (side) => { const f = fans.find((q) => q.side === side); return f && Math.hypot(f.F.P0[0] - (side > 0 ? mL : mR)[0], f.F.P0[1] - (side > 0 ? mL : mR)[1]) > 0.01 ? f.F.P0 : null; };
+      const eL = xl.t === 0 ? corner(1) : null, eR = xr.t === 0 ? corner(-1) : null;
+      const mouthLeft = a.dir === -1 ? mR : mL, mouthRight = a.dir === -1 ? mL : mR;
+      const inLeft = a.dir === -1 ? eR : eL, inRight = a.dir === -1 ? eL : eR;
+      const aR = angleOf(inRight || mouthRight);
+      let da = angleOf(inLeft || mouthLeft) - aR; while (da > Math.PI) da -= TAU; while (da < -Math.PI) da += TAU;
+      const cap = [rightCorner, mouthRight, ...(inRight ? [inRight] : []), ...arcPts(r, aR, aR + da), ...(inLeft ? [inLeft] : []), mouthLeft, leftCorner].filter((q, i, A) => !i || Math.hypot(q[0] - A[i - 1][0], q[1] - A[i - 1][1]) > 0.01);
+      const bb = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const q of [...cap, ...fans.flatMap((f) => f.pts)]) { if (q[0] < bb[0]) bb[0] = q[0]; if (q[1] < bb[1]) bb[1] = q[1]; if (q[0] > bb[2]) bb[2] = q[0]; if (q[1] > bb[3]) bb[3] = q[1]; }
+      Object.assign(a, { fe, cl, cr, leftCorner, rightCorner, mouthLeft, mouthRight, cap, fans, bb, sides: [[rightCorner, mouthRight], [mouthLeft, leftCorner]], pad: a.d.pave ? KERB_W : 0 });
+      T.arms.push(a);
+    }
+  }
+  // the flush hatched gore between a one-way entry and exit of the same road (drawRoundabout hatches
+  // it): its strip from where both arms' ribbons stop, and the mouth of it between the ring and
+  // there, so the ring's kerb and footway give way to it as to the arms (they ran across the end of
+  // the gore, a kerb laid on the tarmac with grass and a loose slab of the strip beyond it)
+  T.gores = [];
+  for (const a of T.arms) {
+    if (!a.d.oneway || a.dir !== -1 || a.d.pave || a.d.dual) continue;
+    const exit = T.arms.find((x) => x !== a && x.d.oneway && x.dir === 1 && !x.d.pave && !x.d.dual && Math.hypot(x.node.x - a.node.x, x.node.z - a.node.z) < 30 && (x.d.ref || x.d.name) === (a.d.ref || a.d.name));
+    if (!exit) continue;
+    const entryTrack = edgeTrack(a.p, a.sN - a.trim, -1, -1, 32, 2), exitTrack = edgeTrack(exit.p, exit.sN + exit.trim, 1, -1, 40, 2);
+    const L = [], R = [];
+    for (const e of entryTrack) {
+      const q = nearestOn(exitTrack, e.x, e.z);
+      if (!q || q.dist > 10 || q.dist < 0.4) break;
+      L.push([e.x, e.z]); R.push([q.x, q.z]);
+    }
+    if (L.length < 3) continue;
+    // (the entry's edge on the gore is its own left, the exit's its own right)
+    const aL = angleOf(a.mouthLeft);
+    let da = angleOf(exit.mouthRight) - aL; while (da > Math.PI) da -= TAU; while (da < -Math.PI) da += TAU;
+    const mouth = Math.abs(da) < Math.PI / 2 ? [a.leftCorner, a.mouthLeft, ...arcPts(r, aL, aL + da), exit.mouthRight, exit.rightCorner] : [];
+    const strip = [...L, ...R.slice().reverse()];
+    const g = { entry: a, exit, L, R, mouth, strip, bb: [Infinity, Infinity, -Infinity, -Infinity] };
+    for (const q of [...mouth, ...strip]) { if (q[0] < g.bb[0]) g.bb[0] = q[0]; if (q[1] < g.bb[1]) g.bb[1] = q[1]; if (q[0] > g.bb[2]) g.bb[2] = q[0]; if (q[1] > g.bb[3]) g.bb[3] = q[1]; }
+    T.gores.push(g);
+  }
+  /** is (x, z) on arm a's own ribbon, on from its trim (within RIB_REACH of the ring node), or within pad of its edge? */
+  const onRibbon = (a, x, z, pad) => {
+    if ((x - a.node.x) ** 2 + (z - a.node.z) ** 2 > RIB_REACH * RIB_REACH) return false;
+    const q = sNearest(a.p, x, z);
+    const along = a.dir > 0 ? q.s - a.sN : a.sN - q.s;
+    if (along < a.trim - 0.05 || along > RIB_REACH) return false;
+    const f = frameAt(a.p.frames, q.s);
+    // (a point off the end of the way projects onto its last frame: it is beside the ribbon, not on
+    // it, and the mouth's own tarmac covers the ground between that end and the ring)
+    if ((q.s <= 1e-3 || q.s >= a.p.len - 1e-3) && Math.abs((x - f.x) * f.tx + (z - f.z) * f.tz) > 0.05) return false;
+    return q.dist < ((x - f.x) * f.nx + (z - f.z) * f.nz > 0 ? f.hwL : f.hwR) + pad - 0.05;
+  };
+  const distSeg = (a, b, x, z) => { const dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz; const u = L2 > 1e-9 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2)) : 0; return Math.hypot(a[0] + dx * u - x, a[1] + dz * u - z); };
+  /** is (x, z) on the kerb round a bell mouth: the band KERB_W wide on the far side of the curve from the road, between its two ends */
+  const onFanKerb = (fan, x, z) => {
+    const d = Math.hypot(x - fan.F.O[0], z - fan.F.O[1]);
+    if (d > fan.F.rf + 0.02 || d < fan.F.rf - KERB_W - 0.02) return false;
+    let u = Math.atan2(z - fan.F.O[1], x - fan.F.O[0]) - fan.b0; while (u > Math.PI) u -= TAU; while (u < -Math.PI) u += TAU;
+    return fan.db >= 0 ? u >= 0 && u <= fan.db : u <= 0 && u >= fan.db;
+  };
+  /**
+   * is (x, z) on the tarmac of any arm but the one with key `except` (its ribbon: but any arm of way
+   * `exceptWay`)? Not the circle itself. With `kerbs`, under an arm's own kerb beside that tarmac too
+   * (pad: its kerb's width, where it has one, and the kerb round each bell mouth): the ring's kerb
+   * and footway ask so, since the arm's kerb runs there and the ring's would only lie under it. (Not
+   * under the arm's footway: that is brought in to the ring's kerb, and the ring's footway behind
+   * that stays. Asked to give way to each other, neither was drawn: a triangle of bare ground.)
+   */
+  T.covers = (x, z, except = null, exceptWay = null, kerbs = false) => {
+    for (const a of T.arms) {
+      if (a.key === except) continue;
+      const pad = kerbs ? a.pad : 0;
+      if (x >= a.bb[0] - pad && x <= a.bb[2] + pad && z >= a.bb[1] - pad && z <= a.bb[3] + pad) {
+        if (a.cap.length >= 3 && inPoly(a.cap, x, z)) return true;
+        for (const fan of a.fans) if (inPoly(fan.pts, x, z)) return true;
+        if (pad) for (const [q0, q1] of a.sides) if (distSeg(q0, q1, x, z) < pad) return true;
+        if (kerbs) for (const fan of a.fans) if (onFanKerb(fan, x, z)) return true;
+      }
+      if (a.p.way.id !== exceptWay && onRibbon(a, x, z, pad)) return true;
+    }
+    for (const g of T.gores) {
+      if (x < g.bb[0] || x > g.bb[2] || z < g.bb[1] || z > g.bb[3]) continue;
+      if ((g.mouth.length >= 3 && inPoly(g.mouth, x, z)) || inPoly(g.strip, x, z)) return true;
+    }
+    return false;
+  };
+  return T;
+}
+
+/**
+ * Where the ring's own kerb and footway run, by angle: everywhere but where an arm's tarmac or kerb
+ * is (ringTarmac, asked every 0.2 m round the kerb's band and the footway's, and each end found to a
+ * centimetre between two of those), so the ring's kerb gives way to each mouth exactly as wide as
+ * the mouth is drawn, bell mouths and all, and meets the arm's own kerb there. It ran on across the
+ * mouths between the two points the arm's edges reach the circle at, a tab of kerb inside every
+ * mouth wider than those, and ended where it pleased beside a bell mouth.
+ */
+function ringEdgeRuns(view, rb) {
+  const T = ringTarmac(view, rb);
+  if (T.kerbRuns) return T;
+  const r = num(rb.r, 15), TAU = 2 * Math.PI, n = Math.max(64, Math.ceil((TAU * r) / 0.2)), step = TAU / n, m = 0.02 / r;
+  // (the kerb asked down its middle, on the arms' tarmac and under their kerbs: asked at the band's
+  // two edges too, it was cut wherever either was covered, and where an arm's edge crosses the band
+  // at a slant that left a wedge of bare ground between the ring's kerb's end and the arm's. The
+  // footway asked at its inner edge as well, on the tarmac only, so none of it lies on a bell
+  // mouth's tarmac where the curve comes in to the ring)
+  const at = (rad, kerbs) => (ang) => T.covers(rb.x + Math.cos(ang) * rad, rb.z + Math.sin(ang) * rad, null, null, kerbs);
+  const scan = (hit) => {
+    const list = [];
+    // (where hit changes between angles lo and hi, to a centimetre round the ring)
+    const edge = (lo, hi) => { const h0 = hit(lo); for (let k = 0; k < 6; k++) { const md = (lo + hi) / 2; if (hit(md) === h0) lo = md; else hi = md; } return (lo + hi) / 2; };
+    const h = []; for (let k = 0; k < n; k++) h.push(hit(k * step));
+    // (round from a sample that is clear, so a run across angle 0 is one run)
+    const k0 = h.indexOf(false);
+    if (k0 < 0) return [[0, TAU]];
+    let start = null;
+    for (let j = 1; j <= n; j++) {
+      const k = (k0 + j) % n, prev = (k0 + j - 1) % n, a1 = (k0 + j) * step, a0 = a1 - step;
+      if (h[k] && !h[prev]) start = edge(a0, a1) - m;
+      else if (!h[k] && h[prev] && start != null) { list.push(...wrapInterval(start, edge(a0, a1) + m, TAU, true)); start = null; }
+    }
+    return list;
+  };
+  const kMid = at(r + KERB_W / 2, true), pIn = at(r + KERB_W + 0.03, false), pMid = at(r + KERB_W + PAVE_W / 2, true);
+  T.kerbRuns = subtract([[0, TAU]], union(scan(kMid)));
+  T.paveRuns = subtract([[0, TAU]], union(scan((ang) => pIn(ang) || pMid(ang))));
+  return T;
+}
+
 /** arc length on a prepared way nearest to a point (projection on the frames) */
 function sNearest(p, x, z) {
   const F = p.frames;
@@ -1295,10 +1490,72 @@ function wayCuts(view, p) {
         // (out to where the bell mouth on this side leaves the arm's edge, ringFillet)
         const bell = ringFillet(view, p, arm, side).u;
         const tk = ringCross(p, arm, rr, (f) => side * hwf(f)).t + bell;
-        const tf = Math.max(ringCross(p, arm, rr, (f) => side * (hwf(f) + KERB_W)).t, ringCross(p, arm, rr, (f) => side * (hwf(f) + KERB_W + PAVE_W)).t) + bell;
-        c.kerb[side].push(span(s, arm.dir, arm.ringPave ? tk : Math.max(tk, t + 2)));
-        c.pave[side].push(span(s, arm.dir, arm.ringPave ? tf : Math.max(tf, t + 2)));
+        const tf = ringCross(p, arm, rr, (f) => side * (hwf(f) + KERB_W)).t + bell;
+        // (the kerb to where it reaches the ring's own kerb, which every ring has, paved or not: stopped
+        // 2 m past the trim on an unpaved ring it left the near side of the mouth bare for metres; the
+        // footway to where its own inner edge gets there, and on from there it is brought in to the
+        // ring's kerb, below, where it was cut back to where its outer edge got there: a wedge of
+        // bare ground beside the mouth of every arm that comes in at an angle)
+        c.kerb[side].push(span(s, arm.dir, tk));
+        c.pave[side].push(span(s, arm.dir, tf));
         c.edge[side].push(span(s, arm.dir, Math.max(tk, t) + 2));
+      }
+      // and nowhere on the tarmac of another arm of the ring, or on the ring itself (ringTarmac).
+      // The edge line is cut wherever it lies on that tarmac (asked every quarter metre out from the
+      // node to 40 m past the trim). The kerb and the footway are brought in to it instead, as at a
+      // split (lmL / lmR, the line the kerb and footway stop at, clipToSplit): the footway of an arm
+      // ran on across the mouth of the next arm where two meet the ring close together, and cut away
+      // whole where it did, it left a wedge of bare ground between the two arms' kerbs. Where the
+      // tarmac reaches the kerb itself, both are cut. A frame goes in where the footway's edge first
+      // meets the tarmac, so the footway's edge turns there and not at the frame before.
+      {
+        const T = ringTarmac(view, arm.rb), own = `${p.way.id}:${nid}`, cx = arm.rb.x, cz = arm.rb.z;
+        const tMax = Math.min(arm.dir > 0 ? len - s : s, t + 40), band = KERB_W + PAVE_W;
+        const iv = ([t0, t1]) => (arm.dir > 0 ? [s + t0, s + t1] : [s - t1, s - t0]);
+        // (the ring: its lanes. The kerb and the footway run on to them, under the ring's own kerb where
+        // they cross its band, and that kerb stands over them: brought in to the ring's kerb instead,
+        // they left the corner beside a mouth with no bell mouth bare ground)
+        const on = (q, R) => (q[0] - cx) ** 2 + (q[1] - cz) ** 2 < R * R || T.covers(q[0], q[1], own, p.way.id);
+        for (const side of [1, -1]) {
+          const hwf = (f) => (side > 0 ? f.hwL : f.hwR), key = side > 0 ? 'lmL' : 'lmR';
+          let run = null;
+          for (let tt = 0; tt <= tMax; tt += 0.25) {
+            const f = frameAt(frames, s + arm.dir * tt);
+            if (on(offsetPt(f, side * (hwf(f) - 0.3)), rr + 0.1)) { if (run) run[1] = tt + 0.2; else run = [Math.max(0, tt - 0.2), tt + 0.2]; }
+            else if (run) { c.edge[side].push(iv(run)); run = null; }
+          }
+          if (run) c.edge[side].push(iv(run));
+          /** how far out from the centre line the other tarmac begins across the kerb and footway band, or Infinity */
+          const lmAt = (f) => { const hw = hwf(f); for (let e = 0; e <= band + 0.05; e += 0.1) if (on(offsetPt(f, side * (hw + e)), rr + 0.02)) return hw + e; return Infinity; };
+          const covered = (tt) => Number.isFinite(lmAt(frameAt(frames, s + arm.dir * tt)));
+          // frames where the band first meets the tarmac and where it leaves it
+          let was = covered(0);
+          for (let tt = 0.25; tt <= tMax; tt += 0.25) {
+            const now = covered(tt);
+            if (now === was) continue;
+            let lo = tt - 0.25, hi = tt;
+            for (let k = 0; k < 5; k++) { const m = (lo + hi) / 2; if (covered(m) === now) hi = m; else lo = m; }
+            const sb = s + arm.dir * (now ? hi : lo), i = frameIndex(frames, sb);
+            if (i + 1 < frames.length && Math.abs(frames[i].s - sb) > 0.05 && Math.abs(frames[i + 1].s - sb) > 0.05) {
+              const a = frames[i], b = frames[i + 1], u = (sb - a.s) / (b.s - a.s), L = (p0, p1) => p0 + (p1 - p0) * u;
+              frames.splice(i + 1, 0, { ...frameAt(frames, sb), mx: L(a.mx, b.mx), mz: L(a.mz, b.mz), v: -1 });
+            }
+            was = now;
+          }
+          const sLo = Math.min(s, s + arm.dir * tMax), sHi = Math.max(s, s + arm.dir * tMax);
+          let tight = null, noPave = null;
+          for (const f of frames) {
+            if (f.s < sLo - 0.01 || f.s > sHi + 0.01) continue;
+            const lm = lmAt(f);
+            if (!Number.isFinite(lm)) { if (tight) { c.kerb[side].push(tight); c.pave[side].push(tight); tight = null; } if (noPave) { c.pave[side].push(noPave); noPave = null; } continue; }
+            f[key] = Math.min(f[key] ?? Infinity, lm);
+            const hw = hwf(f);
+            if (lm <= hw + 0.02) { if (tight) tight[1] = f.s; else tight = [f.s, f.s]; } else if (tight) { tight[1] = f.s; c.kerb[side].push(tight); c.pave[side].push(tight); tight = null; }
+            if (lm <= hw + KERB_W + 0.02) { if (noPave) noPave[1] = f.s; else noPave = [f.s, f.s]; } else if (noPave) { noPave[1] = f.s; c.pave[side].push(noPave); noPave = null; }
+          }
+          if (tight) { c.kerb[side].push(tight); c.pave[side].push(tight); }
+          if (noPave) c.pave[side].push(noPave);
+        }
       }
       c.yellow.push(span(s, arm.dir, FLARE_LEN));
       c.hazards.push({ s, reach: hazardReach(d.limit) });
@@ -3053,59 +3310,10 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
     const rk = r - k * laneW, pat = hazardPattern(limit);
     for (const [m0, m1] of marks(0, TAU * rk, pat, 0)) W.ring(cx, cz, rk - pat.w / 2, rk + pat.w / 2, m0 / rk, m1 / rk, Y_MARK, Math.max(6, Math.ceil((m1 - m0) / 0.8)));
   }
-  // ---- arms ----
-  const arms = [];
-  const seen = new Set();
-  const nodeIds = new Set([...(rb.ringNodes || []), ...(rb.arms || []).map((a) => a.node)]);
-  for (const w of ringWays) for (const nid of w.nodes || []) if (nid) nodeIds.add(nid);
-  for (const nid of nodeIds) {
-    const node = view.nodes.get(nid);
-    if (!node) continue;
-    for (const wid of node.wayIds) {
-      const w = view.ways.get(wid);
-      if (!w || view.ringWayRb.get(wid) || !w.pts || seen.has(`${wid}:${nid}`)) continue;
-      seen.add(`${wid}:${nid}`);
-      const ap = prepWay(view, w);
-      const arm = ap.ringArms.find((a) => a.nid === nid);
-      if (arm) arms.push({ ...arm, p: ap });
-    }
-  }
-  // angular footprint of each arm on the ring (kerb: the road; pavement band: road + pavements)
-  const kerbCuts = [], paveCuts = [];
+  // ---- arms (ringTarmac: each with its cap and bell mouths; the ring's kerb and footway run
+  // everywhere but where that tarmac is, ringEdgeRuns) ----
+  const { arms, kerbRuns, paveRuns } = ringEdgeRuns(view, rb);
   const sense = rb.sense || 1;
-  const armGeom = new Map();
-  for (const a of arms) {
-    const fe = frameAt(a.p.frames, a.sN + a.dir * a.trim);
-    const cl = offsetPt(fe, fe.hwL), cr = offsetPt(fe, -fe.hwR);
-    const leftCorner = a.dir === -1 ? cr : cl, rightCorner = a.dir === -1 ? cl : cr; // the arm's own left / right
-    // (the ring's kerb gives way to the arm between the two points the arm's own kerb lines reach it
-    // at, and its footway between where they cross the footway's band: the same points the arm's
-    // kerbs and footways are run up to, wayCuts. Taken from the arm's two corners where its centre
-    // line reaches the ring, an arm coming in at an angle had the ring's kerb across one side of its
-    // mouth and a gap in it beside the other.)
-    const cut = (R, list, margin) => {
-      const l = ringCross(a.p, a, R, (f) => f.hwL).pt, rr = ringCross(a.p, a, R, (f) => -f.hwR).pt;
-      const a0 = angleOf(rr);
-      let da = angleOf(l) - a0; while (da > Math.PI) da -= TAU; while (da < -Math.PI) da += TAU;
-      list.push(...wrapInterval(Math.min(a0, a0 + da) - margin, Math.max(a0, a0 + da) + margin, TAU, true));
-      return [rr, l];
-    };
-    const [xr, xl] = cut(r, kerbCuts, 0.02 / r);
-    cut(r, paveCuts, 0.02 / r); cut(r + KERB_W + PAVE_W, paveCuts, 0.02 / r);
-    // (and the ring's kerb and footway give way to the arm's bell mouths, out to where each meets the ring)
-    for (const side of [1, -1]) {
-      const F = ringFillet(view, a.p, a, side);
-      if (!F.u) continue;
-      const a0 = angleOf(F.P0);
-      let da = angleOf(F.TB) - a0; while (da > Math.PI) da -= TAU; while (da < -Math.PI) da += TAU;
-      for (const list of [kerbCuts, paveCuts]) list.push(...wrapInterval(Math.min(a0, a0 + da) - 0.02 / r, Math.max(a0, a0 + da) + 0.02 / r, TAU, true));
-    }
-    // the mouth's own corners: where each edge reaches the ring, if that is nearer the ring than where the ribbon stops
-    const tl = ringCross(a.p, a, r, (f) => f.hwL).t, tr = ringCross(a.p, a, r, (f) => -f.hwR).t;
-    const mL = tl < a.trim ? xl : cl, mR = tr < a.trim ? xr : cr;
-    armGeom.set(a, { fe, cl, cr, leftCorner, rightCorner, mouthLeft: a.dir === -1 ? mR : mL, mouthRight: a.dir === -1 ? mL : mR });
-  }
-  const kerbRuns = subtract([[0, TAU]], union(kerbCuts)), paveRuns = subtract([[0, TAU]], union(paveCuts));
   const K = batch('kerb');
   const ringHighStreet = ringWays.some((w) => w.dress === 'high-street') || arms.some((a) => a.p.way.dress === 'high-street');
   const ringPaveMat = ringHighStreet ? 'pavingBlock' : 'paving';
@@ -3122,21 +3330,17 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
     }
   }
   for (const a of arms) {
-    const { p, d, dir, sN, trim } = a;
-    const { fe, leftCorner, rightCorner, mouthLeft, mouthRight } = armGeom.get(a);
-    // cap between the arm's trimmed end and the ring's outer edge (out to where each of its edges reaches the ring: its kerb runs that far)
-    const aR = angleOf(mouthRight);
-    let da = angleOf(mouthLeft) - aR; while (da > Math.PI) da -= TAU; while (da < -Math.PI) da += TAU;
-    const capPts = [rightCorner, mouthRight, ...arcPts(r, aR, aR + da), mouthLeft, leftCorner].filter((q, i, A) => !i || Math.hypot(q[0] - A[i - 1][0], q[1] - A[i - 1][1]) > 0.01);
-    batch(matKey).poly(capPts, Y_ROAD, uvWorld);
+    const { p, d, dir, sN, trim, fe } = a;
+    // cap between the arm's trimmed end and the ring's outer edge (out to where each of its edges
+    // reaches the ring: its kerb runs that far), in the arm's own surface: the ring's, it was a slab
+    // of another shade across the arm's end, square to the arm and at an angle to everything else;
+    // now the only seam is the circle itself
+    if (a.cap.length >= 3) batch(d.mat).poly(a.cap, Y_ROAD, uvWorld);
     // the bell mouths: tarmac from the square corner out to the curve, a kerb round it and the footway behind
-    for (const side of [1, -1]) {
-      const F = ringFillet(view, p, a, side);
-      if (!F.u) continue;
-      const arc = filletArc(F);
+    for (const { F, arc } of a.fans) {
       // (lifted between the arm's height along its edge and the ring's along the ring: liftOf)
       mark?.({ fil: F, fp: p, rb }); // (fp, not p: an owner with a p is lifted as that way)
-      batch(matKey).fan(F.P0, arc, Y_ROAD, uvWorld);
+      batch(d.mat).fan(F.P0, arc, Y_ROAD, uvWorld);
       if (!near || !(d.pave || paveRing)) { mark?.({ rb }); continue; }
       const K = batch('kerb'), mid = arc[arc.length >> 1], nxt = arc[(arc.length >> 1) + 1] || arc[(arc.length >> 1) - 1];
       // (the kerb's top on the side of the curve away from the road: towards its centre)
@@ -3238,21 +3442,11 @@ function drawRoundabout(view, rb, { batch, near, obb, laneArrow, wordDecal, uvWo
   // dual arms: flush hatched tarmac gore between unpaved, non-dual one-way entry/exit pairs only.
   // Paved split approaches already have a kerbed/paved splitter island and dual carriageways already
   // have a kerbed grass reservation — painting white hatching over grass or paving looked broken.
-  for (const a of arms) {
-    if (!a.d.oneway || a.dir !== -1 || a.d.pave || a.d.dual) continue;
-    const exit = arms.find((x) => x !== a && x.d.oneway && x.dir === 1 && !x.d.pave && !x.d.dual && Math.hypot(x.node.x - a.node.x, x.node.z - a.node.z) < 30 && (x.d.ref || x.d.name) === (a.d.ref || a.d.name));
-    if (!exit) continue;
-    const entryTrack = edgeTrack(a.p, a.sN - a.trim, -1, -1, 32, 2), exitTrack = edgeTrack(exit.p, exit.sN + exit.trim, 1, -1, 40, 2);
-    const L = [], R = [];
-    for (const e of entryTrack) {
-      const q = nearestOn(exitTrack, e.x, e.z);
-      if (!q || q.dist > 10 || q.dist < 0.4) break;
-      L.push([e.x, e.z]); R.push([q.x, q.z]);
-    }
-    if (L.length < 3) continue;
+  for (const { entry: a, L, R, mouth } of ringTarmac(view, rb).gores) {
     mark?.({ p: a.p });
-    const A = batch(matKey);
+    const A = batch(a.d.mat); // (the arms' surface, as the caps: one piece with them)
     for (let i = 0; i < L.length - 1; i++) A.quad(L[i], L[i + 1], R[i + 1], R[i], Y_ROAD, uvWorld);
+    if (mouth.length >= 3) A.poly(mouth, Y_ROAD, uvWorld);
     const at = (arr) => (t) => { const k = Math.min(arr.length - 1, Math.max(0, t * (arr.length - 1))); const i = Math.floor(k), u = k - i; const p0 = arr[i], p1 = arr[Math.min(arr.length - 1, i + 1)]; return [p0[0] + (p1[0] - p0[0]) * u, p0[1] + (p1[1] - p0[1]) * u]; };
     const inset = (E, O, k) => (t) => { const e = E(t), o = O(t); const dx = o[0] - e[0], dz = o[1] - e[1], dd = Math.hypot(dx, dz) || 1; return [e[0] + (dx / dd) * k, e[1] + (dz / dd) * k]; };
     const Lf = at(L), Rf = at(R);
@@ -3362,4 +3556,4 @@ function drawReservation(p, partner, { batch, near, inBox, obbAlong, uvWorld, tr
 }
 
 /** internals for node tests (tools/ and the lab); not part of the tile API */
-export const _internals = { descOf, prepWay, nodeInfo, wayCuts, findPartner, ringArm };
+export const _internals = { descOf, prepWay, nodeInfo, wayCuts, findPartner, ringArm, ringTarmac, ringEdgeRuns };
