@@ -181,7 +181,8 @@ function makeWhitmore() {
       if (lights.t > CYCLE[ci][1] && !holding) { lights.t = 0; ci = (ci + 1) % CYCLE.length; lights.state = CYCLE[ci][0]; }
       const dt2 = Math.min(0.1, Math.max(0, t - lastT)); lastT = t;
       const P = w.player;
-      step(zp, dt2, () => !(P && Math.abs(P.x - ZEBRA.x) < 14 && Math.abs(P.z - ZEBRA.z) < 6));
+      const carStopped = !w.cars[0] || Math.abs(w.cars[0].vF) < 0.5;
+      step(zp, dt2, () => carStopped || !(P && Math.abs(P.x - ZEBRA.x) < 14 && Math.abs(P.z - ZEBRA.z) < 6));
       step(lp, dt2, () => lights.state === 'red' && lights.t < 3);
       zebra.busy = zp.state !== 'idle';
     },
@@ -336,7 +337,8 @@ async function runLesson(def, s0, bad = null, maxSec = 3600) {
   const t0 = Date.now();
   if (def.park) {
     const tcs = world.net.testCentres || [], tc = tcs[(s0 - 1) % Math.max(1, tcs.length)], h = tc && world.net.nearest(tc.x, tc.z, 300);
-    const spec = h && G.parkPracticeSpec(world.net, { x: h.px, z: h.pz });
+    const parkOpts = { tight: def.parkTight === true ? true : def.parkTight === false ? false : null };
+    const spec = h && G.parkPracticeSpec(world.net, { x: h.px, z: h.pz }, 3000, parkOpts);
     if (!spec) return { id: def.id, trans: trans || 'arcade', bad: null, done: false, passed: false, cancelled: 'no marked space near the start', counts: { minor: 0, serious: 0, dangerous: 0 }, faults: [], said: [], waits: [] };
     def = { ...def, spec };
   }

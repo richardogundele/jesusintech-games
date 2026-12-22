@@ -56,7 +56,7 @@ try {
         await drive.waitFor();
         await page.locator('[data-act="freedrive"]').click();
         await page.locator('#settings-btn').click();
-        await drive.waitFor();
+        await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor(); // the Settings button opens the Settings view (main.js hud.onSettings)
         await page.locator('#tab-settings').click();
         await page.locator('#plate-in').fill('!');
         await page.locator('#plate-in').press('Enter');

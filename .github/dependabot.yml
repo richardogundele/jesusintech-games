@@ -1,0 +1,21 @@
+# Weekly pull requests for out-of-date dependencies and GitHub Actions pins.
+# Security fixes are raised as soon as they are known, whatever the day, once Dependabot alerts
+# are switched on for the repository (Settings > Advanced Security).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      # the build tools move together; three.js stays on its own, a new release can change how the game draws
+      build-tools:
+        patterns: ['vite', 'playwright-core']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5

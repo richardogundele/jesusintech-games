@@ -8,7 +8,9 @@
     "build": "rm -rf dist && node tools/city-merge.mjs && vite build",
     "preview": "vite preview",
     "check:browser": "node tools/browser-check.mjs",
-    "check": "node tools/dom-check.mjs && node tools/check-regions.mjs && node tools/net-check.mjs && node tools/dl25-check.mjs && node tools/trans-check.mjs && node tools/parking-check.mjs",
+    "check": "node tools/dom-check.mjs && node tools/licence-check.mjs && node tools/check-regions.mjs && node tools/net-check.mjs && node tools/dl25-check.mjs && node tools/trans-check.mjs && node tools/parking-check.mjs",
+    "check:licences": "node tools/licence-check.mjs",
+    "check:deploy": "node tools/deploy-check.mjs",
     "city": "node tools/city-merge.mjs"
   },
   "dependencies": {

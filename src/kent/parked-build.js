@@ -130,7 +130,7 @@ export function makeParkedBuilder({ net, buildCar, bodies, groundY = null, colli
         const lines = new THREE.InstancedMesh(lineGeo, lineMat, spaces.length * 4);
         spaces.forEach((sp, i) => {
           const fx = Math.sin(sp.yaw), fz = Math.cos(sp.yaw), lx = fz, lz = -fx;
-          const W = PARKED_W + 0.3, L = SPACE_L;
+          const W = PARKED_W + 0.3, L = sp.len || SPACE_L;
           const seg = (j, cx, cz, yaw, len) => {
             const y = surfaceY(sp, cx, cz) + 0.025;
             o.position.set(cx, y, cz);

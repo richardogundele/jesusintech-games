@@ -1,37 +1,67 @@
 # Driving City
 
-Private 3D browser game. Monaco and Dubai, real cars and jets. Three.js + Vite, no downloaded assets: every model is built in code.
+A UK driving-test simulator in the browser. One city built from real map data, with twelve
+areas — Liverpool, Warrington, Manchester, Stoke, Leeds, Coventry, Birmingham, Canterbury,
+London, Guildford, Milton Keynes and Herne Bay — each with its own test centre. Lessons teach the
+controls, the junctions and the manoeuvres; a mock test marks you as an examiner does, against
+the DL25 fault sheet, and the real test puts it on your record.
+
+Three.js and Vite, plain ES modules, no backend. Live at <https://driveuk.jesusintech.com>.
 
 ## Run
 
 ```
 npm install
-npm run dev
+npm run dev      # dev server
+npm run check    # the headless checks (DOM ids, map data, routes, marking, parking)
+npm run build    # dist/, as Netlify builds it
 ```
 
-## Controls
+## Playing
 
-- On foot: W/S walk, A/D turn, Shift run, E interact
-- In a car: W/S drive and brake, A/D steer, Space handbrake (drift), E get out, C camera
-- Tab or Settings: open the driving menu. Use the tabs to find lessons, study guides, results and settings.
-- R: car radio. M: mute
-- Driving lessons (Whitmore, England): Z/X indicators, Q check mirrors. Drive on the left; limits are in mph
+- The pedals sit as they do in the footwell: C clutch, B brake, A accelerator. The up and down
+  arrows are the accelerator and brake too, and the left and right arrows steer
+- I starts the engine, Space is the parking brake, E gets out, V changes the camera
+- Manual gearbox: 1-5 and R, P for neutral. An automatic (D and R, no clutch) is a Settings option
+- Z/X indicators, Q mirrors, H the on-screen control list
+- Esc or Tab opens the menu: lessons, the theory and sign guides, results, and settings
+- Drive on the left and watch the limits — they are in mph, as the signs are
+
+A lesson or test starts in the test centre car park and ends back in it, with a bay park, a
+parallel park or a pull up on the right along the way. The examiner speaks the directions,
+marks each fault as it happens, and reads the result out at the end.
 
 ## Where things live
 
-- `src/worlds/monaco.js`, `src/worlds/dubai.js`: the maps
-- `src/catalog.js`: cars, jets and routes (add a car here, then park it in a world's `garage`)
-- `src/vehicle.js`: driving physics
-- `src/state.js`: the save (one localStorage key; old saves are upgraded in place)
-- `src/launcher.js`, `src/menu-panels.js`: driving menu, settings, profile and test history
-- `src/trials.js`: time trials. `src/music.js`, `src/audio.js`: all sound is synthesised
-- `src/songs.js`: your own music. Local audio files are stored in the browser (IndexedDB).
-- `src/worlds/uk.js`, `src/lessons.js`: the UK town and the driving-lesson engine (lessons are data at the top of lessons.js)
+- `src/main.js` — boot, the frame loop, the modes and the input
+- `src/lessons.js` — the lessons as data, the run that drives one, and all DL25 marking
+- `src/dl25.js`, `src/guides.js`, `src/coach.js` — the fault sheet, the study guides and the examiner's words
+- `src/kent/` — the city: `net.js` the road network, `traffic.js` and `signals.js` the other cars and the lights, `lesson-routes.js` and `test-routes.js` the routes, `roads.js` `scenery.js` `signs-place.js` `markings.js` what you see
+- `src/worlds/city.js` — the city world; `src/worlds/uk.js` is the older Whitmore town
+- `src/launcher.js`, `src/menu-panels.js`, `src/hud.js` — the menu, the panels and the HUD
+- `src/state.js` — the save (one localStorage key; older saves are upgraded in place)
+- `src/vehicle.js`, `src/pedals.js` — the driving and the autopilot the checks drive with
+- `src/models.js`, `src/materials.js` — the cars, the people and the shaders
+- `public/assets/city/` — the merged map. `tools/city-merge.mjs` builds it from the per-area files
+- `tools/lesson-check.mjs` — drives a lesson, a test or a generated route headlessly and marks it
+
+The map data is built offline: `tools/osm-fetch.mjs` and `tools/region-data.mjs` fetch and shape
+an area, `tools/elevation-fetch.mjs` adds the terrain, `tools/city-merge.mjs` lays the areas out
+as one city. None of that runs in the game.
+
+## Checks
+
+`npm run check` runs the fast ones. The route and marking checks take longer and are run by
+hand: `node tools/lesson-check.mjs mock --city` drives a mock test; `--gen auto --region city
+--centre <area> --gseeds 1-6` drives generated tests from one centre (the gate: twelve areas,
+six seeds each, plus three across the whole city). `--bad <variant>` drives badly on purpose and
+fails if the examiner misses the fault. `npm run check:browser` drives the real page in
+Playwright.
 
 ## Credits
 
 - Skies, textures and scenery models: [Poly Haven](https://polyhaven.com) (CC0)
-- Kent roads, buildings, coastline and places: map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. The derived file public/assets/kent/region.json (built by tools/kent-data.mjs) is itself offered under the ODbL (notice in public/assets/kent/ATTRIBUTION.txt)
+- Roads, buildings, coastline and places in every area of the city: map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. The derived files — each area's region.json under public/assets/, the merged public/assets/city/region.json and the packed assets/city/region.bin the build serves (tools/kent-data.mjs, tools/region-data.mjs, tools/city-merge.mjs) — are themselves offered under the ODbL (notice in public/assets/kent/ATTRIBUTION.txt)
 - UK traffic signs and road markings: drawn in code (src/signs.js) to the Traffic Signs Regulations and General Directions 2016 and the Traffic Signs Manual; sign designs are Crown copyright, reproduced under the Open Government Licence v3.0
 - Ferrari 458 Italia model by vicent091036, via the three.js examples (original Sketchfab listing no longer online; keep this build private)
 - Lamborghini Revuelto: "Free Lamborghini Revuelto" by [ALIEEEN](https://sketchfab.com/ALIEEEN) on [Sketchfab](https://sketchfab.com/3d-models/free-lamborghini-revuelto-cf52245eb68f48daa909c7ad2a8deaa3), [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/); Draco/WebP-compressed, fitted and recoloured in the game (public/assets/models/cars, credits also in CREDITS.json there)
@@ -41,8 +71,7 @@ npm run dev
 - Volkswagen Polo (learner car): "Volkswagen- Polo-GTI- Mk5- Typ-6R-2012" by [giuffrida.rosario](https://sketchfab.com/giuffrida.rosario) on [Sketchfab](https://sketchfab.com/3d-models/volkswagen-polo-gti-mk5-typ-6r-2012-021de920b682415c9de3737154cddedb), [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/); Draco/WebP-compressed, fitted and recoloured in the game (public/assets/models/cars, credits also in CREDITS.json there)
 - Player character and animations: Military_Male_06 from the [Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox), Copyright (c) 2020 Microsoft, MIT License (full notice in public/assets/character/ROCKETBOX-LICENSE.md). See CHARACTER.md
 - Wardrobe outfits (beret uniform, jeans and sweatshirt): a body built in code (src/character.js) on the skeleton and clips of the Mixamo "Vanguard" soldier, via the three.js examples (Soldier.glb)
-- Arena crowd: Mixamo "Michelle" via the three.js examples (Michelle.glb) and Cesium Man, rendered into an impostor atlas
-- Pedestrians: "Cesium Man" from the Khronos glTF Sample Assets (CC-BY 4.0, Cesium)
+- In the repo but no longer loaded by the game: soldier.glb (the wardrobe outfits above, now out of the menus), michelle.glb (Mixamo "Michelle" via the three.js examples) and cesiumman.glb ("Cesium Man" from the Khronos glTF Sample Assets, CC-BY 4.0, Cesium). The player character comes from the Rocketbox files above, and the people on the pavements are built in code (src/models.js)
 
 ## Local file tools
 
@@ -56,4 +85,4 @@ Ferrari model and texture and packs the city map as gzip data in `assets/city/re
 
 ## Deploys
 
-Live at https://driveuk.jesusintech.com. Netlify builds and deploys automatically on every push to `main` (`npm run build` → `dist/`).
+Netlify builds and deploys on every push to `main` (`npm run build` → `dist/`).

@@ -101,8 +101,17 @@ function faceOf(tex, sizeMm) {
   return f;
 }
 
-// lamp colours: lit, and the dark lens when off
-const LAMP = { red: new THREE.Color(0xff2a1a), amber: new THREE.Color(0xffa21a), green: new THREE.Color(0x2aff7a), off: new THREE.Color(0x1d1d1d) };
+// lamp colours: lit, and the dark lens when off. The lit lenses are HDR (channels well past 1): the
+// bloom pass (render.js, threshold 1.6) then spreads each into a soft halo, so a signal still reads
+// from far down the road where the bare 0.2 m disc would be a sub-pixel speck. The off lens stays
+// dark and below the threshold, so it never glows.
+const GLOW = 2.6;
+const LAMP = {
+  red: new THREE.Color(0xff2a1a).multiplyScalar(GLOW),
+  amber: new THREE.Color(0xffa21a).multiplyScalar(GLOW),
+  green: new THREE.Color(0x2aff7a).multiplyScalar(GLOW),
+  off: new THREE.Color(0x1d1d1d),
+};
 const ASPECTS = { red: [1, 0, 0], amber: [0, 1, 0], green: [0, 0, 1], redamber: [1, 1, 0], off: [0, 0, 0] };
 
 /**

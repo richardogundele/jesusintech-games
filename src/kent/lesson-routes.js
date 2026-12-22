@@ -177,8 +177,17 @@ function fixLines(net, pts, events) {
       if (!node) { e.lineS = e.s; continue; }
       const j = idxAtS(pts, e.s - 3), here = pts[j]?.way, tx = pts[Math.min(pts.length - 1, j + 1)].x - pts[j].x, tz = pts[Math.min(pts.length - 1, j + 1)].z - pts[j].z;
       let dist = 0, best = -2;
-      for (const a of nodeInfo(view, e.node)?.arms || []) { if (a.way.id !== here) continue; const dot = -(a.ax * tx + a.az * tz); if (dot > best && a.lineDist) { best = dot; dist = a.lineDist; } }
-      if (!dist) { let hw = 3; for (const r of node.ways) if (r.way.id !== here && !r.way.rb) hw = Math.max(hw, r.way.halfW); dist = hw + 1; }
+      // A signal node that is not a junction is the stop line itself: OSM puts it on the paint, and
+      // roads.js paints it there (its signalVia lines, dist 0). Set back by a cross road's width like a
+      // junction's, the line the examiner marked was 4 to 8 m before the paint at 49 nodes in the city,
+      // so a learner who pulled up to the white line on red was marked for driving through it (Thanington
+      // Road and Tourtel Road in Canterbury, Queens Drive in Liverpool, Cromwell Avenue in Warrington).
+      const lit = nodeInfo(view, e.node);
+      const onLine = !!lit && lit.kind !== 'junction';
+      if (!onLine) {
+        for (const a of lit?.arms || []) { if (a.way.id !== here) continue; const dot = -(a.ax * tx + a.az * tz); if (dot > best && a.lineDist) { best = dot; dist = a.lineDist; } }
+        if (!dist) { let hw = 3; for (const r of node.ways) if (r.way.id !== here && !r.way.rb) hw = Math.max(hw, r.way.halfW); dist = hw + 1; }
+      }
       // where the path passes the node
       let nodeS = e.s + 2, bd = Infinity;
       for (let i = idxAtS(pts, e.s - 10); i < pts.length && pts[i].s <= e.s + 12; i++) { const d = hyp(pts[i].x - node.x, pts[i].z - node.z); if (d < bd) { bd = d; nodeS = pts[i].s; } }
@@ -360,7 +369,16 @@ function addBayPark(out, layout, rnd, reverse = false) {
   const raw = roundCorners(corners, radii);
   const s0 = last.s;
   let s = s0, prev = last;
-  const meta = { way: last.way, lane: 1, rb: null, road: { lanes: 1, limit: 10, nsl: false, dual: false, rb: null } };
+  // tail: the way in to the car park, laid straight in the car park's own (u, n), not along the road:
+  // where the road curves (Elder Road at Stoke's test centre) or is another way than the one the car
+  // came along (Wilton Avenue at Milton Keynes), it leaves the road's line, so the examiner does not
+  // judge the kerb against the road there (lessons.js kentPosition)
+  const meta = { way: last.way, lane: 1, rb: null, tail: true, road: { lanes: 1, limit: 10, nsl: false, dual: false, rb: null } };
+  // The car park's 10 mph is the car park's. The tail's first metres are still on the road it turns off:
+  // road.limit says 10 there for the autopilot, which slows for the turn, but marked to it a learner
+  // doing 25 in a 30 was "well over the limit", a serious fault, before the car park was in sight.
+  // markLimit is the limit the examiner marks to (lessons.js): the road's own, as far as the lot.
+  const onRoad = roadMark(last, layout);
   const tail = [];
   const lay = (line, rev) => {
     for (let k = 1; k < line.length; k++) {
@@ -368,7 +386,7 @@ function addBayPark(out, layout, rnd, reverse = false) {
       for (let j = 1; j <= n; j++) {
         const x = a.x + ((b.x - a.x) * j) / n, z = a.z + ((b.z - a.z) * j) / n;
         s += hyp(x - prev.x, z - prev.z);
-        prev = { x, z, s, ...meta, park: layout.inLot(x, z) || k > 1 || rev, ...(rev ? { rev: true } : {}) };
+        prev = { x, z, s, ...meta, park: layout.inLot(x, z) || k > 1 || rev, ...(rev ? { rev: true } : onRoad(x, z)) };
         tail.push(prev);
       }
     }
@@ -379,10 +397,29 @@ function addBayPark(out, layout, rnd, reverse = false) {
   if (reverse) lay(roundCorners([[revStop, revN], [bay.o, revN], [bay.o, bayN]].map(([uo, no]) => layout.at(uo, no)), [0, 5.2, 0]), true);
   pts.push(...tail);
   out.length = s;
+  // The direction is given 65 m before the turn in, as for a turn anywhere else, though not before the
+  // junction before it is done with. Counted back from the bay, at the far end of the tail, it came 20
+  // to 40 m before the turn: two seconds' notice at 25 mph, on a road the learner has never seen.
+  const turnS = s0 + (preEntry.length === 3 ? Math.abs(entryU - 5 * dirU - lastL.u) : 0);
+  const sayS = Math.min(s - 65, Math.max(turnS - 65, spokenBefore(events, s0) + 8));
   events.push(reverse
-    ? { kind: 'baypark', s, bay, dir: turnDir, reverse: true, revS, entryS: s0 + 6, text: `At the end of the road, turn ${turnDir} into the test centre car park. Drive past a bay, stop, and reverse into it, please.` }
-    : { kind: 'baypark', s, bay, dir: turnDir, entryS: s0 + 6, text: `At the end of the road, turn ${turnDir} into the test centre car park, and drive forward into a bay, please.` });
+    ? { kind: 'baypark', s, bay, dir: turnDir, reverse: true, revS, entryS: s0 + 6, sayS, text: `At the end of the road, turn ${turnDir} into the test centre car park. Drive past a bay, stop, and reverse into it, please.` }
+    : { kind: 'baypark', s, bay, dir: turnDir, entryS: s0 + 6, sayS, text: `At the end of the road, turn ${turnDir} into the test centre car park, and drive forward into a bay, please.` });
   out.bay = bay;
+}
+/** a car-park tail's points that are still on the road it turns off: the limit the examiner marks them to */
+function roadMark(last, layout) {
+  const limit = last.road?.limit;
+  return (x, z) => (limit != null && !layout.inLot(x, z) ? { markLimit: limit } : {});
+}
+/** where the last direction given before arc length s0 is over with (lessons.js endOf), 0 if there is none */
+function spokenBefore(events, s0) {
+  let end = 0;
+  for (const e of events) {
+    if (!['turn', 'emerge', 'cross', 'mini', 'rb', 'merge', 'diverge', 'laneChange'].includes(e.kind) || e.s >= s0) continue;
+    end = Math.max(end, e.kind === 'rb' ? e.exitS + 8 : e.kind === 'diverge' ? e.s + 110 : (e.lineS ?? e.s) + 12);
+  }
+  return end;
 }
 /**
  * The car park course, the end of the parking practice: in off the road and forward into a bay, reverse
@@ -399,16 +436,18 @@ function addCarParkCourse(out, layout) {
   const oA = 7.8, oB = 2.6, A = bayAt(oA), B = bayAt(oB);
   const aisleN = 3.2, bayN = -4, revN = 4.6, outN = 6.0, entryU = -16; // revN: low enough that a car swinging out of a bay keeps clear of the parked cars
   const uE = P.us * D + 2.5, uStop = uE - 10; // where the car ends in the space (towards the back car), and where it stops alongside the front one
-  const meta = { way: last.way, lane: 1, rb: null, road: { lanes: 1, limit: 10, nsl: false, dual: false, rb: null } };
+  const meta = { way: last.way, lane: 1, rb: null, tail: true, road: { lanes: 1, limit: 10, nsl: false, dual: false, rb: null } }; // tail: as in addBayPark
   let s = last.s, prev = last;
   const W = (uo, no) => layout.at(uo * D, no);
+  const onRoad = roadMark(last, layout); // the way in is still the road's limit, as in addBayPark
+  let wayIn = true; // the first leg, in off the road
   const lay = (line, rev) => {
     for (let k = 1; k < line.length; k++) {
       const a = line[k - 1], b = line[k], L = hyp(b.x - a.x, b.z - a.z), n = Math.max(1, Math.ceil(L / 0.6));
       for (let j = 1; j <= n; j++) {
         const x = a.x + ((b.x - a.x) * j) / n, z = a.z + ((b.z - a.z) * j) / n;
         s += hyp(x - prev.x, z - prev.z);
-        prev = { x, z, s, ...meta, park: true, ...(rev ? { rev: true } : {}) };
+        prev = { x, z, s, ...meta, park: true, ...(rev ? { rev: true } : wayIn ? onRoad(x, z) : {}) };
         pts.push(prev);
       }
     }
@@ -418,8 +457,11 @@ function addCarParkCourse(out, layout) {
   const sLine = (u0, n0, u1, n1, k = 24) => Array.from({ length: k + 1 }, (_, i) => { const t = i / k; return W(u0 + (u1 - u0) * t, n0 + ((n1 - n0) * (1 - Math.cos(Math.PI * t))) / 2); });
   const ordinal = (k) => ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh'][k - 1] || `${k}th`;
   const nthA = layout.bays.filter((b) => b.o * D <= oA + 0.1).length; // counted from the way in
+  const before = spokenBefore(events, last.s);
   const s1 = leg([[lastL.u * D, lane], [entryU - 5, lane], [entryU + 2, aisleN + 1.5], [entryU + 6, aisleN], [oA - 5.8, aisleN], [oA, aisleN - 5.6], [oA, bayN]], [0, 4, 4, 3, 5.4, 0, 0], false);
-  events.push({ kind: 'park', s: s, sayS: s1 + 6, text: `Turn left into the test centre car park, and drive forward into the ${ordinal(nthA)} bay on your left, please.` });
+  wayIn = false;
+  const first = { kind: 'park', s: s, sayS: s1 + 6, text: `Turn left into the test centre car park, and drive forward into the ${ordinal(nthA)} bay on your left, please.` };
+  events.push(first);
   events.push({ kind: 'leg', s, rev: false, nextRev: true, task: { type: 'bay', bay: A } });
   const s2 = leg([[oA, bayN], [oA, revN], [oA + 7, revN]], [0, 5.2, 0], true);
   events.push({ kind: 'park', s, sayS: s2 - 1.5, text: 'Now reverse out, turning so that you finish facing back along the car park.' });
@@ -434,6 +476,12 @@ function addCarParkCourse(out, layout) {
   events.push({ kind: 'leg', s, rev: false, nextRev: true });
   const s6 = s; lay(sLine(uStop, outN, uE, P.n), true);
   events.push({ kind: 'parallel', course: true, s, space: P.space, sayS: s6 - 1.5, text: 'Now reverse into the space behind it, please, and finish parallel to the edge and inside the space.' });
+  // The way in is asked for 65 m before the turn, as a turn anywhere else is (it was said 10 m before
+  // it, with the turn already begun for a learner at 20 mph). Not before the junction before it is done
+  // with, and not until 30 m past the last place the lesson's emergency stop can come (lessons.js plans
+  // it up to 200 m from the end), so the stop is never called on top of the direction.
+  const turnS = s1 + Math.abs(entryU - 5 - lastL.u * D);
+  first.sayS = Math.min(first.sayS, Math.max(turnS - 65, before + 8, s - 170));
   out.length = s;
   out.parkedCars = P.cars;
   out.bay = B;
@@ -455,6 +503,9 @@ function addCarParkCourse(out, layout) {
  */
 export const PARK_R = 4.0; // the arcs into the space (the car's centre): nine tenths of full lock
 export const PARK_END = { X: -1.1, Y: -0.2 }; // where the car's centre finishes, in the space's frame (X along it, Y towards the kerb)
+export const parkEndX = (sp) => -Math.max(0.25, Math.min(1.1, ((sp?.len || 7.4) - 5.2) * 0.5));
+export const parkRadius = (sp) => ((sp?.len || 7.4) < 7.0 ? 3.7 : PARK_R);
+export const spaceKey = (sp) => (sp ? `${sp.way}:${Math.round(sp.s)}` : '');
 function addRoadParallel(out, sp) {
   const { pts, events, net } = out;
   const pu = events.find((e) => e.kind === 'pullup');
@@ -462,19 +513,21 @@ function addRoadParallel(out, sp) {
   pu.kind = 'leg'; pu.rev = false; pu.nextRev = true; delete pu.text; // the stop alongside: the forward leg ends here
   const fx = Math.sin(sp.yaw), fz = Math.cos(sp.yaw), lx = fz, lz = -fx; // along the space (the way the car faces in it), and its left: the kerb
   const last = pts[pts.length - 1], X0 = (last.x - sp.x) * fx + (last.z - sp.z) * fz, Y0 = (last.x - sp.x) * lx + (last.z - sp.z) * lz;
-  const A = Math.max(0.3, PARK_END.Y - Y0), phi = Math.acos(Math.max(-1, 1 - A / (2 * PARK_R))), long = 2 * PARK_R * Math.sin(phi);
-  const X1 = Math.min(X0, PARK_END.X + long), Xe = X1 - long;
+  const R = parkRadius(sp), endX = parkEndX(sp);
+  const A = Math.max(0.3, PARK_END.Y - Y0), phi = Math.acos(Math.max(-1, 1 - A / (2 * R))), long = 2 * R * Math.sin(phi);
+  const X1 = Math.min(X0, endX + long), Xe = X1 - long;
   const P = (X, Y) => ({ x: sp.x + fx * X + lx * Y, z: sp.z + fz * X + lz * Y });
   const line = [];
   for (let X = X0; X > X1 + 0.25; X -= 0.5) line.push(P(X, Y0));
-  for (let k = 0; k <= 12; k++) { const t = (phi * k) / 12; line.push(P(X1 - PARK_R * Math.sin(t), Y0 + PARK_R * (1 - Math.cos(t)))); }
-  for (let k = 11; k >= 0; k--) { const u = (phi * k) / 12; line.push(P(Xe + PARK_R * Math.sin(u), Y0 + A - PARK_R * (1 - Math.cos(u)))); }
+  for (let k = 0; k <= 12; k++) { const t = (phi * k) / 12; line.push(P(X1 - R * Math.sin(t), Y0 + R * (1 - Math.cos(t)))); }
+  for (let k = 11; k >= 0; k--) { const u = (phi * k) / 12; line.push(P(Xe + R * Math.sin(u), Y0 + A - R * (1 - Math.cos(u)))); }
   const meta = { way: last.way, lane: 1, rb: null, dir: last.dir, road: { ...(last.road || {}), limit: 10 }, park: true, rev: true };
   let s = last.s, prev = last;
   const sStop = s;
   for (const q of line.slice(1)) { const d = hyp(q.x - prev.x, q.z - prev.z); if (d < 0.05) continue; s += d; prev = { ...q, s, ...meta }; pts.push(prev); }
-  events.push({ kind: 'park', s: sStop, sayS: sStop - 2, text: 'Now reverse into the space behind it, please. Look all round first, and finish parallel to the kerb and inside the lines.' });
-  events.push({ kind: 'parallel', s, space: sp, legs: true, text: 'Pull up alongside the car in front of the marked space, about a metre out from it, then reverse into the space behind it. Finish parallel to the kerb and inside the lines.', sayS: sStop - 90 });
+  const tightTag = sp.tight ? ' tight' : '';
+  events.push({ kind: 'park', s: sStop, sayS: sStop - 2, text: `Now reverse into the${tightTag} space behind it, please. Look all round first, and finish parallel to the kerb and inside the lines.` });
+  events.push({ kind: 'parallel', s, space: sp, legs: true, text: `Pull up alongside the car in front of the${tightTag} marked space, about a metre out from it, then reverse into the space behind it. Finish parallel to the kerb and inside the lines.`, sayS: sStop - 90 });
   out.length = s;
   // the cars either side of the space
   const way = net.ways.get(sp.way);
@@ -492,21 +545,24 @@ function addRoadParallel(out, sp) {
  * with no such junction (a cul-de-sac's), or no route that way, gives way to the next nearest.
  */
 const PARK_RUN_IN = 35;
-export function parkPracticeSpec(net, from, r = 3000) {
+export function parkPracticeSpec(net, from, r = 3000, opts = {}) {
+  const { exclude = null, tight = null, minDist = 0 } = opts || {};
   const start = { x: from.x, z: from.z, ...(from.fx != null ? { fx: from.fx, fz: from.fz } : {}) };
-  for (const sp of net.parked?.spacesNear(from.x, from.z, r, 8) || []) {
+  const cands = net.parked?.spacesNear(from.x, from.z, r, 28) || [];
+  if (!cands.length) return null;
+  const trySpace = (sp) => {
     const w = net.ways.get(sp.way), k = sp.side > 0 ? 1 : -1;
-    if (!w?.links?.length || (w.oneway && k < 0)) continue; // (a one-way street's right-hand kerb: the space faces the wrong way)
+    if (!w?.links?.length || (w.oneway && k < 0)) return null; // (a one-way street's right-hand kerb: the space faces the wrong way)
     // back along the way against its flow from the space to the first junction PARK_RUN_IN m or more away
     let li = w.links.findIndex((l) => sp.s >= w.cum[l.i0] && sp.s < w.cum[l.i1]);
-    if (li < 0) continue;
+    if (li < 0) return null;
     let node = null;
     for (; li >= 0 && li < w.links.length; li -= k) {
       const l = w.links[li], n = k > 0 ? l.a : l.b, ns = k > 0 ? w.cum[l.i0] : w.cum[l.i1];
       if (!n) break; // the way's dead end
       if (Math.abs(sp.s - ns) >= PARK_RUN_IN) { node = n; break; }
     }
-    if (node == null) continue;
+    if (node == null) return null;
     const at = (s) => net.laneCentre(w, k, Math.max(0, Math.min(w.len, s))), to = at(sp.s + k * (sp.len / 2 + 2.4 + 1.2));
     const spec = { centre: 'herne', start, vias: [node], to: { x: to.x, z: to.z }, end: 'parallel', space: sp, noUturn: true };
     let ok = null;
@@ -515,7 +571,26 @@ export function parkPracticeSpec(net, from, r = 3000) {
     // not turn straight back (it came out of this street), and round the block it can come at the
     // space from the far end, which leaves it on the learner's right (Coventry, Hawkhurst Road)
     const lastWay = ok?.ways[ok.ways.length - 1];
-    if (lastWay && lastWay.way === w && lastWay.dir === k) return spec;
+    return lastWay && lastWay.way === w && lastWay.dir === k ? spec : null;
+  };
+  const isFresh = (sp) => !(exclude && exclude.has(spaceKey(sp))) && hyp(sp.x - from.x, sp.z - from.z) >= minDist;
+  const matchTight = (sp) => tight == null || !!sp.tight === tight;
+  const passes = [
+    (sp) => isFresh(sp) && matchTight(sp),
+    (sp) => isFresh(sp),
+    (sp) => matchTight(sp),
+    () => true,
+  ];
+  const checked = new Map();
+  for (const pred of passes) {
+    for (const sp of cands) {
+      if (!pred(sp)) continue;
+      const k = spaceKey(sp);
+      if (checked.has(k)) continue;
+      const spec = trySpace(sp);
+      checked.set(k, spec);
+      if (spec) return spec;
+    }
   }
   return null;
 }
@@ -558,8 +633,11 @@ const EDD_APP  = { x: 2256, z: -4406 };                       // Approach to Edd
 const SEAV_MAN = { x: 3320, z: -5570, fx: 0.7, fz: 0.7 };     // Sea View Road residential straight -> pull up on right, emergency stop, bay park
 const CT_NW    = { x: -815, z: 5060 };                        // New Dover Road, north-west bound kerb, by the Canterbury centre
 export const KENT_ROUTES = {
-  // 1. Moving off and stopping: quiet Reculver Road straight — 3 pull-ups (1 angled start behind a parked car), ending in the test centre car park
-  moveoff: { centre: 'herne', start: REC_NE, vias: [1089, 4495], end: 'baypark', bayFrom: 38, stops: 3, angled: true },
+  // 1. Moving off and stopping: quiet Reculver Road straight — 3 pull-ups (1 angled start behind a parked car), ending in the test centre car park.
+  // From the far end of Reculver Road, heading back towards the test centre (as the clutch lesson does): started at the near
+  // end, the route went out to node 1089 first and turned round in the road there, told only to "follow the road round"
+  // (tools/net-check.mjs counts U-turns, and had been failing on this one).
+  moveoff: { centre: 'herne', start: REC_SW, vias: [1089, 4495], end: 'baypark', bayFrom: 38, stops: 3, angled: true },
   // 2. Gearbox / controls: quiet straight Reculver Road — 2 guaranteed stops for drills, ending in the test centre car park
   clutch: { centre: 'herne', start: REC_SW, vias: [1089], end: 'baypark', bayFrom: 38, stops: 2 },
   autocontrols: { centre: 'herne', start: REC_SW, vias: [1089], end: 'baypark', bayFrom: 38, stops: 2 },
@@ -567,8 +645,10 @@ export const KENT_ROUTES = {
   gears: { centre: 'herne', start: HB_EAST, vias: [{ x: 3300, z: -4746 }, 1000, 1179, 466, 469, 1723], end: 'baypark', bayFrom: 38 },
   // 3. Junctions: starts RIGHT inside Herne Bay town grid (55 m to first junction) — ~21 turns, T-junctions, crossroads & mini roundabout, ending in the car park
   junctions: { centre: 'herne', start: KINGS_J, vias: [996, 997, 1000, 1274, 2612, 2613, 1179, 999, 2008, 1003, 1720, 4685, 1709], end: 'baypark', bayFrom: 38 },
-  // 4. Roundabouts: starts 56 m before the first Margate Road ring -> Altira -> Eddington multi-lane rings -> Greenhill -> Sea Street, ending in the car park
-  roundabouts: { centre: 'herne', start: RB_START, vias: [4403, 121, 4066, 4214, 4217, 3300, 4224], end: 'baypark', bayFrom: 38 },
+  // 4. Roundabouts: starts 56 m before the first Margate Road ring -> Altira -> Eddington multi-lane rings -> right round the Greenhill
+  // roundabout and back, ending in the car park. (It used to go on down Greenhill Bridge Road to Sea Street, vias 3300 and 4224, from when
+  // the lesson ended there; ending at the test centre instead, it turned round in the road on Sea Street: the other U-turn net-check caught.)
+  roundabouts: { centre: 'herne', start: RB_START, vias: [4403, 121, 4066, 4214, 4217], end: 'baypark', bayFrom: 38 },
   // 5. Crossings and lights: starts RIGHT on King's Road (100 m to Zebra #1) -> 5 zebras and 5 sets of crossing lights, ending in the car park
   crossings: { centre: 'herne', start: KINGS_X, vias: [996, 1085, 1179, 999, 1003, 1719, 1710, 1720, 4015, 4683, 4848, 2453], end: 'baypark', bayFrom: 38 },
   // 6. Dual carriageways: starts right approaching Eddington Junction -> Eddington rings -> A299 slip road merge at 70 mph -> diverge at Margate Road -> test centre car park

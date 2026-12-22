@@ -1,0 +1,207 @@
+{
+  "about": "Every third-party file under public/ and every third-party thing the game loads at run time, with its source and licence. tools/licence-check.mjs fails if a tracked file under public/ is not covered here, if a file that must not ship is in dist/, or if a licence that requires a credit has none in the game's About panel. 'checked' is the date the licence was last confirmed against the source.",
+  "files": [
+    {
+      "match": "^public/assets/(birmingham|burgesshill|coventry|guildford|kent|leeds|liverpool|london|manchester|miltonkeynes|stoke|warrington)/(region\\.json|ATTRIBUTION\\.txt)$",
+      "what": "Road, building and coastline data for each town, and the Driving City map baked from them (public/assets/city/region.json, built by tools/city-merge.mjs, shipped as assets/city/region.bin)",
+      "source": "OpenStreetMap, via Overpass extracts (tools/osm-fetch.mjs, tools/kent-data.mjs, tools/region-data.mjs)",
+      "sourceUrl": "https://www.openstreetmap.org/copyright",
+      "licence": "ODbL-1.0",
+      "ships": "the baked city map and each ATTRIBUTION.txt; a town's own region.json is stripped from the build",
+      "credit": ["OpenStreetMap contributors"],
+      "checked": "2026-12-22",
+      "how": "ATTRIBUTION.txt in each folder carries the ODbL notice and extract date; the derived database is offered under ODbL"
+    },
+    {
+      "match": "^public/assets/character/",
+      "what": "Player avatar (Military_Male_06), six civilian adults and four animation clips",
+      "source": "Microsoft Rocketbox Avatar Library",
+      "sourceUrl": "https://github.com/microsoft/Microsoft-Rocketbox",
+      "licence": "MIT",
+      "ships": true,
+      "credit": ["Rocketbox"],
+      "checked": "2026-12-22",
+      "how": "MIT notice ships as public/assets/character/ROCKETBOX-LICENSE.md; textures converted TGA to JPG, see CHARACTER.md"
+    },
+    {
+      "match": "^public/assets/models/cars/revuelto\\.glb$",
+      "what": "\"Free Lamborghini Revuelto\" by ALIEEEN",
+      "source": "Sketchfab",
+      "sourceUrl": "https://sketchfab.com/3d-models/free-lamborghini-revuelto-cf52245eb68f48daa909c7ad2a8deaa3",
+      "licence": "CC-BY-4.0",
+      "ships": true,
+      "credit": ["ALIEEEN"],
+      "checked": "2026-12-22",
+      "how": "Sketchfab API reports licence 'CC Attribution' (by) for model cf52245eb68f48daa909c7ad2a8deaa3; changed: Draco/WebP compressed, fitted and recoloured"
+    },
+    {
+      "match": "^public/assets/models/cars/chiron\\.glb$",
+      "what": "\"Free Bugatti Chiron\" by ALIEEEN",
+      "source": "Sketchfab",
+      "sourceUrl": "https://sketchfab.com/3d-models/free-bugatti-chiron-374890e62c5a44e9a739ca638b6e0a18",
+      "licence": "CC-BY-4.0",
+      "ships": true,
+      "credit": ["ALIEEEN"],
+      "checked": "2026-12-22",
+      "how": "Sketchfab API reports licence 'CC Attribution' (by) for model 374890e62c5a44e9a739ca638b6e0a18; changed: Draco/WebP compressed, fitted and recoloured"
+    },
+    {
+      "match": "^public/assets/models/cars/cullinan\\.glb$",
+      "what": "\"Rolls Royce Cullinan\" by newvistudios",
+      "source": "Sketchfab",
+      "sourceUrl": "https://sketchfab.com/3d-models/rolls-royce-cullinan-61f16a1d5be2403abcdd8fa552f730f7",
+      "licence": "CC-BY-4.0",
+      "ships": true,
+      "credit": ["newvistudios"],
+      "checked": "2026-12-22",
+      "how": "Sketchfab API reports licence 'CC Attribution' (by) for model 61f16a1d5be2403abcdd8fa552f730f7; changed: Draco/WebP compressed, fitted and recoloured"
+    },
+    {
+      "match": "^public/assets/models/cars/g63\\.glb$",
+      "what": "\"Mercedes-Benz G-Class G63 AMG\" by pranav27",
+      "source": "Sketchfab",
+      "sourceUrl": "https://sketchfab.com/3d-models/mercedes-benz-g-class-g63-amg-fa70ea228e5749c2b4951a895385b055",
+      "licence": "CC-BY-4.0",
+      "ships": true,
+      "credit": ["pranav27"],
+      "checked": "2026-12-22",
+      "how": "Sketchfab API reports licence 'CC Attribution' (by) for model fa70ea228e5749c2b4951a895385b055; changed: Draco/WebP compressed, fitted and recoloured"
+    },
+    {
+      "match": "^public/assets/models/cars/polo\\.glb$",
+      "what": "\"Volkswagen- Polo-GTI- Mk5- Typ-6R-2012\" by giuffrida.rosario",
+      "source": "Sketchfab",
+      "sourceUrl": "https://sketchfab.com/3d-models/volkswagen-polo-gti-mk5-typ-6r-2012-021de920b682415c9de3737154cddedb",
+      "licence": "CC-BY-4.0",
+      "ships": false,
+      "checked": "2026-12-22",
+      "how": "Sketchfab API reports licence 'CC Attribution' (by) for model 021de920b682415c9de3737154cddedb; stripped from the build (vite.config.js strip-unused-assets), the learner car is built in code"
+    },
+    {
+      "match": "^public/assets/models/cars/CREDITS\\.json$",
+      "what": "Credits for the car models above",
+      "source": "This project",
+      "licence": "own work",
+      "ships": true,
+      "checked": "2026-12-22"
+    },
+    {
+      "match": "^public/assets/models/ferrari(\\.glb|_ao\\.png)$",
+      "what": "Ferrari 458 Italia model by vicent091036, from the three.js examples",
+      "source": "three.js examples (original Sketchfab listing no longer online)",
+      "sourceUrl": "https://github.com/mrdoob/three.js/tree/dev/examples/models/gltf",
+      "licence": "UNCONFIRMED",
+      "ships": false,
+      "checked": "2026-12-22",
+      "how": "No redistribution licence can be confirmed. The game does not ship it: assets.js loads it only when import.meta.env.DEV, and vite.config.js strip-private removes both files from dist. OPEN: both files are tracked in git and the GitHub repository is public, which publishes them all the same",
+      "publicRepo": false
+    },
+    {
+      "match": "^public/assets/models/(michelle|soldier)\\.glb$",
+      "what": "Mixamo characters \"Michelle\" and \"Vanguard\" (Soldier.glb), from the three.js examples",
+      "source": "Adobe Mixamo, via the three.js examples",
+      "sourceUrl": "https://github.com/mrdoob/three.js/tree/dev/examples/models/gltf",
+      "licence": "Mixamo terms (use in projects allowed; redistributing the raw files is not clearly allowed)",
+      "ships": false,
+      "checked": "2026-12-22",
+      "how": "Lab pages only; stripped from the build (vite.config.js LAB_MODELS). OPEN: tracked in git in a public repository",
+      "publicRepo": false
+    },
+    {
+      "match": "^public/assets/models/cesiumman\\.glb$",
+      "what": "\"Cesium Man\"",
+      "source": "Khronos glTF Sample Assets (Cesium)",
+      "sourceUrl": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CesiumMan",
+      "licence": "CC-BY-4.0",
+      "ships": false,
+      "checked": "2026-12-22",
+      "how": "Stripped from the build (vite.config.js LAB_MODELS); credited in the About panel all the same"
+    },
+    {
+      "match": "^public/assets/models/(potted_plant_0[12]|shrub_01|street_lamp_01|shrub2_lo)\\.glb$",
+      "what": "Scenery models placed in the game. shrub2_lo is a simplified Poly Haven shrub",
+      "source": "Poly Haven",
+      "sourceUrl": "https://polyhaven.com/models",
+      "licence": "CC0-1.0",
+      "ships": true,
+      "checked": "2026-12-22",
+      "how": "Each id confirmed on the Poly Haven API as a model; all Poly Haven assets are CC0. Simplified and meshopt/WebP compressed with gltf-transform; raw downloads in assets-src/ph-models"
+    },
+    {
+      "match": "^public/assets/models/(lamp_lo|boulder_01|coast_rocks_0[12]|coastal_cliff_0[12]|island_tree_0[123]|modern_arm_chair_01|modern_coffee_table_01|mountainside|outdoor_table_chair_set_01|shrub_0[24]|sofa_03)\\.glb$",
+      "what": "Scenery models kept for the lab pages. lamp_lo is a simplified street_lamp_01",
+      "source": "Poly Haven",
+      "sourceUrl": "https://polyhaven.com/models",
+      "licence": "CC0-1.0",
+      "ships": false,
+      "checked": "2026-12-22",
+      "how": "Each id confirmed on the Poly Haven API as a model; stripped from the build (vite.config.js LAB_MODELS)"
+    },
+    {
+      "match": "^public/assets/ph/hdri/kloofendal_(43d_clear|48d_partly_cloudy)_puresky_[24]k\\.hdr$",
+      "what": "Sky lighting (HDRIs)",
+      "source": "Poly Haven",
+      "sourceUrl": "https://polyhaven.com/hdris",
+      "licence": "CC0-1.0",
+      "ships": "the 2K partly-cloudy sky; both 4K files are stripped from the build",
+      "checked": "2026-12-22",
+      "how": "Both ids confirmed on the Poly Haven API as HDRIs"
+    },
+    {
+      "match": "^public/assets/ph/tex/(asphalt_02|clay_roof_tiles_02|clean_asphalt|coast_sand_01|concrete_floor_02|dark_wood|granite_tile|leafy_grass|marble_01|painted_plaster_wall|rectangular_paving|white_sandstone_blocks_02|wood_floor_deck)/(arm|diff|nor)\\.(jpg|webp)$",
+      "what": "Surface textures (colour, normal, AO/roughness/metal)",
+      "source": "Poly Haven",
+      "sourceUrl": "https://polyhaven.com/textures",
+      "licence": "CC0-1.0",
+      "ships": "the WebP copies of twelve sets; the JPG copies and granite_tile are stripped from the build",
+      "checked": "2026-12-22",
+      "how": "Each id confirmed on the Poly Haven API as a texture; converted to WebP"
+    },
+    {
+      "match": "^public/draco/",
+      "what": "Draco mesh decoder",
+      "source": "Google Draco, copied from three.js (examples/jsm/libs/draco)",
+      "sourceUrl": "https://github.com/google/draco",
+      "licence": "Apache-2.0",
+      "ships": true,
+      "checked": "2026-12-22",
+      "how": "Unmodified decoder files; Apache-2.0 asks for the notice to be kept with redistributed copies, which the README credits cover"
+    },
+    {
+      "match": "^public/(icons/[a-z0-9-]+\\.png|og-card\\.jpg|manifest\\.webmanifest|robots\\.txt|sw\\.js)$",
+      "what": "App icons, share card, web manifest, robots file and service worker",
+      "source": "This project",
+      "licence": "own work",
+      "ships": true,
+      "checked": "2026-12-22"
+    }
+  ],
+  "runtime": [
+    {
+      "what": "three.js (bundled into the game's JavaScript), with its GLTF, Draco, FBX, RGBE and meshopt loaders",
+      "source": "npm: three",
+      "licence": "MIT",
+      "checked": "2026-12-22"
+    },
+    {
+      "what": "Fonts Anton and Inter, loaded from Google Fonts by index.html",
+      "source": "https://fonts.google.com",
+      "licence": "OFL-1.1",
+      "checked": "2026-12-22",
+      "note": "Fetched from fonts.googleapis.com and fonts.gstatic.com on every visit, so Google sees each visitor's IP address. Serving the two fonts from the game's own host would remove that."
+    },
+    {
+      "what": "UK traffic sign and road marking designs, drawn in code (src/signs.js) to TSRGD 2016 and the Traffic Signs Manual",
+      "source": "Department for Transport",
+      "licence": "OGL-UK-3.0 (Crown copyright)",
+      "credit": ["Open Government Licence"],
+      "checked": "2026-12-22"
+    },
+    {
+      "what": "All sound and music",
+      "source": "Synthesised in code (src/audio.js, src/music.js)",
+      "licence": "own work",
+      "checked": "2026-12-22"
+    }
+  ]
+}

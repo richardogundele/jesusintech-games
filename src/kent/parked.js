@@ -23,6 +23,7 @@ function mulberry32(seed) {
 const STREETS = { residential: [0.2, 0.42], living_street: [0.12, 0.3], unclassified: [0.08, 0.25] };
 
 export const SPACE_L = 7.4; // a marked parallel-parking space: a car and a half
+export const SPACE_L_TIGHT = 6.6; // a tighter marked kerbside space for advanced practice
 // On. They were off from the 2026-11-02 gate, when traffic wedged against the learner for thousands
 // of frames on streets lined with them; the traffic has since learnt to overtake a learner pulled in
 // and to break a gridlock out of sight. NO_PARKED=1 takes them away in a headless run, to tell
@@ -112,10 +113,10 @@ export class ParkedCatalogue {
           if (space) { spaces.push(space); space = null; }
           if (++inCluster >= clusterMax) {
             inCluster = 0; clusterMax = 1 + Math.floor(r() * 3);
-            const sa = s + len + 0.4, sb = sa + SPACE_L;
-            if (r() < 0.45 && !blocked(sa - 2, sb + PARKED_L + 2) && !nearCentre(net.pointAt(way, (sa + sb) / 2))) {
+            const sa = s + len + 0.4, spLen = r() < 0.35 ? SPACE_L_TIGHT : SPACE_L, sb = sa + spLen;
+            if (r() < 0.65 && !blocked(sa - 2, sb + PARKED_L + 2) && !nearCentre(net.pointAt(way, (sa + sb) / 2))) {
               const sm = (sa + sb) / 2, q = net.pointAt(way, sm), e = net.dirAt(way, sm);
-              space = { way: way.id, s: sm, len: SPACE_L, side, x: q[0] + e[1] * lat, z: q[1] - e[0] * lat, yaw: Math.atan2(e[0] * side, e[1] * side), lat };
+              space = { way: way.id, s: sm, len: spLen, tight: spLen <= SPACE_L_TIGHT + 0.05, side, x: q[0] + e[1] * lat, z: q[1] - e[0] * lat, yaw: Math.atan2(e[0] * side, e[1] * side), lat };
               s = sb + 0.4;
             } else s += len + 12 + r() * 14;
           } else s += len + 0.5 + r() * 0.9;

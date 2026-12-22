@@ -20,7 +20,7 @@ import { buildUK, lPlateTex, MPH } from './worlds/uk.js';
 import { LESSONS, LessonRun, carefulDriver, TELL_ME, SHOW_ME, randomPlate, plateOptions, testDef } from './lessons.js';
 import { FreeExam } from './freedrive.js';
 import { SignTeacher } from './signTeach.js';
-import { KENT_ROUTES, KENT_AREAS, CENTRES, parkPracticeSpec } from './kent/lesson-routes.js';
+import { KENT_ROUTES, KENT_AREAS, CENTRES, parkPracticeSpec, spaceKey } from './kent/lesson-routes.js';
 import { generateTest, signsOnRoute, shiftedPool } from './kent/test-routes.js';
 import { autoPool, wholeCityPool } from './kent/auto-pool.js';
 import { signQuestion } from './sign-quiz.js';
@@ -31,7 +31,7 @@ import { loadAll, updateCulling, loadRegion, misc } from './assets.js';
 import { createPipeline } from './render.js';
 import { Traffic } from './traffic.js';
 import { adviceFor } from './dl25.js';
-import { nextStep } from './next-step.js';
+import { nextStep, mockStreak, READY_STREAK } from './next-step.js';
 import { correctionFor, whatToDoFor } from './coach.js';
 import { initPwa } from './pwa.js';
 
@@ -45,7 +45,17 @@ const viewH = () => {
   const dockPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dockh')) || 0;
   return Math.max(200, Math.round(window.innerHeight - dockPx));
 };
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+} catch (err) {
+  // no WebGL 2 (an old browser, or hardware acceleration switched off): say so, rather than "Loading..." for ever
+  const b = document.getElementById('start'), hint = document.getElementById('title-hint');
+  if (b) b.textContent = "Can't start 3D here";
+  if (hint) hint.textContent = 'This browser cannot show 3D graphics (WebGL 2). Try the latest Chrome, Edge, Firefox or Safari, and check that hardware acceleration is switched on.';
+  document.getElementById('load-bar')?.classList.add('hidden');
+  throw err;
+}
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(viewW(), viewH());
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -414,7 +424,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (mode === 'quiz') {
     const idx = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Numpad1: 0, Numpad2: 1, Numpad3: 2, Numpad4: 3 }[e.code];
-    if (idx != null) { $('quiz-a')?.children[idx]?.click(); return; }
+    if (idx != null) { if (performance.now() - quizOpenedAt > 600) $('quiz-a')?.children[idx]?.click(); return; } // (1-4 are gears too: not in the first moment)
     if (e.code === 'Escape' && quizCancel) { e.preventDefault(); quizCancel(); }
     return;
   }
@@ -443,7 +453,12 @@ window.addEventListener('keydown', (e) => {
   }
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
-window.addEventListener('blur', () => keys.clear());
+// another window takes the keyboard: the pedals are let go, so pause as a hidden tab does (below). Left running, an
+// automatic crept on and a test carried on with nobody at the wheel.
+window.addEventListener('blur', () => {
+  keys.clear();
+  if (!gamePaused && !controlsOpen && !launcher.open && !faultsOpen && !lessonStarting && mode === 'car') togglePause();
+});
 // Auto-pause when the player switches tabs or minimizes the browser so the clock & faults don't keep running while away
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) return;
@@ -525,6 +540,14 @@ function interact() {
       freeExam.reset(); // every drive is a fresh test
     }
   } else if (mode === 'car') {
+    // In a lesson or test E is the Stop button: asked twice, then the report so far. Getting out used to cancel the
+    // drive with no report and no question, and E sits between R and D on the keyboard.
+    if (lesson) {
+      const test = lesson.def.mock || lesson.def.real;
+      hud.onStopLesson();
+      if (stopConfirmTimer) hud.toast(`Press E again to ${test ? 'end the test' : 'stop the lesson'} and get your report`, 3800);
+      return;
+    }
     if (car.speedKmh > 20) return hud.toast('Slow down to get out', 1400);
     const side = new THREE.Vector3(Math.cos(car.heading), 0, -Math.sin(car.heading)); // driver's left
     player.pos.copy(car.pos).addScaledVector(side, car.model.width / 2 + 1.1);
@@ -693,6 +716,11 @@ const launcher = new Launcher({
     state.career = { drives: 0, passes: 0, fails: 0, minor: 0, serious: 0, dangerous: 0, km: 0, cleanDrives: 0, last10: [] };
     state.stats.km = 0;
     state.stats.topKmh = 0;
+    // it sits under "Privacy & your data": the name and the number plate you typed go too, and the hint counts
+    state.name = '';
+    state.uk.plate = randomPlate(); // a fresh registration in place of the one you typed
+    if (!lesson) for (const w of Object.values(worlds)) rebuildLearner(w);
+    hud.resetHints();
     save();
   },
 });
@@ -780,6 +808,7 @@ $('res-print').onclick = () => window.print();
 
 // ---------- driving lessons (Whitmore, England) ----------
 let lesson = null;
+const recentParkSpaces = [];
 const autoState = {};
 const drive = { indicator: null, turned: 0, blink: 0, mirrorPressed: false, mirrorFlash: 0, trafficHit: false };
 let mirrorThisFrame = false; // Q this frame, kept past the per-frame reset for the HUD
@@ -928,7 +957,12 @@ function speak(text) {
   if (audio.muted || !('speechSynthesis' in window)) return;
   try {
     const synth = window.speechSynthesis;
-    voice = voice || synth.getVoices().find((v) => /en-GB/i.test(v.lang)) || null;
+    // a voice that runs on this device first: a "network" voice sends what it reads, which can include the
+    // name the player typed, to the browser maker's speech service (the About tab's privacy note says so)
+    if (!voice) {
+      const all = synth.getVoices(), gb = (v) => /en[-_]GB/i.test(v.lang);
+      voice = all.find((v) => gb(v) && v.localService) || all.find((v) => /^en/i.test(v.lang) && v.localService) || all.find(gb) || null;
+    }
     synth.cancel();
     const u = new SpeechSynthesisUtterance(text);
     if (voice) u.voice = voice;
@@ -1124,12 +1158,15 @@ function plateSeen(mesh) {
 
 // multiple-choice modal for the eyesight check and show me / tell me. Resolves true if right, or null if cancelled.
 let quizCancel = null;
+let quizOpenedAt = 0; // a number key pressed as a question appears is a gear change, not an answer (keydown below)
 // reveal: shows green/red feedback before closing (everywhere except the real test, where the examiner stays silent)
 // autoAdvance: if false (Road Signs drill), waits for a click after a wrong pick instead of auto-skipping on a timer
 function quiz({ title, q, a, plate = false, img = null, cancelable = false, reveal = false, autoAdvance = true, keepMode = false }) {
   return new Promise((resolve) => {
-    keys.clear();
+    // (the held keys are left alone, here and when the card closes: keyup and blur keep the set honest, and a brake held
+    // through a question asked at a red light has to still be held when the world starts again)
     if (document.activeElement?.blur) document.activeElement.blur();
+    quizOpenedAt = performance.now();
     const order = a.map((_, i) => i).sort(() => Math.random() - 0.5);
     $('quiz-title').textContent = title;
     $('quiz-q').textContent = q;
@@ -1205,7 +1242,6 @@ function quiz({ title, q, a, plate = false, img = null, cancelable = false, reve
         mode = back;
       }
       if (ok != null && !shown) audio.sfx(ok ? 'cp' : 'spend'); // (a revealed answer already sounded)
-      keys.clear();
       resolve(ok);
     }
     if (import.meta.env.DEV && window.__game?.autoQuiz) setTimeout(() => done(true), 0);
@@ -1252,11 +1288,24 @@ async function signDrill(n = 10) {
   }
 }
 let lessonClearTimer = null;
+// After a question asked while driving (the examiner's show me question, a lesson's sign question at the lights) the
+// world waits until a pedal or the wheel is touched. It used to start again the instant the card closed, with whatever
+// the player had let go of to answer: an automatic held on the brake at a red light crept over the line and was marked.
+let resumeHold = false, holdToastAt = 0;
+const DRIVE_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyA', 'KeyB', 'KeyC', 'ShiftLeft', 'ShiftRight'];
+const holdForPedal = (asked) => asked.then((ok) => {
+  if (mode === 'car' && lesson && car && !(import.meta.env.DEV && window.__game?.autoDrive)) {
+    resumeHold = true; holdToastAt = 0;
+    // the HUD was last drawn for the question (dock and dials away): put it back once, since no frame steps while we wait
+    hud.update({ world, x: car.pos.x, z: car.pos.z, car, prompt: '', mode: 'car', gas: false, trans: state.uk.trans, mirror: false });
+  }
+  return ok;
+});
 const lessonHooks = {
   playerName: () => state.name || '',
-  quiz: (item) => quiz(item),
+  quiz: (item) => holdForPedal(quiz(item)),
   // at a red light in a lesson the instructor sometimes asks you to name a sign (not marked)
-  signQuiz: () => quiz({ ...signQuestion(), title: 'While we wait at the lights · not marked', reveal: true }).then((ok) => { if (ok) hud.toast('Right!', 1800); return ok; }),
+  signQuiz: () => holdForPedal(quiz({ ...signQuestion(), title: 'While we wait at the lights · not marked', reveal: true }).then((ok) => { if (ok) hud.toast('Right!', 1800); return ok; })),
   estop(on) { $('estop').classList.toggle('hidden', !on); if (on) audio.sfx('go'); },
   say(text) { speak(text); },
   hud(info) { hud.lesson(info); },
@@ -1288,6 +1337,7 @@ const lessonHooks = {
     if (why) hud.toast(why, 2600);
   },
   result(r) {
+    $('estop').classList.add('hidden'); // a run that ends during the emergency stop (a dangerous fault, the Stop button) left STOP! up for good
     resetStopBtn();
     const run = lesson;
     lesson = null;
@@ -1330,12 +1380,25 @@ const lessonHooks = {
       : r.terminated === 'player' ? 'STOPPED EARLY · REPORT SO FAR'
       : !r.passed ? 'NOT PASSED'
       : r.real ? (uk.licence === 'full' ? 'PASSED · FULL UK LICENCE' : 'PASSED · AUTOMATIC LICENCE')
-      : r.mock ? (uk.streak >= 3 ? 'MOCK PASSED · READY FOR THE REAL TEST' : 'MOCK PASSED') : 'PASSED';
+      : r.mock ? (mockStreak(uk.history) >= READY_STREAK ? 'MOCK PASSED · READY FOR THE REAL TEST' : 'MOCK PASSED') : 'PASSED'; // (this read uk.streak, which no save has, so the first banner never showed)
     $('res-medal').style.color = r.passed ? 'var(--green-soft)' : 'var(--red-soft)';
-    // a generated test can be driven again on the same seed: offer it in the action row, not buried in the sheet
+    // a generated test can be driven again on the same seed; a parallel park offers another spot
     const retry = $('res-retry');
-    if (r.generated) { retry.dataset.retest = `${r.generated.centre}:${r.generated.seed}`; retry.classList.remove('hidden'); }
-    else retry.classList.add('hidden');
+    if (r.generated) {
+      retry.textContent = 'Retry this route';
+      retry.dataset.retest = `${r.generated.centre}:${r.generated.seed}`;
+      delete retry.dataset.repark;
+      retry.classList.remove('hidden');
+    } else if (r.park) {
+      retry.textContent = 'Another parking spot';
+      retry.dataset.repark = r.id;
+      delete retry.dataset.retest;
+      retry.classList.remove('hidden');
+    } else {
+      delete retry.dataset.retest;
+      delete retry.dataset.repark;
+      retry.classList.add('hidden');
+    }
     $('res-time').textContent = `${r.counts.minor}`;
     $('res-sub').innerHTML = `driving fault${r.counts.minor === 1 ? '' : 's'} · ${r.counts.serious} serious · ${r.counts.dangerous} dangerous${sheetHtml(r)}`;
     showNext(nextStep(r, uk));
@@ -1369,7 +1432,9 @@ function sheetHtml(r) {
         <div class="skill-head"><b>${k.clean}</b> of <b>${k.done}</b> done cleanly</div>
         <div class="skill-steps">${k.steps.map((x) => `<div class="${x.ok === x.of ? 'ok' : 'miss'}"><span>${esc(x.name)}</span><b>${x.ok}/${x.of}</b></div>`).join('')}</div>
         ${k.issues.length ? `<div class="skill-issues">${k.issues.map((t) => `<div>${esc(t)}</div>`).join('')}</div>` : ''}</div>` : '';
-    return `${skill}<div class="faults">${lines}</div>${tasks}${checklistHtml(r.checks)}`;
+    const parkLog = r.parkLog?.length ? `<div class="skill"><h4>Parallel park accuracy</h4>
+        <div class="skill-steps">${r.parkLog.map((p) => `<div class="${p.ok ? 'ok' : 'miss'}"><span>${p.rep ? `#${p.rep} ` : ''}${esc(p.street)} (${p.len.toFixed(1)} m${p.tight ? ' tight' : ''})</span><b>${p.ok ? '✓' : '✗'} ${p.offCm} cm · ${p.deg}°</b></div>`).join('')}</div></div>` : '';
+    return `${parkLog}${skill}<div class="faults">${lines}</div>${tasks}${checklistHtml(r.checks)}`;
   }
   const S = r.sheet, B = r.brief || { improve: [] };
   const rows = S.rows.map((R) => `<tr class="${R.d || R.s || R.x ? 'hit' : ''}"><td>${esc(R.label)}${Object.keys(R.subs).length ? `<small>${Object.entries(R.subs).map(([k, n]) => `${k}${n > 1 ? ' ×' + n : ''}`).join(' · ')}</small>` : ''}</td><td>${tally(R.d)}</td><td class="s">${R.s ? (R.habitual ? 'S*' : 'S'.repeat(R.s)) : ''}</td><td class="x">${R.x ? 'D'.repeat(R.x) : ''}</td></tr>`).join('');
@@ -1413,6 +1478,7 @@ function drawResultMap(map) {
 $('result').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.retest) { const i = b.dataset.retest.lastIndexOf(':'); closeResult(); startTest(b.dataset.retest.slice(0, i), +b.dataset.retest.slice(i + 1), 'mock'); } // a route driven again is practice
+  else if (b.dataset.repark) { const id = b.dataset.repark; closeResult(); startLesson(id); }
 });
 
 // Whitmore is not a place you can go any more; this stays so tools/lesson-check.mjs can drive its fixtures
@@ -1646,6 +1712,7 @@ async function setUpLesson(id) {
       $('res-sub').innerHTML = `The plate was <b>${esc(world.plate)}</b>. You couldn't read the number plate, so the test can't go ahead. On the real test you'd get a second try with a different car.`;
       $('res-retry').classList.add('hidden');
       showNext(null);
+      setResultExtras(`${SITE.name} · ${def.real ? 'Driving test' : 'Mock test'}\nNOT PASSED · the eyesight check (reading a number plate from 20 metres)`); // (Copy result kept the last drive's text)
       $('result').querySelector('.modal').classList.remove('sheet');
       mode = 'result';
       $('result').dataset.theme = state.theme === 'dark' ? 'dark' : 'light';
@@ -1672,9 +1739,13 @@ async function setUpLesson(id) {
     // parking practice: the nearest marked space to the car that a route reaches travelling the way
     // its side's traffic flows, ending alongside the car in front (lesson-routes.js parkPracticeSpec),
     // setting off the way the car faces (or, facing up a dead end, either way)
-    const spec = parkPracticeSpec(world.net, { x: car.pos.x, z: car.pos.z, fx: Math.sin(car.heading), fz: Math.cos(car.heading) }) || parkPracticeSpec(world.net, car.pos);
+    const parkOpts = { exclude: new Set(recentParkSpaces), tight: def.parkTight === true ? true : def.parkTight === false ? false : null };
+    const spec = parkPracticeSpec(world.net, { x: car.pos.x, z: car.pos.z, fx: Math.sin(car.heading), fz: Math.cos(car.heading) }, 3000, parkOpts)
+      || parkPracticeSpec(world.net, car.pos, 3000, parkOpts);
     // (the screen is faded out by now: bring it back before saying so, or the player is left in the dark)
     if (!spec) { lesson = null; mode = 'car'; if (tiled && !autoQuiz) { hud.show(true); await fade(0); } hud.toast('No marked parking space within 3 km of here. Drive into town and try again.', 4500); return; }
+    const sk = spaceKey(spec.space);
+    if (sk) { recentParkSpaces.push(sk); if (recentParkSpaces.length > 10) recentParkSpaces.shift(); }
     def = { ...def, spec };
   }
   lesson = new LessonRun(world, def, lessonHooks);
@@ -1901,6 +1972,10 @@ function frame() {
 
 function step(dt) {
   if (mode === 'result' || mode === 'quiz' || mode === 'guide' || controlsOpen || (launcher.open && launcherInGame)) return; // pause the world behind dialogs
+  if (resumeHold) { // a question was just answered at the wheel: wait for a pedal (holdForPedal)
+    if (mode !== 'car' || !lesson || DRIVE_KEYS.some((k) => keys.has(k))) resumeHold = false;
+    else { const now = performance.now(); if (now > holdToastAt) { holdToastAt = now + 4000; hud.toast('Paused for the question: press a pedal to drive on', 3800); } return; }
+  }
   elapsed += dt;
   world.tick(elapsed);
   P.tick(dt);

@@ -619,10 +619,23 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
   const rbClear = (net?.roundabouts instanceof Map ? [...net.roundabouts.values()] : []).map((rb) => ({ x: rb.x, z: rb.z, r2: (rb.r + 6) ** 2 }));
   const inRoundabout = (x, z) => { for (const rb of rbClear) if ((x - rb.x) ** 2 + (z - rb.z) ** 2 < rb.r2) return true; return false; };
   let inCarPark = () => false; // set once the car parks are laid out (off-street parking, below)
+  // the test centre sites: the building, its car park and the ground out to the kerb (filled in with
+  // the test centres, below). Every test and lesson ends by driving across this, so nothing stands in
+  // it -- the two keep-clear circles only covered the building end, and at Guildford three mapped
+  // buildings sat in the strip between the car park and Woodbridge Road, colliders and all, right
+  // across the last leg of every test from that centre.
+  const tcSites = [];
+  const inTcSite = (x, z) => {
+    for (const t of tcSites) {
+      const du = (x - t.x) * t.u[0] + (z - t.z) * t.u[1], dn = (x - t.x) * t.n[0] + (z - t.z) * t.n[1];
+      if (Math.abs(du) < t.hu && dn > -t.back && dn < t.fwd) return true;
+    }
+    return false;
+  };
   const excluded = (x, z) => Math.hypot(x - home.x, z - home.z) < 70
     || (x >= af.x - 230 && x <= af.x + 45 && z >= af.z - 920 && z <= af.z + 50)
     || (x >= af.x - 40 && x <= af.x + 40 && z >= af.z - 1320 && z < af.z - 920)
-    || inRoundabout(x, z) || inCarPark(x, z);
+    || inRoundabout(x, z) || inCarPark(x, z) || inTcSite(x, z);
   const halfW = (w) => w.halfW ?? (w.width ?? (w.cls === 'residential' || w.cls === 'living_street' ? 6 : 7.3)) / 2;
   const nearestRoad = (x, z, d) => { try { return net?.nearest?.(x, z, d) || null; } catch { return null; } };
   /** does a collider box (w across, d along yaw) cover any part of a carriageway? (`service`: of a service road too; `pad`: how near its edge counts, 0.3 m inside it by default) */
@@ -727,9 +740,10 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
   /** is a point on plan under a road: inside the carriageway or footways of one that is not a service road, on the ground there */
   const underRoad = (x, z) => {
     for (const { way, i } of net.grid.near(x, z, 16)) {
-      if (way.cls === 'service' || way.hasDeck) continue;
+      if (way.cls === 'service') continue;
       const a = way.pts[i], b = way.pts[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz;
       const u = L2 > 1e-9 ? clamp(((x - a[0]) * dx + (z - a[1]) * dz) / L2, 0, 1) : 0;
+      if (way.hasDeck && net.deckAt && net.deckAt(way, way.cum[i] + Math.sqrt(L2) * u) > 4.2) continue;
       if (Math.hypot(a[0] + dx * u - x, a[1] + dz * u - z) < corridorOf(way) + 0.4) return true;
     }
     return false;
@@ -869,12 +883,29 @@ export function makeSceneryBuilder({ net, tickers = [], colliders = null, scene 
   for (const tc of data.testCentres || []) {
     clear(tc.x, tc.z, 32);
     const hit = nearestRoad(tc.x, tc.z, 120);
-    if (hit && hit.dist <= 30) {
+    if (hit) {
+      // the same numbers as lesson-routes.js testCentreLayout: the building is pulled back to 34 m
+      // from the road if it sits nearer, the car park is the 40 x 20 m centred 17.5 m towards the
+      // road, and the way out crosses the rest of the ground to the kerb.
       const roadYaw = Math.atan2(hit.dir[0], hit.dir[1]), toRoad = [hit.px - tc.x, hit.pz - tc.z];
       const c = Math.cos(roadYaw + Math.PI / 2), s = Math.sin(roadYaw + Math.PI / 2);
       const nz = [s, c], sgn = Math.sign(nz[0] * toRoad[0] + nz[1] * toRoad[1]) || 1;
-      const back = 34 - hit.dist;
-      clear(tc.x - nz[0] * sgn * back, tc.z - nz[1] * sgn * back, 34);
+      const n = [nz[0] * sgn, nz[1] * sgn], u = [c, -s];
+      const back = hit.dist <= 30 ? 34 - hit.dist : 0;
+      const bx = tc.x - n[0] * back, bz = tc.z - n[1] * back, roadDist = hit.dist + back;
+      if (back) clear(bx, bz, 34);
+      // out to 2 m short of the road's centre line (roadDist is measured to it, and the road clears
+      // its own carriageway), and 24 m either side: the car park is 40 m wide and the way out of it
+      // swings a little wider still. Procedural houses test excluded() on every corner, so they stay
+      // out of this on their own -- no KEEP circle, whose round margin re-deals the rows beside it.
+      const site = { x: bx, z: bz, u, n, hu: 24, back: 9, fwd: Math.max(28, roadDist - 2) };
+      tcSites.push(site);
+      const sx = bx + n[0] * ((site.fwd - site.back) / 2), sz = bz + n[1] * ((site.fwd - site.back) / 2);
+      const rad = Math.hypot(site.hu, (site.fwd + site.back) / 2);
+      for (const b of nearBuildings(sx, sz, rad + 40)) {
+        if (b.skip) continue;
+        if (inTcSite(b.cx, b.cz) || b.poly.some((p) => inTcSite(p[0], p[1]))) b.skip = true;
+      }
     }
     addLm({ type: 'testCentre', x: tc.x, z: tc.z, name: tc.name });
   }

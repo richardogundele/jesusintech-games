@@ -1498,7 +1498,7 @@ export class KentTraffic {
       const a = way.pts[i], b = way.pts[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1;
       const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2));
       if (len(x - a[0] - dx * t, z - a[1] - dz * t) >= way.halfW + pad) continue;
-      if (mine && Math.abs(way.cum[i] + Math.sqrt(L2) * t - sOwn) < 20) continue; // (their own road, where they are: but not where it comes back round on itself, the loop at the end of a close)
+      if (mine && Math.abs(way.cum[i] + Math.sqrt(L2) * t - sOwn) < 2.5) continue; // (only skip the immediate stretch right beside the pedestrian, not bends/loops)
       if ((way.hasDeck || h) && Math.abs((way.hasDeck ? net.deckAt(way, way.cum[i] + Math.sqrt(L2) * t) : 0) - h) > 2) continue; // it passes over or under
       return true;
     }
@@ -1600,15 +1600,33 @@ export class KentTraffic {
       p.off = (p.side > 0 ? q.hwL : q.hwR) + PAVE_OFF;
       tx = q.x + q.mx * p.side * p.off; tz = q.z + q.mz * p.side * p.off;
     }
-    // (one frame in four each: and not into a road. Twice in three seconds and there is no way out: they go.)
-    if (p.state === 'walk' && ((this.pedTick + p.k) & 3) === 0 && this.#onRoad(tx, tz, p.way, 0.2, p.way.hasDeck ? this.net.deckAt(p.way, p.s) : 0, p.s)) {
-      const t = this.clock || 0;
-      if (t - (p.bounceT ?? -99) < 3) p.dead = true;
-      p.bounceT = t; p.dir = -p.dir; p.plan = null; p.lastRec = null;
-      if (p.way === w) p.s = s0;
-      this.stats.pedTurnedBack = (this.stats.pedTurnedBack || 0) + 1;
-      p.speed = 0;
-      return;
+    if (p.state === 'walk') {
+      const h = p.way.hasDeck ? this.net.deckAt(p.way, p.s) : 0;
+      if (((this.pedTick + p.k) & 1) === 0 && this.#onRoad(tx, tz, p.way, 0.2, h, p.s)) {
+        const t = this.clock || 0;
+        if (t - (p.bounceT ?? -99) < 3) p.dead = true;
+        p.bounceT = t; p.dir = -p.dir; p.plan = null; p.lastRec = null;
+        if (p.way === w) p.s = s0;
+        this.stats.pedTurnedBack = (this.stats.pedTurnedBack || 0) + 1;
+        p.speed = 0;
+        return;
+      }
+      const dx = tx - p.x, dz = tz - p.z, d = len(dx, dz), max = p.v * 1.18 * dt;
+      if (d <= 25 && d > 1e-4) {
+        const k = d > max ? max / d : 1, nx = p.x + dx * k, nz = p.z + dz * k;
+        if (this.#onRoad(nx, nz, p.way, 0.15, h, p.s)) {
+          if (!this.#onRoad(tx, tz, p.way, 0.15, h, p.s)) {
+            p.x = tx; p.z = tz; p.speed = p.v; p.heading = Math.atan2(dx, dz); return;
+          }
+          const t = this.clock || 0;
+          if (t - (p.bounceT ?? -99) < 3) p.dead = true;
+          p.bounceT = t; p.dir = -p.dir; p.plan = null; p.lastRec = null;
+          if (p.way === w) p.s = s0;
+          this.stats.pedTurnedBack = (this.stats.pedTurnedBack || 0) + 1;
+          p.speed = 0;
+          return;
+        }
+      }
     }
     this.#stepTo(p, tx, tz, dt, true);
   }
@@ -1774,7 +1792,7 @@ export class KentTraffic {
       if (!this.#walkable(w, side)) side = -side;
       if (!this.#walkable(w, side)) continue;
       const off = this.#paveOff(w, s, side), f0 = wayFrame(w, s, seg);
-      if (this.#onRoad(f0.x + f0.dz * side * off, f0.z - f0.dx * side * off, w, 0.4, w.hasDeck ? this.net.deckAt(w, s) : 0)) continue;
+      if (this.#onRoad(f0.x + f0.dz * side * off, f0.z - f0.dx * side * off, w, 0.4, w.hasDeck ? this.net.deckAt(w, s) : 0, s)) continue;
       const p = this.pedPool.pop() || this.#newPed();
       p.way = w; p.i = seg; p.s = s;
       p.dir = dir; p.side = side; p.off = off;

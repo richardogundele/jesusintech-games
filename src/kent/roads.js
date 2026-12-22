@@ -495,13 +495,15 @@ function roadMask(view, p, partners) {
       const c = cands[k];
       if (!close(c, f, lim)) continue;
       const o = c.o;
+      let dh = 0;
       if (way.hasDeck || o.hasDeck) {
         if (h == null) h = hAt(way, (s * way.len) / (len || 1));
         const u = Math.max(0, Math.min(c.L, (f.x - c.ax) * c.ux + (f.z - c.az) * c.uz));
-        if (Math.abs(h - hAt(o, o.cum[c.i] + u)) >= SPLIT_FROM) continue;
+        dh = Math.abs(h - hAt(o, o.cum[c.i] + u));
+        if (dh >= OVERHANG) continue;
       }
       if (c.par == null) c.par = !o.rb && !partners.has(o.id) && senior(o);
-      const par = lines && c.par && Math.abs(f.tx * c.ux + f.tz * c.uz) > 0.7;
+      const par = lines && dh < SPLIT_FROM && c.par && Math.abs(f.tx * c.ux + f.tz * c.uz) > 0.7;
       if (!row) row = [s, 0, 0, 0, 0, 0, 0, 0];
       for (let sd = 0; sd < 2; sd++) {
         const side = sd ? -1 : 1, kk = sd ? 4 : 1, hw = sd ? f.hwR : f.hwL, mx = f.mx * side, mz = f.mz * side;
@@ -525,7 +527,7 @@ function roadMask(view, p, partners) {
     if (i + 1 < frames.length && (was || nxt)) { const a0 = frames[i].s, b0 = frames[i + 1].s, n = Math.ceil((b0 - a0) / 1.5); for (let k = 1; k < n; k++) sample(a0 + ((b0 - a0) * k) / n); }
     was = nxt;
   }
-  const runsOf = (col) => { const out = []; let run = null, prev = -1e9; for (const r of flags) { if (r[col]) { if (run && r[0] - prev < 1.6) run[1] = r[0] + 0.75; else { if (run) out.push(run); run = [r[0] - 0.75, r[0] + 0.75]; } prev = r[0]; } } if (run) out.push(run); return out; };
+  const runsOf = (col) => { const out = []; let run = null, prev = -1e9; for (const r of flags) { if (r[col]) { if (run && r[0] - prev < 1.8) run[1] = r[0] + 0.85; else { if (run) out.push(run); run = [r[0] - 0.85, r[0] + 0.85]; } prev = r[0]; } } if (run) out.push(run); return out; };
   m.kerb[1] = runsOf(1); m.pave[1] = runsOf(2); m.edge[1] = runsOf(3);
   m.kerb[-1] = runsOf(4); m.pave[-1] = runsOf(5); m.edge[-1] = runsOf(6);
   m.lane = runsOf(7);
@@ -2189,7 +2191,7 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
         // kerb and the footway behind it lay on the tarmac of the arm that had swung over it, and a
         // corner beside a third road was simply laid across that. (The arc's own ends are on the
         // two edges it joins, so it is the points between them that are asked.)
-        if (arc.slice(1, -1).some(([x, z]) => onCarriageway(x, z, 0.6))) continue;
+        if (arc.slice(1, -1).some(([x, z]) => onCarriageway(x, z, 0.45))) continue;
         // kerb round the bell mouth (always offset outward toward the corner centre f.O, never into the road) and pavement behind it
         const K = batch('kerb');
         const mid = arc[arc.length >> 1], nxt = arc[(arc.length >> 1) + 1] || arc[(arc.length >> 1) - 1];
@@ -2203,7 +2205,10 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
           const P = batch(highStreet ? 'pavingBlock' : 'paving');
           const a0 = Math.atan2(f.TA[1] - f.O[1], f.TA[0] - f.O[0]), a1raw = Math.atan2(f.TB[1] - f.O[1], f.TB[0] - f.O[0]);
           let da = a1raw - a0; while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
-          P.ring(f.O[0], f.O[1], Math.max(0.2, f.rf - KERB_W - PAVE_W), f.rf - KERB_W, a0, a0 + da, Y_PAVE, null, uvWorld);
+          const pmR = f.rf - KERB_W - PAVE_W * 0.5, pmA = a0 + da * 0.5;
+          if (!onCarriageway(f.O[0] + Math.cos(pmA) * pmR, f.O[1] + Math.sin(pmA) * pmR, 0.45)) {
+            P.ring(f.O[0], f.O[1], Math.max(0.2, f.rf - KERB_W - PAVE_W), f.rf - KERB_W, a0, a0 + da, Y_PAVE, null, uvWorld);
+          }
         }
       }
     }
@@ -2309,7 +2314,13 @@ export function buildRoadTile(net, tile, { lod = 'near', mats, materials, ground
       const g0 = groundY ? groundY(x, z) : 0;
       const dk = view.net.deckAt ? view.net.deckAt(p.way, view.net.sAlong(p.way, x, z)) : 0;
       return [g0 + dk, g0 + dk + 1.0];
-    }), uvWorld, trunk: p.d.cls === 'trunk' || p.d.cls === 'motorway', rbs: cell.rbs, net: view.net });
+    }), uvWorld, trunk: p.d.cls === 'trunk' || p.d.cls === 'motorway', rbs: cell.rbs, net: view.net, onOtherRoad: (x, z, dp) => segsNear(x, z, 0, (w, i) => {
+      if (w.id === p.way.id || w.id === partner.way.id || w.cls === 'service' || w.rb) return false;
+      const q = descOf(view, w);
+      if (!nearSeg(w, i, x, z, Math.max(0.1, q.hw - 0.15))) return false;
+      const dw = w.hasDeck && view.net?.deckAt ? view.net.deckAt(w, view.net.sAlong(w, x, z)) : 0;
+      return Math.abs(dp - dw) < 2.2;
+    }) });
   }
   // Bridges are drawn at grade for now, so a parapet or reservation barrier can lie across a road
   // that really passes under or over it: drop any such box that overlaps another way's carriageway.
@@ -3492,7 +3503,7 @@ function findPartner(view, cell, p) {
 }
 
 /** grass central reservation between two carriageways' offside edges, with kerbs and a steel barrier on trunk roads */
-function drawReservation(p, partner, { batch, near, inBox, obbAlong, uvWorld, trunk, rbs = [], net = null }) {
+function drawReservation(p, partner, { batch, near, inBox, obbAlong, uvWorld, trunk, rbs = [], net = null, onOtherRoad = null }) {
   const trimBounds = (wp) => {
     let a0 = 0, a1 = wp.len;
     for (const arm of wp.ringArms || []) {
@@ -3549,6 +3560,10 @@ function drawReservation(p, partner, { batch, near, inBox, obbAlong, uvWorld, tr
     const q = nearestOn(track, a[0], a[1]);
     const ok = q && q.dist < 32 && q.dist > 0.4 && (q.tx * f.tx + q.tz * f.tz) < -0.3 && ((q.x - f.x) * f.nx + (q.z - f.z) * f.nz) < 0;
     if (!ok || inRb(a[0], a[1], f.s) || inRb(q.x, q.z, f.s) || inRb((a[0] + q.x) * 0.5, (a[1] + q.z) * 0.5, f.s)) { flush(); continue; }
+    if (onOtherRoad) {
+      const dp = p.way.hasDeck && net?.deckAt ? net.deckAt(p.way, f.s) : 0;
+      if (onOtherRoad(a[0], a[1], dp) || onOtherRoad(q.x, q.z, dp) || onOtherRoad((a[0] + q.x) * 0.5, (a[1] + q.z) * 0.5, dp)) { flush(); continue; }
+    }
     run.push([a, [q.x, q.z]]);
   }
   flush();

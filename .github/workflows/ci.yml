@@ -1,0 +1,72 @@
+# Runs on every push and pull request: the dependency audit, the repo's own checks, a production
+# build, the licence register against that build, and the browser check in Chrome.
+# A daily run also checks the live site's headers and that nothing private is served.
+# Netlify deploys main on its own; this does not gate that deploy, it reports on it.
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 5 * * *' # daily, 05:17 UTC
+  workflow_dispatch:
+
+# read-only: nothing here needs to write to the repo, and a compromised dependency gets no token that can
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # actions are pinned to a commit, not a tag that can be moved (Dependabot keeps the pins current)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22 # the version netlify.toml builds with
+          cache: npm
+      # exactly what package-lock.json says, and no package's install script gets to run
+      - run: npm ci --ignore-scripts
+      - name: Known vulnerabilities in dependencies
+        run: npm audit --audit-level=moderate
+      - name: Registry signatures of installed packages
+        run: npm audit signatures
+      - name: Bake Driving City (the checks read the baked map)
+        run: npm run city
+      - name: Repo checks (element ids, licences, regions, road network, DL25, gearbox, parking)
+        run: npm run check
+      - name: Production build
+        run: npm run build
+      - name: Licence register against the build (nothing ships that must not)
+        run: npm run check:licences
+      - name: Browser check in Chrome (phone layout, a lesson, a mock test)
+        run: npm run check:browser
+
+  live:
+    # the deployed site, once a day and on demand
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/deploy-check.mjs
+            netlify.toml
+            package.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Live headers, redirects and private files
+        run: node tools/deploy-check.mjs
