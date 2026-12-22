@@ -121,7 +121,10 @@ export class Hud {
     this.mapCanvas = $('minimap');
     this.map = this.mapCanvas.getContext('2d');
     this.mapS = 0;
-    window.addEventListener('resize', () => { this.mapS = 0; });
+    window.addEventListener('resize', () => { this.mapS = 0; this.syncDockHeight(); });
+    if (typeof ResizeObserver === 'function' && this.dockEl) {
+      new ResizeObserver(() => this.syncDockHeight()).observe(this.dockEl);
+    }
     this.signPopEl = $('sign-pop');
     this.faultTipEl = $('fault-tip');
     this.faultTipTimer = null;
@@ -534,7 +537,7 @@ export class Hud {
   renderDock({ car = null, mode = 'menu', trans = 'manual' } = {}) {
     const show = mode === 'foot' || mode === 'car';
     this.dockEl.classList.toggle('hidden', !show);
-    if (!show) { this.dockKey = null; document.documentElement.style.setProperty('--dockh', '0px'); return; }
+    if (!show) { this.dockKey = null; this.syncDockHeight(); return; }
     // Quiet the dock gently at driving speed so peripheral clutter drops while eyes are on the road
     this.flag(this.dockEl, 'moving', !this.ui.dockCollapsed && !!(car && Math.abs(car.vF) > 2.2));
     this.flag(this.dockEl, 'collapsed', !!this.ui.dockCollapsed);

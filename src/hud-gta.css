@@ -122,20 +122,12 @@
 #goals { background: none !important; border: none !important; color: var(--gta-white); text-shadow: var(--gta-shadow); padding-left: 0; }
 #goals:hover { background: none !important; color: var(--gta-yellow); }
 
-/* ---------- bottom centre: subtitles, then the help capsules ----------
-   Keep clear of the radar on the left and the location on the right. GTA gets away with a plain
-   centred line because the screen is wide; at 830 px the radar is a third of it and was drawing
-   over the first letter of the subtitle. Padding both sides keeps the text centred on screen. */
+/* ---------- bottom centre: subtitles, help capsules, and the dashboard ----------
+   Keep the dashboard unclipped at every viewport width while keeping toasts clear of the radar/location. */
 .hud-bottom-centre {
   gap: 8px !important;
-  padding-left: min(calc(var(--radar-h) * 1.41 + 36px), 28vw) !important;
-  padding-right: min(calc(var(--radar-h) * 1.41 + 36px), 28vw) !important;
-}
-@media (max-width: 900px) {
-  .hud-bottom-centre {
-    padding-left: var(--edge) !important;
-    padding-right: var(--edge) !important;
-  }
+  padding-left: var(--edge) !important;
+  padding-right: var(--edge) !important;
 }
 #toast {
   padding: 7px 16px !important; border-radius: 999px !important;
@@ -148,7 +140,7 @@
   color: var(--gta-white) !important; line-height: 1.35 !important;
   /* wrap rather than overflow: a centred single line longer than its box spills off BOTH sides,
      which ate the first letter of "Serious fault: ..." */
-  max-width: min(76vw, 900px) !important; min-width: 0 !important;
+  max-width: min(56vw, 760px) !important; min-width: 0 !important;
   white-space: normal !important; overflow-wrap: break-word;
 }
 /* help text is the one thing GTA does put on a dark panel */

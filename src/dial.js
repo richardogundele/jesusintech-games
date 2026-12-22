@@ -20,7 +20,7 @@ export function makeDial(el, max, step, unit, redline = max) {
     }
   }
   el.innerHTML = `<svg viewBox="0 0 160 160" aria-hidden="true">
-    ${face}<text x="80" y="112" class="dial-unit">${unit}</text>
+    ${face}<text x="80" y="104" class="dial-unit">${unit}</text>
     <path class="needle" d="M79 12 H81 L83 88 H77 Z"/>
     <g stroke="#0b111b" stroke-width="2" paint-order="stroke">${labels}</g>
     <circle cx="80" cy="80" r="7" stroke="#526071" fill="#101621"/>

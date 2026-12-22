@@ -81,33 +81,64 @@ window.addEventListener('resize', () => {
 // right, so every mirror renders to a small target and is drawn back flipped on a quad (a flipped camera
 // would turn every face in the scene inside out). Measured on screen: a door mirror shows the car's own
 // flank on its inside edge, and a car overtaking on your right is on the right of the interior mirror.
-const IN_W = 292, IN_H = 70, DOOR_W = 200, DOOR_H = 124, DOOR_EDGE = 22;
-const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const IN_W = 292, IN_H = 70, DOOR_W = 200, DOOR_H = 124;
+const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, -1, 1);
+const _rSize = new THREE.Vector2();
 function mirrorView(w, h, fov) {
   const rt = new THREE.WebGLRenderTarget(w * 2, h * 2);
-  const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: rt.texture, depthTest: false, depthWrite: false }));
+  const q = new THREE.Mesh(
+    new THREE.PlaneGeometry(2, 2),
+    new THREE.MeshBasicMaterial({ map: rt.texture, depthTest: false, depthWrite: false, side: THREE.DoubleSide }),
+  );
   q.scale.x = -1; // flipped left to right (three.js turns the winding round for a negative scale)
+  q.frustumCulled = false;
   const scene = new THREE.Scene(); scene.add(q);
   return { rt, scene, cam: new THREE.PerspectiveCamera(fov, w / h, 0.3, 600), w, h };
 }
 const mirrors = { inside: mirrorView(IN_W, IN_H, 42), left: mirrorView(DOOR_W, DOOR_H, 36), right: mirrorView(DOOR_W, DOOR_H, 36) };
 const doors = { left: 0, right: 0 }; // seconds left showing each door mirror
 const doorsFit = () => viewW() >= 760 && viewH() >= 520; // no room on a small screen
-/** render mirror m from its camera and draw it flipped at (x, yTop) in CSS pixels */
-function drawMirror(m, x, yTop, hideCar) {
+/** render mirror m from its camera and draw it flipped inside the DOM frame element el */
+function drawMirror(m, el, hideCar) {
+  if (!el || el.classList.contains('hidden')) return;
+  const cr = canvas.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  if (cr.width <= 0 || cr.height <= 0 || r.width <= 6 || r.height <= 6) return;
+  renderer.getSize(_rSize);
+  const sx = _rSize.x / cr.width, sy = _rSize.y / cr.height;
+  const x = Math.round((r.left - cr.left + 2) * sx);
+  const yTop = Math.round((r.top - cr.top + 2) * sy);
+  const w = Math.max(1, Math.round((r.width - 4) * sx));
+  const h = Math.max(1, Math.round((r.height - 4) * sy));
+  const y = _rSize.y - yTop - h;
+  if (x + w <= 0 || x >= _rSize.x || y + h <= 0 || y >= _rSize.y) return;
+  const aspect = w / h;
+  if (Math.abs(m.cam.aspect - aspect) > 0.01) { m.cam.aspect = aspect; m.cam.updateProjectionMatrix(); }
+  const prevAutoClear = renderer.autoClear;
+  renderer.autoClear = true;
+  renderer.setScissorTest(false);
   renderer.setRenderTarget(m.rt);
   if (hideCar) car.model.root.visible = false;
   renderer.render(world.scene, m.cam);
   car.model.root.visible = true;
   renderer.setRenderTarget(null);
   renderer.setScissorTest(true);
-  renderer.setScissor(x, viewH() - yTop - m.h, m.w, m.h);
-  renderer.setViewport(x, viewH() - yTop - m.h, m.w, m.h);
+  renderer.setScissor(x, y, w, h);
+  renderer.setViewport(x, y, w, h);
   renderer.render(m.scene, quadCam);
   renderer.setScissorTest(false);
-  renderer.setViewport(0, 0, viewW(), viewH());
+  renderer.setViewport(0, 0, _rSize.x, _rSize.y);
+  renderer.autoClear = prevAutoClear;
 }
 const draw = () => {
+  const vw = viewW(), vh = viewH();
+  renderer.getSize(_rSize);
+  if (_rSize.x !== vw || _rSize.y !== vh) {
+    camera.aspect = vw / vh;
+    camera.updateProjectionMatrix();
+    renderer.setSize(vw, vh);
+    pipeline.setSize(vw, vh);
+  }
   if (!renderer.domElement.width || !renderer.domElement.height) return; // minimised / zero-size window
   updateCulling(camera.position);
   pipeline.render(world.scene);
@@ -119,7 +150,7 @@ const draw = () => {
     const mi = mirrors.inside;
     mi.cam.position.set(car.pos.x + fx * 0.2, car.pos.y + 1.25, car.pos.z + fz * 0.2);
     mi.cam.lookAt(car.pos.x - fx * 30, car.pos.y + 0.9, car.pos.z - fz * 30);
-    drawMirror(mi, (viewW() - IN_W) / 2, 18, true);
+    drawMirror(mi, hud.mirrorEl, true);
     // the door mirrors see the car's own flank, as real ones do
     if (doorsFit()) for (const side of ['left', 'right']) {
       if (!(doors[side] > 0)) continue;
@@ -127,7 +158,7 @@ const draw = () => {
       const px = car.pos.x + rx * k * (half + 0.12) + fx * 0.55, pz = car.pos.z + rz * k * (half + 0.12) + fz * 0.55;
       m.cam.position.set(px, car.pos.y + 1.0, pz);
       m.cam.lookAt(px - fx * 30 + rx * k * 3.2, car.pos.y + 0.75, pz - fz * 30 + rz * k * 3.2);
-      drawMirror(m, side === 'left' ? DOOR_EDGE : viewW() - DOOR_EDGE - DOOR_W, Math.round(viewH() / 2 - DOOR_H / 2), false);
+      drawMirror(m, side === 'left' ? hud.doorL : hud.doorR, false);
     }
     renderer.shadowMap.autoUpdate = auto;
   }
