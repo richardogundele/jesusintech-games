@@ -16,7 +16,7 @@ import { REGIONS } from './regions.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const extra = process.argv.slice(2);
-const ids = ['kent', ...Object.keys(REGIONS)];
+const ids = ['kent', ...Object.keys(REGIONS), 'city'];
 const missing = [];
 let failed = 0;
 

@@ -198,9 +198,9 @@ function shift(A, ox, oz) {
 /** a smooth road from end x to end y: carry straight on along each road as it leaves its area (no kink
  * at the join), then a cubic curve between. A road that leaves at a slant gets a shorter lead, so it turns
  * out across the country sooner instead of running along the edge of the area. */
-function curve(x, nx, y, ny) {
+function curve(x, nx, y, ny, scale = null) {
   const P0 = [x.n.x, x.n.z], P3 = [y.n.x, y.n.z], D = hypot(P3[0] - P0[0], P3[1] - P0[1]);
-  const lead = (o, s) => D * 0.4 * Math.max(0.3, Math.min(1, o[0] * s[0] + o[1] * s[1]));
+  const lead = (o, s) => D * (scale ?? 0.4 * Math.max(0.3, Math.min(1, o[0] * s[0] + o[1] * s[1])));
   const la = lead(x.out, nx), lb = lead(y.out, ny);
   const P1 = [P0[0] + x.out[0] * la, P0[1] + x.out[1] * la], P2 = [P3[0] + y.out[0] * lb, P3[1] + y.out[1] * lb];
   const n = Math.max(2, Math.ceil(D / 12)), pts = [];
@@ -267,15 +267,34 @@ function link(L, areas, ctx) {
     return way;
   };
   // A link may not cut through a third area, the home estate, or another link (two roads crossing with
-  // no junction): the best-scoring pair whose road keeps clear of all three is taken.
+  // no junction), nor fold back into a tight hairpin cusp (Abbey Road -> Totteridge Common had a 0.7 m
+  // radius bend that broke London -> Leeds): the best-scoring pair whose road is clear and smooth is taken.
   const inner = [...areas.values()].map((X) => ({ minX: X.box.minX + 2, maxX: X.box.maxX - 2, minZ: X.box.minZ + 2, maxZ: X.box.maxZ - 2 }));
-  const clear = (pts) => pts.every(([x, z], k) => k < 3 || k > pts.length - 4 || (!inner.some((b) => inBox(x, z, b)) && !ctx.zones.some((f) => f.dist(x, z) <= 30)))
+  const smooth = (pts) => {
+    for (let i = 1; i < pts.length - 1; i++) {
+      const a = pts[i - 1], b = pts[i], c = pts[i + 1];
+      const ax = b[0] - a[0], az = b[1] - a[1], bx = c[0] - b[0], bz = c[1] - b[1];
+      const la = hypot(ax, az), lb = hypot(bx, bz);
+      if (la < 0.01 || lb < 0.01) continue;
+      const rad = Math.acos(Math.max(-1, Math.min(1, (ax * bx + az * bz) / (la * lb))));
+      if (rad > 0.01 && ((la + lb) / 2) / rad < 18) return false;
+    }
+    return true;
+  };
+  const clear = (pts) => smooth(pts)
+    && pts.every(([x, z], k) => k < 3 || k > pts.length - 4 || (!inner.some((b) => inBox(x, z, b)) && !ctx.zones.some((f) => f.dist(x, z) <= 30)))
     && !ctx.built.some((b) => cross(b, pts));
   const byScore = (list) => list.sort((p, q) => p.sc - q.sc);
   const da = L.single ? [] : duals(ea), db = L.single ? [] : duals(eb);
   for (const { a, b } of byScore(da.flatMap((a) => db.map((b) => ({ a, b, sc: score(a, b) }))))) {
-    const there = curve(a.o, nA, b.i, nB), back = curve(b.o, nB, a.i, nA);
-    if (cross(there, back) || !clear(there) || !clear(back)) continue;
+    // try the slanted lead first; if that kinks near a slanted end (e.g. A1/A3 London->Guildford), try a gentler 0.4*D handle
+    let pair = null;
+    for (const sc of [null, 0.4]) {
+      const there = curve(a.o, nA, b.i, nB, sc), back = curve(b.o, nB, a.i, nA, sc);
+      if (!cross(there, back) && clear(there) && clear(back)) { pair = { there, back }; break; }
+    }
+    if (!pair) continue;
+    const { there, back } = pair;
     const cls = (RANK[a.o.w.cls] >= RANK[b.o.w.cls] ? b.o.w : a.o.w).cls, lanes = Math.max(1, Math.min(a.o.w.lanesF, b.i.w.lanesF, b.o.w.lanesF, a.i.w.lanesF));
     const props = (w1, w2) => ({ cls, limit: 70, oneway: true, dual: true, lanesF: lanes, lanesB: 0, width: Math.max(w1.width, w2.width) });
     const ways = [join(a.o, b.i, there, props(a.o.w, b.i.w)), join(b.o, a.i, back, props(b.o.w, a.i.w))];
@@ -285,8 +304,11 @@ function link(L, areas, ctx) {
   const sa = ea.filter((e) => e.leaving === null), sb = eb.filter((e) => e.leaving === null);
   let pick = null;
   for (const c of byScore(sa.flatMap((x) => sb.map((y) => ({ x, y, sc: score({ ...x.n, rank: x.rank }, { ...y.n, rank: y.rank }) }))))) {
-    const pts = curve(c.x, nA, c.y, nB);
-    if (clear(pts)) { pick = { ...c, pts }; break; }
+    for (const sc of [null, 0.4]) {
+      const pts = curve(c.x, nA, c.y, nB, sc);
+      if (clear(pts)) { pick = { ...c, pts }; break; }
+    }
+    if (pick) break;
   }
   if (!pick) throw new Error(`link ${L.a} ${L.side} -> ${L.b} ${opp}: no road leaving ${L.a} that side reaches one leaving ${L.b} without crossing an area, the estate or another link`);
   const { x, y, pts } = pick;

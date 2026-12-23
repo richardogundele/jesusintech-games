@@ -26,6 +26,19 @@ const warn = (msg) => console.log(`  warn  ${msg}`);
 console.log(`${path.relative(REPO, file)}: ${ways.length} ways, ${Object.keys(nodes).length} nodes, ${R.roundabouts.length} roundabouts`);
 
 // ---------- connectivity ----------
+// every way vertex that names a node must sit at that node (a colliding synthetic node id creates a wormhole across the map)
+const nodeBad = [];
+for (const w of ways) {
+  for (let i = 0; i < w.nodes.length; i++) {
+    const id = w.nodes[i]; if (!id) continue;
+    const n = nodes[id];
+    if (!n) { nodeBad.push(`${w.name || w.id} references missing node ${id}`); continue; }
+    const d = Math.hypot(w.pts[i][0] - n.x, w.pts[i][1] - n.z);
+    if (d > 5) nodeBad.push(`${w.name || w.id} node ${id} is ${d.toFixed(0)} m from its vertex`);
+  }
+}
+if (nodeBad.length) fail(`${nodeBad.length} way/node coordinate mismatch(es): ` + nodeBad.slice(0, 6).join('; ')); else ok('every way vertex matches its node coordinates');
+
 const parent = new Map(), find = (a) => { while (parent.get(a) !== a) { parent.set(a, parent.get(parent.get(a))); a = parent.get(a); } return a; };
 for (const id of Object.keys(nodes)) parent.set(+id, +id);
 for (const w of ways) { const ns = w.nodes.filter(Boolean); for (let i = 1; i < ns.length; i++) parent.set(find(ns[i]), find(ns[0])); }
@@ -102,9 +115,11 @@ for (const n of ends) {
   // baker for a join that would add nothing but a degenerate loop.
   const q0 = [nodes[n].x, nodes[n].z], own = new Set(wayOf.get(n).map((w) => w.id));
   const ownNodes = new Set(wayOf.get(n).flatMap((w) => w.nodes).filter(Boolean));
+  const ownLayers = new Set(wayOf.get(n).map((w) => w.layer || 0));
   let best = null;
   for (let gx = -1; gx <= 1; gx++) for (let gz = -1; gz <= 1; gz++) for (const [wi, i] of grid.get(key(q0[0] + gx * CELL, q0[1] + gz * CELL)) || []) {
     const o = ways[wi]; if (own.has(o.id)) continue;
+    if (!ownLayers.has(o.layer || 0)) continue;
     if (o.nodes.some((m) => m && ownNodes.has(m))) continue;
     const a = o.pts[i], b = o.pts[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz;
     let t = L2 > 0 ? ((q0[0] - a[0]) * dx + (q0[1] - a[1]) * dz) / L2 : 0; t = Math.max(0, Math.min(1, t));

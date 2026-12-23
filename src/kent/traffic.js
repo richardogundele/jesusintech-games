@@ -258,7 +258,7 @@ export class KentTraffic {
     let want = Math.min(A.vcap[A.idx], A.vcap[Math.min(n - 1, A.idx + 1)]);
     const look = Math.min(130, 18 + (v * v) / 6 + A.L);
     const front = s + A.L / 2;
-    let freeD = Infinity, held = false, blockId = 0, nudge = 0, firstGroup = null, byMe = false, gMe = Infinity, ringE = null;
+    let freeD = Infinity, freeId = 0, held = false, blockId = 0, nudge = 0, firstGroup = null, byMe = false, gMe = Infinity, ringE = null;
     A.minorNode = 0; A.minorNode2 = 0; A.busyBy = 0;
     // the route's lines: lights, ring entries, give-ways, zebras
     for (let k = A.evI; k < A.ev.length; k++) {
@@ -335,7 +335,7 @@ export class KentTraffic {
       if (stop) {
         want = Math.min(want, Math.sqrt(2 * STOP_BRAKE * Math.max(0, d - 0.3)));
         held = true;
-        if (d < freeD) freeD = d;
+        if (d < freeD) { freeD = d; freeId = 0; }
       }
     }
     // other cars: on my path ahead (follow), or crossing it ahead and getting there first (yield).
@@ -380,7 +380,7 @@ export class KentTraffic {
         const was = want;
         want = follow(want, g, Math.max(0, B.v * cosR), v);
         if (want < was) blockId = B.id;
-        if (g < freeD) freeD = g;
+        if (g < freeD) { freeD = g; freeId = B.id; }
         continue;
       }
       if (chord < 70) {
@@ -389,7 +389,7 @@ export class KentTraffic {
           const g = dA - A.L / 2 - 2.5, was = want;
           want = Math.min(want, Math.sqrt(2 * FOLLOW_BRAKE * Math.max(0, g)));
           if (want < was) blockId = B.id;
-          if (g < freeD) freeD = g;
+          if (g < freeD) { freeD = g; freeId = B.id; }
         }
       }
     }
@@ -410,7 +410,7 @@ export class KentTraffic {
         // ahead has to be past the far end, or moving
         const dEnd = ps[Math.min(k, n - 1)] - s;
         let exitBlocked = false;
-        if (freeD < dEnd + A.L + 2) { const B = blockId ? this.cars.find((c) => c.id === blockId) : null; exitBlocked = !B || B.v < 2; }
+        if (freeD < dEnd + A.L + 2) { const B = freeId ? this.#byId(freeId) : null; exitBlocked = !B || B.v < 2; }
         // Patience: after 25 s of waiting for a stream that never breaks the car goes (it has 20 s
         // to get into the run), and the stream eases left for it as it does for any car out on the
         // centre line. The car behind it then takes its own turn at waiting.
@@ -419,8 +419,11 @@ export class KentTraffic {
           if (!exitBlocked && v < 1) { A.pkT ||= now; if (now - A.pkT > 25) { A.pkT = 0; A.pkGo = now + 20; } }
           const d = ps[j] - front - 1.5;
           want = Math.min(want, Math.sqrt(2 * STOP_BRAKE * Math.max(0, d)));
-          held = true;
-          if (d < freeD) freeD = d;
+          // Waiting for oncoming traffic is held (pkT releases it after 25 s); waiting because a
+          // stopped car ahead blocks the exit is a queue behind that car, so record its blockId and
+          // leave held false so stopT ticks and the ring-breaker / watchdog can clear a jam.
+          if (exitBlocked && freeId) { if (!blockId) blockId = freeId; } else held = true;
+          if (d < freeD) { freeD = d; if (!exitBlocked) freeId = 0; }
         } else A.pkT = 0;
       }
     }
@@ -489,7 +492,9 @@ export class KentTraffic {
           // to. Go round it as round the parked cars; queued behind it, it could not back in, and it waited
           // for me while I waited for it (Manchester seed 15).
           const beside = sameWay && this.me.ind === 'left' && this.#parkedAround(A, s, al);
-          const start = lat > (sameWay ? (beside ? -0.6 : 0.5) : 0.3) && lat < room && !this.#queueAhead(A, 15) && this.#oppositeClear(A, 55);
+          // When overtaking a stopped player facing my way, check past the player too so we never
+          // pull out round a player who is merely stopped behind a queue ahead of them.
+          const start = lat > (sameWay ? (beside ? -0.6 : 0.5) : 0.3) && lat < room && !this.#queueAhead(A, sameWay ? Math.max(15, al + 20) : 15) && this.#oppositeClear(A, 55);
           // The move out is decided once, at the start, and held: recomputed from the live offset as
           // the cars moved, it ran away to three metres and more.
           if (start && !(A.passT > 0)) A.passOff = Math.max(-2.8, -(room - lat));
@@ -586,7 +591,11 @@ export class KentTraffic {
       // projected straight, a learner circulating towards my entry was always somewhere off the ring.
       // (the ring I am joining: still ahead of me, or just crossed into -- pulling out is the moment)
       const rb = ringE?.rb ?? (A.yieldRb && A.s - A.yieldS < 10 ? A.yieldRb : null), Rme = rb ? len(obstacle.x - rb.x, obstacle.z - rb.z) : 0;
-      const onRing = rb && this.#circulating(rb, obstacle.x, obstacle.z, me.fx, me.fz), th0 = onRing ? Math.atan2(obstacle.z - rb.z, obstacle.x - rb.x) : 0;
+      const th0 = rb ? Math.atan2(obstacle.z - rb.z, obstacle.x - rb.x) : 0;
+      // Only project along a constant-radius ring arc when the player is actually orbiting the ring
+      // (within ~30° of the tangent), not entering steeply inward into lane 2 alongside us: curving
+      // an inward-bound lane-2 entry along constant Rme swung its projected box into lane 1 (Stoke rb3149880).
+      const onRing = rb && this.#circulating(rb, obstacle.x, obstacle.z, me.fx, me.fz) && (me.fx * -Math.sin(th0) + me.fz * Math.cos(th0)) * rb.sense > 0.85;
       // signalling left on it, it is leaving at the next exit: round no further than that. Projected all
       // the way round, a learner leaving by my own arm (whose exit comes before my entry) stopped me dead
       // as I pulled out (Driveuk seed 11, rb3), and the stop rippled into a jam three minutes later.
@@ -1575,7 +1584,12 @@ export class KentTraffic {
     if ((pl.at - p.s) * p.dir <= 0) {
       p.plan = null;
       if (pl.act === 'turn') { p.way = pl.way; p.i = Math.max(0, Math.min(pl.idx, pl.way.pts.length - 2)); p.s = pl.s; p.dir = pl.dir; p.side = pl.side; p.lastRec = null; }
-      else if (pl.act === 'back') { p.dir = -p.dir; p.s = pl.at; p.lastRec = null; }
+      else if (pl.act === 'back') {
+        // trapped bouncing back and forth on a short stub between two unwalkable ends: retire them
+        const t = this.clock || 0;
+        if (t - (p.bounceT ?? -99) < 3) p.dead = true;
+        p.bounceT = t; p.dir = -p.dir; p.s = pl.at; p.lastRec = null;
+      }
     }
     if (p.way === w) {
       p.s = Math.max(0, Math.min(w.len, p.s));

@@ -1260,9 +1260,13 @@ export class LessonRun {
         const p = this.route.pts[this.idx], k = laneAt(car.pos.x, car.pos.z);
         if (this.held(`ring${e.entryS}`, k !== e.ringLane && laneAt(p.x, p.z) === e.ringLane, dt, 1.2)) { e.ringDone = true; this.fault('minor', 'Positioning: lane discipline (on the roundabout)'); }
       }
-      // leaving: the exit lane
+      // leaving: the exit lane (only while the guide line still holds it -- a lane change for the next
+      // junction or double roundabout can move out of exitLane right after the exit)
+      const exitWant = Math.min(e.exitLane, here.road?.lanes || 1);
       if (!e.exDone && s > e.exitS + 14 && s < e.exitS + 38 && here.road?.lanes >= 2 && !here.rb && this.dist < 6
-        && this.held(`ex${e.entryS}`, this.carLane(here) !== Math.min(e.exitLane, here.road.lanes), dt, 1.5)) { e.exDone = true; this.fault('minor', 'Positioning: lane discipline (leaving the roundabout)'); }
+        && (!here.lane || here.lane === exitWant)
+        && !this.events.some((q) => q.kind === 'laneChange' && q.s >= e.exitS - 2 && q.s <= s + 5)
+        && this.held(`ex${e.entryS}`, this.carLane(here) !== exitWant, dt, 1.5)) { e.exDone = true; this.fault('minor', 'Positioning: lane discipline (leaving the roundabout)'); }
       // past the exit before yours: mirrors and a left signal for your exit
       if (!e.exitSigDone && s > e.exitS + 10) {
         e.exitSigDone = true;
@@ -1273,7 +1277,14 @@ export class LessonRun {
     }
     if (e.kind === 'merge') {
       // joining from a slip road: signal, mirrors, match the traffic's speed, don't stop unless you must
-      if (s > e.s - 150 && s < e.s && this.moved && !e.slipDone && this.held(`slip${e.s}`, mph < 1 && !this.mergeTraffic(e, car), dt, 2.5)) { e.slipDone = true; this.fault('minor', 'Progress: stopped on the slip road'); }
+      const slipBlocked = this.queued(car) || this.events.some((q) => {
+        const d = (q.lineS ?? q.entryS ?? q.s) - s;
+        if (d < -1 || d > 20) return false;
+        if (q.kind === 'lights') return this.world.signals?.stateFor(q.group, car.heading) !== 'green';
+        if (q.kind === 'zebra') return this.world.trafficSystem?.crossingBusy(q.key);
+        return q.kind === 'emerge' || q.kind === 'cross' || q.kind === 'rb';
+      });
+      if (s > e.s - 150 && s < e.s && this.moved && !e.slipDone && this.held(`slip${e.s}`, mph < 1 && !this.mergeTraffic(e, car) && !slipBlocked, dt, 2.5)) { e.slipDone = true; this.fault('minor', 'Progress: stopped on the slip road'); }
       if (!e.marked && crossed(e.s)) {
         e.marked = true;
         if (!signalled('right', e.s - 130, e.s + 5)) this.fault('minor', 'Signals: necessary (joining the carriageway)');
@@ -1884,7 +1895,7 @@ function touching(car, p) {
 // from here" at the new route's own zero, so the learner looked for its gap from wherever it was.
 const S_KEYS = ['s', 'lineS', 'entryS', 'exitS', 'signalLeftS', 'stopS', 'endS', 'laneChangeS', 'sayS', 'revS'];
 /** where a manoeuvre's own signalling is over (moving off after a stop signals for another 15-20 m) */
-const endOf = (e) => (e.kind === 'rb' ? e.exitS + 8 : e.kind === 'diverge' ? e.s + 110 : e.kind === 'stop' ? e.s + 30 : e.kind === 'pullright' ? e.stopS + 40 : (e.lineS ?? e.s) + 12);
+const endOf = (e) => (e.kind === 'rb' ? e.exitS + 8 : e.kind === 'diverge' ? e.s + 110 : e.kind === 'laneChange' ? e.s + 24 : e.kind === 'stop' ? e.s + 30 : e.kind === 'pullright' ? e.stopS + 40 : (e.lineS ?? e.s) + 12);
 const FRONT = 2; // m from the middle of the car to its front bumper (a Polo is 4.07 m long)
 /**
  * Directions in DVSA's words (DT1 section 14 test wordings): "At the end of the road turn left,
@@ -2160,7 +2171,10 @@ function carefulKent(run, car, st, bad) {
           // Driveuk's busy crossroads.
           if (toLine > 0.05) {
             const tNose = (Math.sqrt(v * v + 3 * toLine) - Math.max(0, v)) / 1.5; // moving off at ~1.5 m/s/s
-            if (run.majorBusy(e, car, 3 * ak + tNose, 45)) want = 0;
+            // if still well short of the line, ease up to 0.7 m behind it (still clear of turning
+            // traffic sweeping across narrow mouths) rather than holding 1.5 m back where tNose
+            // adds over a second to every gap needed (Whitmoor Lane -> Blanchards Hill)
+            if (run.majorBusy(e, car, 3 * ak + tNose, 45)) want = toLine > 0.8 ? Math.min(want, stopIn(toLine - 0.7)) : 0;
           }
           if (want === 0 && was > 0 && e.botAgainT == null) e.botAgainT = st.t;
         }
@@ -2373,7 +2387,9 @@ function carefulKent(run, car, st, bad) {
       for (const c of traffic) {
         const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz, latC = dx * fz - dz * fx; // latC + = left of me
         if (al < -1 || al > 25 || latC > 0 || latC < -3.2) continue;
-        if (!(c.fx * fx + c.fz * fz < -0.5 || c.v < 0.5)) continue;
+        // oncoming or stopped across the road, never a same-way car queued ahead in our own lane
+        // (easing left behind our own queue pushed lat > 0.5 m so traffic behind tried to overtake)
+        if (!(c.fx * fx + c.fz * fz < -0.5 || (c.v < 0.5 && c.fx * fx + c.fz * fz < 0.5))) continue;
         need = Math.max(need, (c.W || 1.9) / 2 + car.model.width / 2 + 0.35 + latC);
       }
       if (need > 0) meetOff = Math.max(0, Math.min(room, run.lat + need)); // (never to the right: a car already right of its line was steered further over)
@@ -2734,7 +2750,7 @@ function pathClear(run, car, want, ease = 0) {
       // the offset fades out over the first few metres: the car is steering back onto the line, so
       // carrying today's error the whole way ahead claims a corridor it never drives - which swung
       // the corridor across a mini roundabout and stalled Mill Hill 15.
-      const k = latOff * Math.max(0, 1 - (p.s - s) / 8) + ease * Math.min(1, (p.s - s) / 6); // (ease: the meeting move to the left, reached over the next few metres)
+      const f = Math.min(1, (p.s - s) / (ease ? 6 : 8)), k = latOff * (1 - f) + ease * f; // (convex blend from current offset to meeting ease: never overshoot ease)
       const dx = p.x + (tz / tl) * k - x, dz = p.z - (tx / tl) * k - z;
       if (dx * dx + dz * dz > (L / 2 + W / 2 + myW + half + 0.5) ** 2) continue;
       const dot = (tx * hx + tz * hz) / tl;

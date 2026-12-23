@@ -1414,8 +1414,10 @@ export class RoadNet {
       const lanes = this.laneCount(l.way, l.dir) || 1;
       if (lanes >= 2 && turn > 35) l.wantLane = lanes;
       if (l.way.turnLanes && l.dir > 0 && l.way.oneway) { // OSM turn:lanes per forward lane
-        const want = turn > 35 ? 'right' : turn < -35 ? 'left' : 'through';
-        const k = l.way.turnLanes.findIndex((lane) => lane.includes(want)); if (k >= 0) l.wantLane = k + 1;
+        // leaving onto a left-hand slip road is a shallow angle (< 35 deg), not straight through
+        const slipLeft = !l.way.link && n.way.link && turn <= 15;
+        const want = turn > 35 ? 'right' : turn < -35 || slipLeft ? 'left' : 'through';
+        const k = l.way.turnLanes.findIndex((lane) => lane.includes(want) || (slipLeft && lane.includes('slight_left'))); if (k >= 0) l.wantLane = k + 1;
       }
     }
     // a short final leg before the junction is not enough road to change lane in: want the lane earlier,

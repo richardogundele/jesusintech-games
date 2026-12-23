@@ -19,7 +19,7 @@
 //   --gen auto --region city --centre coventry   Driving City: one area's test centre (default the first)
 //   --gen auto --region city --centre whole      the whole-city mock: a drive from one town's test centre
 //                               to a neighbour's over the link road between them (tools/whole-city-check.mjs
-//                               plans every pair; this drives one). --centre whole:guildford:kent for a
+//                               plans every pair; this drives one). --centre whole:liverpool:warrington for a
 //                               given pair. Judged against its own window, not the 13-17 of a town's test.
 //   --city                      Kent's lessons in Driving City: Herne Bay's, and mock-canterbury in the
 //                               Canterbury area
@@ -520,6 +520,10 @@ if (opt('gen')) {
     const asked = String(opt('centre')).split(':').slice(1);
     const pairs = CITY.links.filter((l) => areas.some((a) => a.id === l.a) && areas.some((a) => a.id === l.b));
     const linked = asked.length === 2 && pairs.some((l) => (l.a === asked[0] && l.b === asked[1]) || (l.a === asked[1] && l.b === asked[0]));
+    if (asked.length && !linked) {
+      console.error(`no direct link road between ${asked.join(':')}; linked pairs: ${pairs.map((l) => `${l.a}:${l.b}`).join(', ')}`);
+      process.exit(2);
+    }
     const [ia, ib] = linked ? asked : [pairs[0].a, pairs[0].b];
     const A = areas.find((a) => a.id === ia), B = areas.find((a) => a.id === ib);
     if (!A || !B) { console.error(`no such pair of towns: ${ia}, ${ib}`); process.exit(2); }

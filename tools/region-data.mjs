@@ -232,12 +232,13 @@ function endDir(p, end) {
  * aiming at the road it stops short of qualifies - a close whose tip merely passes near another
  * street faces sideways on to it, while a street cut in two aims straight at its other half.
  */
+let snapSeq = 0;
 function snapLooseEnds(SNAP = 1.5, reach = SNAP, accept = () => false) {
   const use = new Map();
   for (const p of pieces) for (const n of new Set(p.nodes)) if (n) use.set(n, (use.get(n) || 0) + 1);
   const CELL = 20, grid = new Map(), key = (x, z) => `${Math.floor(x / CELL)}:${Math.floor(z / CELL)}`;
   pieces.forEach((p, pi) => { for (let i = 0; i < p.pts.length - 1; i++) { const a = p.pts[i], b = p.pts[i + 1]; for (let gx = Math.floor(Math.min(a[0], b[0]) / CELL); gx <= Math.floor(Math.max(a[0], b[0]) / CELL); gx++) for (let gz = Math.floor(Math.min(a[1], b[1]) / CELL); gz <= Math.floor(Math.max(a[1], b[1]) / CELL); gz++) { const k = `${gx}:${gz}`; if (!grid.has(k)) grid.set(k, []); grid.get(k).push([pi, i]); } } });
-  let seq = 0, joined = 0;
+  let joined = 0;
   for (const p of pieces) for (const end of [0, p.pts.length - 1]) {
     const n = p.nodes[end];
     if (!n || use.get(n) !== 1 || (typeof n === 'string' && /^[eg]/.test(n))) continue;
@@ -260,9 +261,9 @@ function snapLooseEnds(SNAP = 1.5, reach = SNAP, accept = () => false) {
     if (!best) continue;
     const { o, i, t, q } = best;
     let id;
-    if (t < 0.02 || dist(q, o.pts[i]) < SNAP) { id = o.nodes[i]; if (!id) { id = 's' + ++seq; o.nodes[i] = id; } p.pts[end] = [...o.pts[i]]; }
-    else if (t > 0.98 || dist(q, o.pts[i + 1]) < SNAP) { id = o.nodes[i + 1]; if (!id) { id = 's' + ++seq; o.nodes[i + 1] = id; } p.pts[end] = [...o.pts[i + 1]]; }
-    else { id = 's' + ++seq; const pt = [r1(q[0]), r1(q[1])]; o.pts.splice(i + 1, 0, pt); o.nodes.splice(i + 1, 0, id); p.pts[end] = [...pt]; }
+    if (t < 0.02 || dist(q, o.pts[i]) < SNAP) { id = o.nodes[i]; if (!id) { id = 's' + ++snapSeq; o.nodes[i] = id; } p.pts[end] = [...o.pts[i]]; }
+    else if (t > 0.98 || dist(q, o.pts[i + 1]) < SNAP) { id = o.nodes[i + 1]; if (!id) { id = 's' + ++snapSeq; o.nodes[i + 1] = id; } p.pts[end] = [...o.pts[i + 1]]; }
+    else { id = 's' + ++snapSeq; const pt = [r1(q[0]), r1(q[1])]; o.pts.splice(i + 1, 0, pt); o.nodes.splice(i + 1, 0, id); p.pts[end] = [...pt]; }
     p.nodes[end] = id; use.set(id, (use.get(id) || 0) + 1); joined++;
     synthNotes.push(`snapped ${p.name || p.cls} (${p.id}) onto ${o.name || o.cls} at (${r1(q[0])}, ${r1(q[1])}), ${best.d.toFixed(2)} m at ${best.ang.toFixed(0)} deg`);
   }

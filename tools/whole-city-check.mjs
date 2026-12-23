@@ -5,7 +5,7 @@
 // link road, and arrive in the town it was aimed at.
 //
 // It plans, it does not drive. One of them is driven by
-//   node tools/lesson-check.mjs --gen auto --region city --centre whole:guildford:kent --gseeds 1-2
+//   node tools/lesson-check.mjs --gen auto --region city --centre whole:liverpool:warrington --gseeds 1-2
 //
 //   node tools/whole-city-check.mjs [--seeds 1-3] [--window 26,42]
 import fs from 'node:fs';
@@ -29,32 +29,35 @@ const tcOf = (id) => net.testCentres.find((t) => t.area === id);
 let planned = 0, failed = 0, wrong = 0;
 const mins = [];
 for (const l of CITY.links) {
-  const A = areaOf(l.a), B = areaOf(l.b);
-  if (!A || !B) continue;
-  const pool = wholeCityPool(net, tcOf(l.a), tcOf(l.b), {
-    idA: l.a, idB: l.b, boundsA: A.box, boundsB: B.box, timeK: REGIONS[l.a]?.timeK,
-    nameA: A.name, nameB: B.name, window: WINDOW,
-  });
-  const out = [];
-  for (let s = s0; s <= (s1 || s0); s++) {
-    let gen;
-    try { gen = generateTest(net, pool, s); } catch (e) {
-      const why = /\(last: (.*)\)$/.exec(String(e.message))?.[1] || String(e.message);
-      out.push(`#${s} none [${why.slice(0, 60)}]`); failed++; continue;
+  // main.js picks either direction of a link road, so both directions must plan cleanly
+  for (const [ia, ib] of [[l.a, l.b], [l.b, l.a]]) {
+    const A = areaOf(ia), B = areaOf(ib);
+    if (!A || !B) continue;
+    const pool = wholeCityPool(net, tcOf(ia), tcOf(ib), {
+      idA: ia, idB: ib, boundsA: A.box, boundsB: B.box, timeK: REGIONS[ia]?.timeK,
+      nameA: A.name, nameB: B.name, window: WINDOW,
+    });
+    const out = [];
+    for (let s = s0; s <= (s1 || s0); s++) {
+      let gen;
+      try { gen = generateTest(net, pool, s); } catch (e) {
+        const why = /\(last: (.*)\)$/.exec(String(e.message))?.[1] || String(e.message);
+        out.push(`#${s} none [${why.slice(0, 60)}]`); failed++; continue;
+      }
+      planned++; mins.push(gen.meta.minutes);
+      // it must start in A and finish in B: that is the whole point of this route
+      const p0 = gen.route.pts[0], pN = gen.route.pts[gen.route.pts.length - 1];
+      const inBox = (p, b) => p.x >= b.minX && p.x <= b.maxX && p.z >= b.minZ && p.z <= b.maxZ;
+      const okEnds = inBox(p0, A.box) && inBox(pN, B.box);
+      if (!okEnds) wrong++;
+      out.push(`#${s} ${(gen.route.length / 1000).toFixed(1)}km ${gen.meta.minutes}min${okEnds ? '' : ' WRONG ENDS'}`);
     }
-    planned++; mins.push(gen.meta.minutes);
-    // it must start in A and finish in B: that is the whole point of this route
-    const p0 = gen.route.pts[0], pN = gen.route.pts[gen.route.pts.length - 1];
-    const inBox = (p, b) => p.x >= b.minX && p.x <= b.maxX && p.z >= b.minZ && p.z <= b.maxZ;
-    const okEnds = inBox(p0, A.box) && inBox(pN, B.box);
-    if (!okEnds) wrong++;
-    out.push(`#${s} ${(gen.route.length / 1000).toFixed(1)}km ${gen.meta.minutes}min${okEnds ? '' : ' WRONG ENDS'}`);
+    console.log(`${`${A.name} -> ${B.name}`.padEnd(30)} ${out.join('   ')}`);
   }
-  console.log(`${`${A.name} -> ${B.name}`.padEnd(30)} ${out.join('   ')}`);
 }
 if (mins.length) {
   mins.sort((a, b) => a - b);
   console.log(`\n${planned} planned, ${failed} with no route, ${wrong} starting or ending in the wrong town`);
   console.log(`minutes: ${mins[0].toFixed(1)} shortest, ${mins[mins.length - 1].toFixed(1)} longest, ${(mins.reduce((a, b) => a + b, 0) / mins.length).toFixed(1)} average`);
 } else console.log('nothing planned');
-process.exit(wrong || !planned ? 1 : 0);
+process.exit(failed || wrong || !planned ? 1 : 0);
