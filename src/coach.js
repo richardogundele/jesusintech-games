@@ -255,7 +255,7 @@ export class Coach {
     const run = this.run;
     const pending = run.events.find((e) => e.said && !e.coachDone && run.s < (e.entryS ?? e.lineS ?? e.s) && e.text);
     run.say(text);
-    if (pending) run.text = `${text} ${pending.text}`;
+    if (pending) run.text = `${text} ${pending.saidText || pending.text}`;
     this.lastSaid = run.t;
   }
 

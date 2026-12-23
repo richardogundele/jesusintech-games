@@ -456,20 +456,36 @@ export class LessonRun {
 
     // ---- events ----
     for (const e of this.events) {
-      const lead = e.kind === 'pullup' || e.kind === 'stop' ? 95 : e.kind === 'rb' ? 75 : 65;
-      if (e.text && !e.said && s > (e.sayS ?? e.s - lead) && this.moved) { // (a counted turn is given before the roads it counts: net.js #countRoads)
+      const lead = leadOf(e);
+      // One direction at a time: a junction direction waits until the car is past the one before it.
+      // Each say replaces the last, on screen and in the voice, so two that came due together left only
+      // the second: onto Barlow Moor Road from Ashwood Avenue, Millbrook, "At the end of the road turn
+      // left" was replaced at once by "Move into the right-hand lane. Hint: Mirrors, shoulder, signal
+      // right", and 8 m before the line by "Go straight on across the main road", the junction after it.
+      // (Held no later than 15 m before its own line, so it is never said too late to act on.)
+      const due = (q) => q.text && !q.said && s > (q.sayS ?? q.s - leadOf(q)) && this.moved;
+      const held = DIRECTIONS.includes(e.kind) && s < doneAt(e) - 15 && this.events.some((q) => q !== e && DIRECTIONS.includes(q.kind)
+        && doneAt(q) < doneAt(e) && s < doneAt(q) + 3 && (q.said || due(q)));
+      if (e.text && !e.said && !held && s > (e.sayS ?? e.s - lead) && this.moved) { // (a counted turn is given before the roads it counts: net.js #countRoads)
         e.said = true;
         this.check(e.text, endOf(e));
+        // a lane change just past the junction goes on the end of its direction, and is not said again
+        const then = LANE_THEN.includes(e.kind) && this.events.find((q) => q.kind === 'laneChange' && !q.said && q.s >= doneAt(e) - 2 && q.s < doneAt(e) + 30);
+        if (then) { then.said = true; this.check(then.text, endOf(then)); }
+        const text = then ? `${e.text.replace(/\.$/, ',')} then move into the ${then.dir}-hand lane.` : e.text;
+        e.saidText = text;
         // independent driving: the sat nav gives the directions, not the examiner (in Kent the sat nav card speaks for itself)
-        if (this.kent && this.independent) { if (TALK_ANYWAY.includes(e.kind)) this.say(e.text); }
+        if (this.kent && this.independent) { if (TALK_ANYWAY.includes(e.kind)) this.say(text); }
         else if (this.coach && !this.independent) {
           // a lesson: the direction, then how to do it (coach.js), with the checklist under it
           const how = this.coach.brief(e, e.kind === 'rb' ? rbApproach(e) : e.kind === 'baypark' ? (e.dir || 'left') : e.kind === 'merge' || e.kind === 'pullright' ? 'right' : e.kind === 'diverge' || e.kind === 'stop' || e.kind === 'pullup' ? 'left' : e.dir);
-          this.say(how ? `${e.text.replace(/ Use the [a-z-]+ lane\./, '')} ${how}` : e.text);
-        } else this.say(this.independent && e.kind !== 'baypark' && e.kind !== 'pullup' ? `Sat nav: ${e.text.replace('At the', 'In 200 metres, at the').replace('Take the next', 'In 150 metres, take the next')}` : e.text);
+          this.say(how ? `${text.replace(/ Use the [a-z-]+ lane\./, '')} ${how}` : text);
+        } else this.say(this.independent && e.kind !== 'baypark' && e.kind !== 'pullup' ? `Sat nav: ${text.replace('At the', 'In 200 metres, at the').replace('Take the next', 'In 150 metres, take the next')}` : text);
       }
       // a lesson: zebras and lights come with no direction, so the instructor briefs them on her own
-      if (this.coach && !e.text && !e.coachSaid && (e.kind === 'zebra' || e.kind === 'lights') && this.moved && s > (e.lineS ?? e.s) - 70 && s < (e.lineS ?? e.s) - 12) {
+      // (not while a direction before them is still to be driven: lights just past a turn talked over the turn)
+      if (this.coach && !e.text && !e.coachSaid && (e.kind === 'zebra' || e.kind === 'lights') && this.moved && s > (e.lineS ?? e.s) - 70 && s < (e.lineS ?? e.s) - 12
+        && !(s < (e.lineS ?? e.s) - 25 && this.events.some((q) => q.said && DIRECTIONS.includes(q.kind) && doneAt(q) < (e.lineS ?? e.s) && s < doneAt(q) + 3))) {
         e.coachSaid = true;
         this.check(e.kind === 'zebra' ? 'Zebra crossing: watch for pedestrians' : 'Traffic lights: read colour & stop line', (e.lineS ?? e.s) + 8);
         const how = this.coach.brief(e, null);
@@ -1158,7 +1174,7 @@ export class LessonRun {
     const first = this.meetSaidS == null;
     if (!first && (!far.coming || this.t - this.meetSaidT < 30)) return; // after the first: only with someone coming, and not at every run
     this.meetSaidS = far.startS; this.meetSaidT = this.t;
-    this.coach.speak(this.coach.hints ? 'Hint: parked cars on our side: give way to anyone coming.'
+    this.coach.speak(this.coach.hints ? (far.coming ? 'Hint: parked cars on our side and a car coming: hold back and let it through.' : 'Hint: parked cars on our side: mirrors, then move out round them, a door\'s width clear.')
       : far.coming ? 'Parked cars on our side, and a car coming: hold back and let it through, then mirrors and move out round them.'
         : first ? 'Parked cars ahead on our side. Mirrors, then move out early and leave a door\'s width. If anyone is coming the other way, hold back and let them through first: the obstruction is on our side.' : '');
   }
@@ -1850,6 +1866,12 @@ const MARK_KENT = ['turn', 'emerge', 'rb', 'mini'];
 const WAIT_WM = ['lights', 'zebra', 'emerge', 'rb'];
 const WAIT_KENT = ['lights', 'zebra', 'emerge', 'rb', 'cross', 'mini', 'merge', 'stop', 'pullright', 'turn'];
 const MANOEUVRES = ['turn', 'emerge', 'cross', 'mini', 'rb', 'merge', 'diverge', 'laneChange', 'stop', 'pullright'];
+// the directions said one at a time (not the stops and pull-ups: their zones key off e.said); a junction
+// direction (LANE_THEN) with a lane change in the 30 m beyond it says the change on its end
+const DIRECTIONS = ['turn', 'emerge', 'cross', 'mini', 'rb', 'merge', 'diverge', 'laneChange'];
+const LANE_THEN = ['turn', 'emerge', 'cross', 'mini'];
+const doneAt = (e) => (e.kind === 'rb' ? e.exitS : e.lineS ?? e.s); // where the car is past it
+const leadOf = (e) => (e.kind === 'pullup' || e.kind === 'stop' ? 95 : e.kind === 'rb' ? 75 : 65); // how far ahead it is given (m)
 const TALK_ANYWAY = ['stop', 'pullright', 'baypark', 'pullup', 'parallel']; // the examiner still asks for these during independent driving
 const SATNAV = ['turn', 'emerge', 'cross', 'mini', 'rb', 'merge', 'diverge'];
 /** a person touching the car's body (its box, with a hand's width to spare) */

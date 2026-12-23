@@ -326,9 +326,9 @@ async function runLesson(def, s0, bad = null, maxSec = 3600) {
   world.cars.push(car);
   const drive = { indicator: null, lastInd: null, turned: 0, mirrorPressed: false, trafficHit: false };
   let result = null, cancelled = null;
-  const said = [];
+  const said = [], runRef = {}; // runRef: the run, for the arc length at each line said (--talk)
   const hooks = {
-    say: (t) => said.push(t), hud: () => {}, flash: () => {}, estop: () => {}, satnav: () => {},
+    say: (t) => said.push(`[s ${Math.round(runRef.run?.s ?? 0)}] ${t}`), hud: () => {}, flash: () => {}, estop: () => {}, satnav: () => {},
     quiz: () => Promise.resolve(true), result: (r) => { result = r; }, cancelled: (why) => { cancelled = why || 'cancelled'; },
     parkedCar: (p) => world.colliders.obb?.(p.x, p.z, 1.9, 4.5, p.heading), // a body like the eyesight car's
     removeParked: (b) => b && world.colliders.remove?.(b),
@@ -343,6 +343,7 @@ async function runLesson(def, s0, bad = null, maxSec = 3600) {
     def = { ...def, spec };
   }
   const run = new LessonRun(world, def, hooks);
+  runRef.run = run;
   if (kent && flag('colliders')) addWorldColliders(world, run.route.pts);
   if (bad?.runReds && kent) {
     const first = run.events.find((e) => e.kind === 'lights'), sig = world.signals, orig = sig.stateFor.bind(sig);
@@ -405,7 +406,7 @@ async function runLesson(def, s0, bad = null, maxSec = 3600) {
       if (k !== (stall0.k ?? '0/0')) console.log(`   STALL/GRIND ${k} t ${elapsed.toFixed(1)} s ${run.s.toFixed(0)} gear ${car.gear} mph ${(car.vF * MPH).toFixed(1)} rpm ${car.rpm.toFixed(0)} pedal ${car.clutch.toFixed(2)} want ${((o.want ?? 0) * MPH).toFixed(1)} rev ${!!o.reverse} pb ${car.parkingBrake} moved ${run.moved} in ${JSON.stringify(o.input)}`);
       stall0.k = k;
     }
-    if (opt('dump') && !run.__dumped) { run.__dumped = true; const [a, b] = opt('dump').split(',').map(Number); for (const p of run.route.pts) if (p.s >= a && p.s <= b) console.log(`   PT s ${p.s.toFixed(1)} (${p.x.toFixed(2)}, ${p.z.toFixed(2)}) way ${p.way} lane ${p.lane} parked ${p.parked ? 1 : 0}${p.off != null ? ' off ' + p.off.toFixed(2) : ''}${p.man ? ' man' : ''}${p.rb ? ' rb' : ''}`); }
+    if (opt('dump') && !run.__dumped) { run.__dumped = true; const [a, b] = opt('dump').split(',').map(Number); for (const p of run.route.pts) if (p.s >= a && p.s <= b) console.log(`   PT s ${p.s.toFixed(1)} (${p.x.toFixed(2)}, ${p.z.toFixed(2)}) way ${p.way} lane ${p.lane}/${p.road?.lanes ?? "?"} parked ${p.parked ? 1 : 0}${p.off != null ? ' off ' + p.off.toFixed(2) : ''}${p.man ? ' man' : ''}${p.rb ? ' rb' : ''}`); }
     const before = flag('trace') ? world.traffic.cars.map((c) => ({ c, x: c.x, z: c.z, v: c.v, held: c.held, ghost: c.ghost, block: c.blockId, ev: `${c.ev[c.evI]?.kind}@${((c.ev[c.evI]?.s ?? 0) - c.s).toFixed(0)}` })) : null;
     if (world.traffic.collide(car)) {
       car.sync(0); drive.trafficHit = world.traffic.lastHit?.blame !== 'other';
