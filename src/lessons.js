@@ -2097,7 +2097,9 @@ function carefulKent(run, car, st, bad) {
         // clears. It was nothing at all after 8 s, and on the Moving off lesson the learner swung out
         // round the parked car into the path of one doing 27 mph, which stopped touching it.)
         && since < 40
-        && traffic.some((c) => { const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz; return al > -5 && al < 70 && c.fx * fx + c.fz * fz < -0.5 && c.v > 3 && (since < 8 || al / c.v < 6); }));
+        // only oncoming traffic on THIS road (within ±8 m laterally and on the same deck), not
+        // cars on parallel streets or viaducts hundreds of metres sideways
+        && traffic.some((c) => { const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz, lat = dx * fz - dz * fx; return al > -5 && al < 70 && lat > (fromRight ? -4 : -8) && lat < (fromRight ? 8 : 3.5) && Math.abs((c.deck || 0) - (run.world.traffic?.me?.deck || 0)) <= 2.5 && c.fx * fx + c.fz * fz < -0.5 && c.v > 3 && (since < 8 || al / c.v < 6); }));
     // Still looking once the handbrake is off: a manual takes a few seconds to find the bite, and a
     // car that was nowhere when the look was taken is two seconds off by the time the wheels turn.
     // So is one coming the other way out on the centre line, round cars parked on its side: the
