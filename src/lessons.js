@@ -632,7 +632,7 @@ export class LessonRun {
         else if (gap < 0.30 && mph > 10) this.fault('minor', 'Clearance: passing parked cars', 'clear', 10);
       }
     }
-    if (this.kent && !parkPhase) this.meeting(dt, car, mph);
+    if (this.kent && !parkPhase) { this.meeting(dt, car, mph); this.cyclists(car, mph); }
     // manoeuvre: count changes of direction and look before reversing
     if (parkPhase) {
       const d = car.vF > 0.3 ? 1 : car.vF < -0.3 ? -1 : 0;
@@ -685,7 +685,7 @@ export class LessonRun {
       });
     }
     if (car.drive) this.controlFaults(dt, car, mph, nearJ);
-    if (ctl.hit) this.fault('dangerous', 'Control: collision', 'hit', 5);
+    if (ctl.hit) this.fault('dangerous', this.world.traffic?.lastHit?.bike ? 'Control: collision with a cyclist' : 'Control: collision', 'hit', 5);
     for (const p of this.people()) {
       if (p.y != null && Math.abs((car.pos.y || 0) - p.y) > 2.5) continue;
       const dp = Math.hypot(p.x - car.pos.x, p.z - car.pos.z);
@@ -1179,6 +1179,51 @@ export class LessonRun {
         : first ? 'Parked cars ahead on our side. Mirrors, then move out early and leave a door\'s width. If anyone is coming the other way, hold back and let them through first: the obstruction is on our side.' : '');
   }
 
+  /** a cyclist going our way that we are close behind, beside, or not yet back in from passing: the nearest, or null */
+  cyclistBy(car, ahead = 28, behind = 16) {
+    const fx = Math.sin(car.heading), fz = Math.cos(car.heading), deck = this.world.traffic?.me?.deck || 0;
+    let best = null, bd = Infinity;
+    for (const c of this.world.traffic?.cars || []) {
+      if (!c.bike || c.fx * fx + c.fz * fz < 0.7 || Math.abs((c.deck || 0) - deck) > 2.5) continue;
+      const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz;
+      if (al < ahead && al > -behind && Math.abs(dx * fz - dz * fx) < 5 && Math.abs(al) < bd) { bd = Math.abs(al); best = c; }
+    }
+    return best;
+  }
+  /**
+   * Passing cyclists (Highway Code 163): at least a metre and a half at up to 30 mph. Measured body to
+   * body all the way past, and marked once, on the closest it got: under 1.1 m is a driving fault (the
+   * autopilot leaves 1.5), under 0.6 serious. In a lesson or a practice mock the instructor says how as
+   * the first one comes up, but never over a direction still to be driven.
+   */
+  cyclists(car, mph) {
+    const c = this.cyclistBy(car, 45), fx = Math.sin(car.heading), fz = Math.cos(car.heading);
+    // the pass is over once they are behind, or once the next of a close pair is the nearer: marked either way
+    const mark = () => {
+      const p = this.passing;
+      this.passing = null;
+      (this.cyclistsPassed ||= []).push({ s: Math.round(this.s), gap: +p.gap.toFixed(2), mph: Math.round(p.mph) });
+      if (p.gap < 0.6) this.fault('serious', 'Clearance: passing a cyclist much too close', 'cyclist', 6);
+      else if (p.gap < 1.1) this.fault('minor', 'Clearance: passing a cyclist too close', 'cyclist', 6);
+    };
+    if (this.passing && this.passing.id !== c?.id) {
+      const old = this.world.traffic.cars.find((q) => q.id === this.passing.id);
+      if (old && (old.x - car.pos.x) * fx + (old.z - car.pos.z) * fz < 0) mark(); else this.passing = null;
+    }
+    if (!c) return;
+    const dx = c.x - car.pos.x, dz = c.z - car.pos.z;
+    const al = dx * fx + dz * fz, lat = dx * fz - dz * fx, reach = (car.model.length + c.L) / 2;
+    if (Math.abs(al) < reach && mph > 3 && car.vF > c.v) {
+      const p = this.passing || (this.passing = { id: c.id, gap: Infinity, mph: 0 });
+      p.gap = Math.min(p.gap, Math.abs(lat) - (car.model.width + c.W) / 2); p.mph = Math.max(p.mph, mph);
+    } else if (this.passing && al < -reach) mark();
+    if (!this.coach || !this.moved || al < 12 || Math.abs(lat) > 3.5 || car.vF < c.v || this.t - (this.cyclistSaidT ?? -Infinity) < 150) return;
+    if (this.events.some((q) => q.said && DIRECTIONS.includes(q.kind) && this.s < doneAt(q) + 3)) return;
+    this.cyclistSaidT = this.t;
+    this.coach.speak(this.coach.hints ? 'Hint: cyclist ahead: hold back, then pass with at least a metre and a half when it is clear.'
+      : 'There is a cyclist ahead. Hold back behind them. When nothing is coming and there is no junction close, check your mirrors and move well out: at least a metre and a half, as much room as you would give a car.');
+  }
+
   rbConflict(car, range = 18, name = null) {
     // Whitmore names its rings; Kent passes the ring id and each record carries its own sense
     const rb = this.world.rbs.find((r) => r.name === name) || this.world.rb;
@@ -1431,7 +1476,7 @@ export class LessonRun {
     if (nearJ || here.man || inPullRight) return;
     // one lane each way (or a one-lane one-way street): keep left of the centre line, off the kerb
     const k = here.lane || 1, off = w.halfW - (k - 0.5) * this.laneW(here); // lane centre from the centreline, + = left of travel
-    if (!w.oneway && !here.parked && !this.parkedAhead(car, 22)) {
+    if (!w.oneway && !here.parked && !this.parkedAhead(car, 22) && !this.cyclistBy(car)) { // (moving out round a cyclist, and back in after, is where the car should be)
       if (this.held('wide', this.lat < -(off - 0.35), dt, 2)) this.fault('minor', 'Positioning: normal driving', 'pos', 10);
       if (this.held('wrong', this.lat < -(off + 0.75), dt, 1.5)) this.fault('serious', 'Positioning: driving on the wrong side', 'pos2', 12);
     }
@@ -2397,6 +2442,11 @@ function carefulKent(run, car, st, bad) {
       if (need > 0) meetOff = Math.max(0, Math.min(room, run.lat + need)); // (never to the right: a car already right of its line was steered further over)
     }
   }
+  // A cyclist: wait behind, then out round them with a metre and a half to spare. The path test is told
+  // about the move only once the car has made it, so until then it holds me behind them.
+  const passOff = run.kent ? passCyclist(run, car, st, out, bad) : 0;
+  if (passOff) meetOff = passOff;
+  const ease = passOff && Math.abs(run.lat - passOff) > 0.3 ? 0 : meetOff;
   // traffic and people on my path ahead
   const free = want;
   // The path moving a lane's width sideways with nothing to announce it: where a carriageway gains a
@@ -2404,7 +2454,7 @@ function carefulKent(run, car, st, bad) {
   // route asks for (the 'laneChange' and ring cases above) looks at the lane beside it first; this did
   // not, and the learner stepped right into a car overtaking it there (Coventry seed 1, Pickards Way).
   { const side = laneStep(run, car); if (side) want = Math.min(want, laneGap(run, car, { dir: side }, want)); }
-  want = Math.min(want, pathClear(run, car, want, meetOff));
+  want = Math.min(want, pathClear(run, car, want, ease, bad.closePass ? 0 : 0.85));
   const pathWant = want; // pathClear alone, for st.dbg below: the creep stop is not its doing
   // creeping or moving off: never with a car right across or on my nose (one turning in past the front of me)
   // (the gearbox car only, like the walker look-ahead: the arcade car's runs stay exactly as they were)
@@ -2693,6 +2743,106 @@ function laneGap(run, car, e, want) {
   }
   return want;
 }
+/**
+ * Going round a cyclist: how far off the line to drive (negative: to the right), or 0. The same
+ * judgement as the traffic's (KentTraffic #passBike): the whole move has to fit, with nothing coming,
+ * before the next junction, crossing, bend or parked cars. Dropped if something comes while still behind.
+ */
+function passCyclist(run, car, st, out, bad) {
+  const cars = run.world.traffic?.cars || [], pts = run.route.pts, s = run.s, fx = Math.sin(car.heading), fz = Math.cos(car.heading), v = Math.max(0, car.vF);
+  const deck = run.world.traffic?.me?.deck || 0, plan = st.plan[run.idx], half = car.model.length / 2;
+  const clear = (T, out) => !cars.some((c) => {
+    if (Math.abs((c.deck || 0) - deck) > 2.5) return false;
+    const far = (c.v + Math.max(v, plan)) * (T + 1) + 5, dx = c.x - car.pos.x, dz = c.z - car.pos.z;
+    if (Math.hypot(dx, dz) > far) return false;
+    let al = dx * fx + dz * fz, lat = dx * fz - dz * fx + run.lat, dot = c.fx * fx + c.fz * fz; // lat: from the route's line, + = left
+    if (al > 10) {
+      let best = 64, hit = null;
+      for (let i = run.idx; i < pts.length - 1 && pts[i].s - s < far; i++) { const d2 = (pts[i].x - c.x) ** 2 + (pts[i].z - c.z) ** 2; if (d2 < best) { best = d2; hit = i; } }
+      if (hit == null) return false;
+      const p = pts[hit], q = pts[hit + 1], tl = Math.hypot(q.x - p.x, q.z - p.z) || 1, tx = (q.x - p.x) / tl, tz = (q.z - p.z) / tl;
+      al = p.s - s; lat = (c.x - p.x) * tz - (c.z - p.z) * tx; dot = c.fx * tx + c.fz * tz;
+    }
+    if (lat > -1.2 || lat < (c.bike ? -out - (car.model.width + 0.6) / 2 - 0.7 : -6)) return false;
+    if (dot > 0.3) return al > -9 ? al < 12 : -al / Math.max(0.1, c.v - v) < 4;
+    return dot < -0.3 && al > -4;
+  });
+  // room to come back in, in front of B: nobody going our way between us, or so close beyond it that they
+  // would still be there when I am past. Measured along the road, not straight ahead: on a bend the car in
+  // front of the cyclist is off to one side, and the bot went round them both and came back in on top of it.
+  const along = (c) => {
+    let best = 36, at = null;
+    for (let i = run.idx; i < pts.length - 1 && pts[i].s - s < 90; i++) {
+      const d2 = (pts[i].x - c.x) ** 2 + (pts[i].z - c.z) ** 2;
+      if (d2 < best && c.fx * (pts[i + 1].x - pts[i].x) + c.fz * (pts[i + 1].z - pts[i].z) > 0) { best = d2; at = pts[i].s - s; }
+    }
+    return at;
+  };
+  const roomPast = (B, T, last = null) => { // last: how far on the furthest of a close group is
+    const b = along(B), beyond = last ?? b; if (b == null) return false;
+    return !cars.some((c) => {
+      if (c.bike || Math.abs((c.deck || 0) - deck) > 2.5 || Math.hypot(c.x - car.pos.x, c.z - car.pos.z) > 90) return false;
+      const a = along(c); if (a == null || a <= half) return false;
+      return a < b || a - beyond + (c.v - B.v) * T - c.L / 2 < 2 * half + 5;
+    });
+  };
+  const P = st.pass;
+  if (P) {
+    const B = cars.find((c) => c.id === P.id), al = B ? (B.x - car.pos.x) * fx + (B.z - car.pos.z) * fz : 0, reach = half + (B?.L || 1.8) / 2;
+    if (!B || B.fx * fx + B.fz * fz < 0.5) { st.pass = null; return 0; }
+    if (al < -reach - 3) {
+      const next = cars.find((c) => { // another close in front: stay out for that one too
+        if (!c.bike || c === B || c.fx * fx + c.fz * fz < 0.9) return false;
+        const cx = c.x - car.pos.x, cz = c.z - car.pos.z, a = cx * fx + cz * fz, l = cx * fz - cz * fx;
+        return a > -reach && a < reach + 9 && l > 0 && l < 5;
+      });
+      out.mirror = true;
+      if (next) { P.id = next.id; return P.off; }
+      st.pass = null; return 0;
+    }
+    const T = (al + reach + 3) / Math.max(2, plan - B.v) + 1;
+    // (dropped only while there is the room to slow to its speed behind it: nearer than that, finish)
+    const over = Math.max(0, v - B.v);
+    if (al > reach + 1.5 + over * over / 6 && (!run.world.traffic.ridesOn(B, B.s + B.v * T) || !clear(T, -P.off) || !roomPast(B, T))) { st.pass = null; st.passLook = st.t + 2; return 0; }
+    return P.off;
+  }
+  const here = pts[run.idx];
+  if (st.t < (st.passLook || 0) || !here || here.rb || here.man || here.park || here.parked || here.tail || (here.lane || 1) > 1 || !run.moved) return 0;
+  const B = run.cyclistBy(car, 40, 0);
+  if (!B || B.v < 1 || plan < B.v + 2) return 0;
+  st.passLook = st.t + 0.3;
+  const w = run.world.net.ways.get(here.way); if (!w || w.rb) return 0;
+  const dx = B.x - car.pos.x, dz = B.z - car.pos.z, al = dx * fx + dz * fz, lat = dx * fz - dz * fx + run.lat;
+  const need = (car.model.width + B.W) / 2 + 1.6 - lat;
+  if (al < half || lat < -0.3 || need < 0.05 || need > 3) return 0;
+  if (al > half + 9 + 2.5 * Math.max(0, v - B.v)) return 0; // not yet: out from well back is a long way on the wrong side
+  let last = al; // the furthest of a close group: they are passed in one go, so that is what has to fit
+  for (let more = true; more;) {
+    more = false;
+    for (const c of cars) {
+      if (!c.bike || c === B || c.fx * fx + c.fz * fz < 0.7) continue;
+      const a = along(c); if (a != null && a > last + 0.1 && a < last + 2 * half + 14) { last = a; more = true; }
+    }
+  }
+  const T = (last + half + 4) / Math.max(2, plan - B.v) + 2.5, end = s + last + B.v * T + 20, bEnd = B.s + B.v * T + 8;
+  if (run.events.some((e) => e.kind !== 'bend' && !e.done && Math.max(e.s, e.exitS ?? e.s) > s - 5 && Math.min(e.s, e.lineS ?? e.s, e.entryS ?? e.s) < end)) return 0;
+  if (B.evI < B.ev.length && B.ev[B.evI].s < bEnd + 15) return 0;
+  if (!run.world.traffic.ridesOn(B, bEnd)) return 0; // it is about to move out or turn itself
+  const h0 = headingAtS(run, s);
+  for (let j = run.idx; j < pts.length && pts[j].s < end; j += 2) if (pts[j].parked || pts[j].rb || pts[j].park || st.plan[j] < B.v + 2 || Math.cos(headingAtS(run, pts[j].s) - h0) < 0.94) return 0;
+  if (Math.abs(run.world.net.laneOffset(w, 1)) - need - car.model.width / 2 < 0.3 - w.halfW) return 0;
+  // nor with cars parked along the far kerb that I would come within half a metre of
+  const parked = run.world.net.parked, far = need + car.model.width / 2 + 0.95 + 0.5;
+  for (let j = run.idx, at = -Infinity; parked && j < pts.length - 1 && pts[j].s < end; j++) {
+    if (pts[j].s < at + 4) continue;
+    const p = pts[j], q = pts[j + 1], tl = Math.hypot(q.x - p.x, q.z - p.z) || 1; at = p.s;
+    for (const c of parked.near(p.x, p.z, far + 3)) { const l = ((c.x - p.x) * (q.z - p.z) - (c.z - p.z) * (q.x - p.x)) / tl; if (l < 0 && l > -far) return 0; }
+  }
+  if (!roomPast(B, T, last) || !clear(T, need)) return 0;
+  st.pass = { id: B.id, off: bad.closePass ? Math.min(-0.1, 1.15 - need) : -need };
+  out.mirror = true;
+  return st.pass.off;
+}
 /** a stopped car facing me close ahead, in my way */
 function headOn(run, car) {
   const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
@@ -2728,7 +2878,7 @@ function boxClear(run, car, s0, s1) {
  * so one waiting at its own give-way line with its nose short of my lane doesn't stop me.
  */
 const PASS_GAP = 0.8, PASS_V = 2.2; // passing a standing car this close (m): at a walking pace (m/s)
-function pathClear(run, car, want, ease = 0) {
+function pathClear(run, car, want, ease = 0, bikePad = 0.85) { // bikePad: the extra room wanted beside a cyclist going my way (m)
   const pts = run.route.pts, s = run.s, n = pts.length, half = car.model.length / 2, myW = car.model.width / 2 + 0.35;
   const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
   const look = Math.min(90, 12 + (car.vF * car.vF) / (2 * BRAKE) + 10);
@@ -2743,7 +2893,7 @@ function pathClear(run, car, want, ease = 0) {
   // Clamped because a big route error should not swing the corridor off the road altogether.
   const p0 = pts[i0], p1 = pts[Math.min(i0 + 1, n - 1)];
   const n0x = p1.x - p0.x, n0z = p1.z - p0.z, n0l = Math.hypot(n0x, n0z) || 1;
-  const latOff = THREE.MathUtils.clamp(((car.pos.x - p0.x) * n0z - (car.pos.z - p0.z) * n0x) / n0l, -1.5, 1.5);
+  const latOff = THREE.MathUtils.clamp(((car.pos.x - p0.x) * n0z - (car.pos.z - p0.z) * n0x) / n0l, Math.min(-1.5, ease - 0.3), 1.5);
   const test = (x, z, hx, hz, L, W, lv, kind, held) => {
     let slowed = false;
     for (let i = i0 + 1; i <= i1 && i < n - 1; i++) {
@@ -2805,7 +2955,7 @@ function pathClear(run, car, want, ease = 0) {
     // a car whose whole body is behind my nose is alongside me, not in front of me: it's the one that
     // has to give way. Counting it stopped the car dead against a car wedged by its own queue, and
     // neither could move. A nose poking across my path from a side road still counts.
-    const L = c.L || 4.6, W = c.W || 1.9;
+    const L = c.L || 4.6, W = (c.W || 1.9) + (c.bike && c.fx * fx + c.fz * fz > 0.8 ? 2 * bikePad : 0);
     const al = (c.x - car.pos.x) * fx + (c.z - car.pos.z) * fz;
     if (al + (L / 2) * Math.abs(c.fx * fx + c.fz * fz) + (W / 2) * Math.abs(c.fz * fx - c.fx * fz) <= half) continue;
     test(c.x, c.z, c.fx, c.fz, L, W, c.v, 'car', c.held);

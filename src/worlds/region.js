@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { setupSky, UK_GOLDEN, Colliders } from './common.js';
 import { hdri, pbr, instanced } from '../assets.js';
 import { markingTexture } from '../signs.js';
-import { buildJet, buildCar, buildPedestrian, buildYacht, mesh } from '../models.js';
+import { buildJet, buildCar, buildPedestrian, buildCyclist, buildYacht, mesh } from '../models.js';
 import { JETS, STARTER_JETS, TRAFFIC } from '../catalog.js';
 import { state } from '../state.js';
 import { label } from '../materials.js';
@@ -68,7 +68,7 @@ export function buildRegion(renderer, { id, name, data, arena = false }) {
   const signals = new SignalSystem({ net, signsBuilder: signs });
   const traffic = new KentTraffic({
     net, scene, signals, bodies: TRAFFIC, buildCar, buildPedestrian,
-    maxCars: 80, maxPeds: 55, // busier roads
+    maxCars: 80, maxPeds: 55, maxBikes: 10, buildCyclist, // busier roads
     groundY: heightAt, gradeAt, // deck-aware: traffic rides the flyovers too
   });
 

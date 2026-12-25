@@ -1438,3 +1438,155 @@ export function buildPedestrian(i = 0) {
   };
   return root;
 }
+
+// ---------- cyclists: a Rocketbox civilian posed on a bicycle ----------
+
+const BIKE = { r: 0.34, rear: -0.52, front: 0.53, bb: [0.29, -0.06], crank: 0.17, hip: [0.96, -0.29], bars: [1.03, 0.37] }; // [y, z], metres; it faces +z
+const BIKE_PAINT = [0x1d4e89, 0xb3261e, 0x1e1e20, 0x2f6b46, 0xd9d9d4, 0xc96a14];
+const HELMETS = [0xf2f2ee, 0x1b1b1d, 0xd7e021, 0xc2201c, 0x2a6fb5];
+const LEG_FRAMES = 24; // leg positions kept for one turn of the pedals
+let bikeGeos = null;
+const bikePaint = new Map();
+const paintOf = (color) => { if (!bikePaint.has(color)) bikePaint.set(color, new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.25 })); return bikePaint.get(color); };
+
+function bikeParts() {
+  if (bikeGeos) return bikeGeos;
+  const { r, rear, front, bb, crank, hip, bars } = BIKE;
+  const up = new THREE.Vector3(0, 1, 0);
+  const tube = (a, b, t, x0 = 0, x1 = x0) => { // from [y, z] to [y, z]
+    const p = new THREE.Vector3(x0, a[0], a[1]), q = new THREE.Vector3(x1, b[0], b[1]), d = q.clone().sub(p), L = d.length();
+    const g = new THREE.CylinderGeometry(t, t, L, 8);
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up, d.normalize()));
+    return g.translate((x0 + x1) / 2, (p.y + q.y) / 2, (p.z + q.z) / 2);
+  };
+  const seat = [hip[0] - 0.13, hip[1] + 0.02], head = [0.86, 0.34], headLow = [0.7, 0.39], cluster = [0.76, -0.23];
+  const frame = mergeGeometries([
+    tube(bb, cluster, 0.017), tube(cluster, head, 0.016), tube(bb, headLow, 0.02), tube(head, headLow, 0.021),
+    ...[-0.05, 0.05].flatMap((x) => [tube([r, rear], bb, 0.009, x, x * 0.6), tube([r, rear], cluster, 0.008, x, x * 0.3)]),
+  ]);
+  const dark = mergeGeometries([
+    tube(cluster, seat, 0.013), tube(head, [bars[0] - 0.02, bars[1] - 0.07], 0.014), tube([bars[0] - 0.02, bars[1] - 0.07], bars, 0.014),
+    tube(bars, bars, 0.012), new THREE.CylinderGeometry(0.012, 0.012, 0.5, 8).rotateZ(Math.PI / 2).translate(0, bars[0], bars[1]),
+    ...[-1, 1].map((s) => new THREE.CylinderGeometry(0.018, 0.018, 0.11, 8).rotateZ(Math.PI / 2).translate(s * 0.22, bars[0], bars[1])),
+    new THREE.SphereGeometry(1, 12, 8).scale(0.07, 0.03, 0.13).translate(0, seat[0] + 0.01, seat[1]),
+  ].filter((g, i) => i !== 3));
+  // the fork, about the front hub
+  const fork = mergeGeometries([-0.045, 0.045].map((x) => tube([0, 0], [headLow[0] - r, headLow[1] - front], 0.011, x, x * 0.7)));
+  const clean = (g) => { const n = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(n.attributes)) if (k !== 'position' && k !== 'normal') n.deleteAttribute(k); return n; };
+  const tyre = new THREE.TorusGeometry(r - 0.018, 0.018, 8, 36).rotateY(Math.PI / 2);
+  const metal = [clean(new THREE.TorusGeometry(r - 0.04, 0.009, 6, 36).rotateY(Math.PI / 2)), clean(new THREE.CylinderGeometry(0.022, 0.022, 0.09, 10).rotateZ(Math.PI / 2))];
+  for (let i = 0; i < 9; i++) metal.push(clean(new THREE.CylinderGeometry(0.0022, 0.0022, 2 * (r - 0.04), 4).rotateX((i / 9) * Math.PI)));
+  const cranks = mergeGeometries([
+    clean(new THREE.CylinderGeometry(0.085, 0.085, 0.008, 20).rotateZ(Math.PI / 2).translate(-0.06, 0, 0)),
+    // the left pedal (+x) is at angle 0, straight ahead; the right is opposite
+    ...[1, -1].flatMap((s) => [clean(new THREE.BoxGeometry(0.018, 0.026, crank).translate(s * 0.08, 0, s * crank / 2))]),
+  ]);
+  const pedal = new THREE.BoxGeometry(0.09, 0.02, 0.08);
+  const helmet = new THREE.SphereGeometry(1, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.52).scale(0.12, 0.143, 0.155);
+  const lamp = new THREE.BoxGeometry(0.04, 0.04, 0.03);
+  return (bikeGeos = { frame, dark, fork, tyre, metal: mergeGeometries(metal), cranks, pedal, helmet, lamp });
+}
+
+/** point a bone's child at a target: both in world space, the bone's roll carried with it */
+function aimBone(bone, child, target) {
+  const a = bone.getWorldPosition(new THREE.Vector3()), b = child.getWorldPosition(new THREE.Vector3()).sub(a).normalize(), c = target.clone().sub(a).normalize();
+  turnBone(bone, new THREE.Quaternion().setFromUnitVectors(b, c));
+}
+/** turn a bone by a world-space rotation */
+function turnBone(bone, q) {
+  const parent = bone.parent.getWorldQuaternion(new THREE.Quaternion());
+  bone.quaternion.copy(parent.invert().multiply(q.clone().multiply(bone.getWorldQuaternion(new THREE.Quaternion()))));
+  bone.updateMatrixWorld(true);
+}
+/** two bones reaching for a target, the joint between them bent towards `pole` */
+function reachFor(upper, lower, end, target, pole) {
+  const A = upper.getWorldPosition(new THREE.Vector3()), B = lower.getWorldPosition(new THREE.Vector3()), C = end.getWorldPosition(new THREE.Vector3());
+  const l1 = A.distanceTo(B), l2 = B.distanceTo(C), to = target.clone().sub(A), d = Math.min(to.length(), (l1 + l2) * 0.998);
+  to.normalize();
+  const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d), off = Math.sqrt(Math.max(0, l1 * l1 - along * along));
+  const side = pole.clone().addScaledVector(to, -pole.dot(to)).normalize();
+  aimBone(upper, lower, A.clone().addScaledVector(to, along).addScaledVector(side, off));
+  aimBone(lower, end, A.clone().addScaledVector(to, d));
+}
+
+/**
+ * Someone riding a bicycle: buildCar's record (root, wheels, wheelR, length, width, radius), plus
+ * animate(v, dt, steer), which turns the pedals and legs, leans into bends and puts a foot down when
+ * stopped. The legs' positions round one turn are worked out here, once, and only blended while riding.
+ * Null until the avatars have loaded.
+ */
+export function buildCyclist(i = 0) {
+  const civ = buildCivilian(i);
+  if (!civ) return null;
+  const G = bikeParts(), { r, rear, front, bb, crank, hip, bars } = BIKE;
+  const root = new THREE.Group(), lean = new THREE.Group();
+  root.add(lean, blobShadow(0.75, 1.9, 0.4));
+  lean.add(mesh(G.frame, paintOf(BIKE_PAINT[i % BIKE_PAINT.length])), mesh(G.dark, M.trim));
+  const wheels = [];
+  for (const [z, isFront] of [[rear, false], [front, true]]) {
+    const pivot = new THREE.Group(), spin = new THREE.Group();
+    pivot.position.set(0, r, z);
+    spin.add(mesh(G.tyre, M.tire), mesh(G.metal, M.chrome, { cast: false }));
+    pivot.add(spin);
+    if (isFront) pivot.add(mesh(G.fork, paintOf(BIKE_PAINT[i % BIKE_PAINT.length])));
+    lean.add(pivot);
+    wheels.push({ pivot, spin, front: isFront });
+  }
+  const tail = mesh(G.lamp, M.taillight, { cast: false }), headlamp = mesh(G.lamp, M.headlight, { cast: false });
+  tail.position.set(0, 0.74, -0.31); headlamp.position.set(0, bars[0], bars[1] + 0.025);
+  const cranks = new THREE.Group();
+  cranks.position.set(0, bb[0], bb[1]);
+  cranks.add(mesh(G.cranks, M.chrome));
+  const pedals = [1, -1].map((s) => { const p = mesh(G.pedal, M.trim); p.position.set(s * 0.135, 0, s * crank); cranks.add(p); return p; });
+  lean.add(tail, headlamp, cranks, civ);
+
+  // ---- the rider: sat on the saddle, hands on the bars ----
+  const B = (n) => civ.getObjectByName(`Bip01_${n}`);
+  const V = (x, y, z) => new THREE.Vector3(x, y, z), X = V(1, 0, 0);
+  const pitch = (deg) => new THREE.Quaternion().setFromAxisAngle(X, THREE.MathUtils.degToRad(deg)); // + = forwards
+  root.updateMatrixWorld(true);
+  const helmet = mesh(G.helmet, paintOf(HELMETS[(i * 3 + 1) % HELMETS.length]));
+  B('Head').getWorldPosition(helmet.position).add(V(0, 0.112, 0.005));
+  root.add(helmet); helmet.updateMatrixWorld(true);
+  B('Head').attach(helmet);
+  const footQ = ['L', 'R'].map((s) => B(`${s}_Foot`).getWorldQuaternion(new THREE.Quaternion()));
+  turnBone(civ.getObjectByName('Bip01'), pitch(14));
+  turnBone(B('Spine1'), pitch(14)); turnBone(B('Spine2'), pitch(10)); turnBone(B('Neck'), pitch(-12)); turnBone(B('Head'), pitch(-16));
+  const mid = B('L_Thigh').getWorldPosition(V()).add(B('R_Thigh').getWorldPosition(V())).multiplyScalar(0.5);
+  civ.position.add(V(0, hip[0], hip[1]).sub(mid));
+  root.updateMatrixWorld(true);
+  for (const [s, k] of [['L', 1], ['R', -1]]) reachFor(B(`${s}_UpperArm`), B(`${s}_Forearm`), B(`${s}_Hand`), V(k * 0.235, bars[0] + 0.05, bars[1] - 0.045), V(k * 0.7, -1, -0.3));
+
+  // ---- the legs, at each of LEG_FRAMES positions of the pedals, and the left one with its foot down ----
+  const legs = [['L', 1, 0], ['R', -1, 1]].map(([s, k, n]) => {
+    const bones = [B(`${s}_Thigh`), B(`${s}_Calf`), B(`${s}_Foot`)];
+    const pose = (x, y, z, toe) => {
+      reachFor(...bones, V(x, y, z), V(k * 0.12, 0.3, 1));
+      turnBone(bones[2], pitch(toe).multiply(footQ[n]).multiply(bones[2].getWorldQuaternion(new THREE.Quaternion()).invert()));
+      return bones.map((b) => b.quaternion.clone());
+    };
+    const frames = Array.from({ length: LEG_FRAMES }, (_, f) => {
+      const a = (f / LEG_FRAMES) * Math.PI * 2, y = bb[0] - k * crank * Math.sin(a), z = bb[1] + k * crank * Math.cos(a); // + a: rolling forwards
+      return pose(k * 0.125, y + 0.115, z - 0.1, 8 + 10 * (y < bb[0] ? 1 : 0.4));
+    });
+    return { bones, frames, down: k > 0 ? pose(0.27, 0.13, -0.16, 12) : null };
+  });
+
+  let angle = (i * 2.4) % (Math.PI * 2), stood = 0, tilt = 0;
+  const animate = (v, dt, steer = 0) => {
+    angle = (angle + v * 1.35 * dt) % (Math.PI * 2);
+    const to = v < 0.35 ? 1 : 0, step = dt * 3;
+    stood += Math.max(-step, Math.min(step, to - stood));
+    tilt += (THREE.MathUtils.clamp(-steer * v * 0.12, -0.2, 0.2) - tilt) * Math.min(1, dt * 4);
+    lean.rotation.z = tilt - 0.07 * stood; // (over to the left, onto the foot that is down)
+    cranks.rotation.x = angle;
+    pedals[0].rotation.x = pedals[1].rotation.x = -angle;
+    const f = (angle / (Math.PI * 2)) * LEG_FRAMES, f0 = Math.floor(f) % LEG_FRAMES, f1 = (f0 + 1) % LEG_FRAMES, t = f - Math.floor(f);
+    for (const leg of legs) for (let b = 0; b < 3; b++) {
+      const q = leg.bones[b].quaternion.copy(leg.frames[f0][b]).slerp(leg.frames[f1][b], t);
+      if (leg.down && stood > 0) q.slerp(leg.down[b], stood);
+    }
+  };
+  animate(0, 0);
+  return { root, body: lean, wheels, lights: null, wheelR: r, radius: 0.95, length: 1.8, width: 0.6, height: 1.75, animate };
+}

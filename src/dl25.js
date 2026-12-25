@@ -62,7 +62,7 @@ export function rowOf(cat, man = null) {
   if (c.startsWith('control: creep')) return r('control', 'footbrake');
   if (c.startsWith('control: steering')) return r('control', 'steering');
   if (c.startsWith('control: collision')) return r('clearance');
-  if (c.startsWith('clearance')) return r('clearance'); // passing parked cars too close
+  if (c.startsWith('clearance')) return r('clearance'); // passing parked cars or a cyclist too close
   if (c.startsWith('control: pulling up')) return r('stops');
   if (c.startsWith('mirrors')) return r('mirrors', /signalling|pulling up/.test(c) ? 'signalling' : /speed/.test(c) ? 'change speed' : 'change direction');
   if (c.startsWith('signals')) return r('signals', /correctly/.test(c) ? 'correctly' : /timed/.test(c) ? 'timed' : 'necessary');
@@ -119,7 +119,7 @@ const ADVICE = {
   moveoff: ['Pulling out without looking or under poor control is a common cause of crashes.', 'Mirrors, signal if it helps, a blind-spot look over your right shoulder, then move off smoothly.', 'moveoff'],
   mirrors: ['Others need you to know where they are before you signal, turn or slow down.', 'Mirrors in good time before every signal, change of direction and change of speed (MSPSL).', 'junctions'],
   signals: ['Signals tell other road users what you are going to do, in good time.', 'Signal for every turn, roundabout exit and lane change, and cancel it afterwards.', 'roundabouts'],
-  clearance: ['Hitting something, or passing too close, is dangerous to everyone.', 'Leave at least a door\'s width when passing parked cars; slow down where it is tight.', 'junctions'],
+  clearance: ['Hitting something, or passing too close, is dangerous to everyone.', 'Leave at least a door\'s width when passing parked cars and a metre and a half for cyclists; slow down where it is tight.', 'junctions'],
   response: ['Signs and lights are the law: ignoring them is a serious fault.', 'Scan for signs and signals early and act on every one: limits, lights, STOP lines, no entry.', 'crossings'],
   speed: ['Speed limits are a maximum, and the law.', 'Watch the repeater signs and check your speedometer after every change of limit.', 'dual'],
   following: ['A two-second gap gives you time to stop.', 'Use the two-second rule; double it in the wet.', 'dual'],

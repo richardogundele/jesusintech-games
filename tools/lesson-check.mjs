@@ -10,6 +10,8 @@
 //                               [--trace] [--events] [--watch s0,s1] [--detour s] [--hash] [--said]
 //                               [--trans manual|auto|none]   the learner car's gearbox (default manual; none = the old arcade car)
 //                               [--peds]    how many people crossed, and how many gave up waiting
+//                               [--bikes N] how many cyclists to keep on the streets (default 10, as the game; 0 for none)
+//                               [--cyclists] how many the learner and the traffic passed, and how close
 //                               [--clock]   a generated test: when the examiner expects it to end, at each look at the clock
 //   bad variants for the gearbox: stall, wrongGear, coast (manual only) and handbrake
 //   --gen herne|canterbury|both [--gseeds 1-20]   generated 15-minute tests (src/kent/test-routes.js), one per
@@ -39,7 +41,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : d; };
 const flag = (k) => args.includes(`--${k}`);
-const BOOL = ['--colliders', '--quiet', '--events', '--trace', '--hash', '--said', '--stalls', '--roads', '--talk', '--genwhy', '--peds', '--city', '--waits', '--clock'];
+const BOOL = ['--colliders', '--quiet', '--events', '--trace', '--hash', '--said', '--stalls', '--roads', '--talk', '--genwhy', '--peds', '--city', '--waits', '--clock', '--cyclists'];
 // --dump s0,s1: print the route's points between those arc lengths (x, z, s, way, lane, park, manoeuvre offset)
 if (args.includes('--watch')) BOOL.push();
 const ids = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !BOOL.includes(args[i - 1])));
@@ -48,7 +50,7 @@ const ids = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].
 const STUB_NAMES = {
   'assets.js': ['MODEL_NAMES', 'REAL_FERRARI', 'loadAll', 'hdri', 'pbr', 'texSet', 'model', 'updateCulling', 'instanced', 'modelMaterial', 'modelSize', 'gltf', 'misc'],
   'materials.js': ['facadeMaterial', 'waterMaterial', 'worldMappedMaterial', 'roadTexture', 'groundTexture', 'curbTexture', 'label', 'M'],
-  'models.js': ['blobShadow', 'buildCar', 'buildJet', 'buildYacht', 'buildPerson', 'palms', 'planExtrude', 'sideExtrude', 'mesh', 'rocks', 'stonePines', 'buildCasual', 'buildPlayer', 'buildPedestrian'],
+  'models.js': ['blobShadow', 'buildCar', 'buildJet', 'buildYacht', 'buildPerson', 'palms', 'planExtrude', 'sideExtrude', 'mesh', 'rocks', 'stonePines', 'buildCasual', 'buildPlayer', 'buildPedestrian', 'buildCyclist'],
 };
 const stubSource = (file) => `import * as THREE from 'three';
 const any = () => { const g = new THREE.Group(); g.userData.animate = () => {}; return g; };
@@ -139,7 +141,7 @@ function makeRegion(id) {
     const dx = Math.sin(heading) * 3, dz = Math.cos(heading) * 3;
     return (heightAt(x + dx, z + dz, prevY) - heightAt(x - dx, z - dz, prevY)) / 2;
   };
-  const traffic = new G.KentTraffic({ net, scene, signals, bodies: G.TRAFFIC, buildCar: stubCar, buildPedestrian: stubPed, rnd, maxCars: 80, maxPeds: 55, groundY: heightAt, gradeAt });
+  const traffic = new G.KentTraffic({ net, scene, signals, bodies: G.TRAFFIC, buildCar: stubCar, buildPedestrian: stubPed, rnd, maxCars: 80, maxPeds: 55, maxBikes: +opt('bikes', 10), buildCyclist: () => ({ ...stubCar({ dims: { L: 1.8, W: 0.6 } }), length: 1.8, width: 0.6 }), groundY: heightAt, gradeAt });
   const rbs = [...net.roundabouts.values()].map((rb) => ({ name: rb.id, x: rb.x, z: rb.z, lane: rb.laneRadius(1), outer: rb.r, sense: rb.sense }));
   const colliders = new G.Colliders();
   let last = 0;
@@ -306,11 +308,11 @@ function addWorldColliders(world, pts) {
 
 // ---------- one run ----------
 const BAD = { noSignals: { noSignals: true }, noMirrors: { noMirrors: true }, speed: { speed: 1.3 }, runReds: { runReds: true }, noStops: { noStops: true }, wrongLane: { wrongLane: true },
-  stall: { stall: true }, wrongGear: { wrongGear: true }, coast: { coast: true }, handbrake: { handbrake: true }, rbRush: { rbRush: true } };
+  stall: { stall: true }, wrongGear: { wrongGear: true }, coast: { coast: true }, handbrake: { handbrake: true }, rbRush: { rbRush: true }, closePass: { closePass: true } };
 const TRANS = opt('trans', 'manual');
 // the fault each bad driver must be given
 const WANT = { noSignals: /^Signals: necessary/, noMirrors: /^Mirrors|^Move off: safety/, speed: /^Speed/, runReds: /traffic lights|^Pedestrian crossings/, noStops: /emerged without slowing/, wrongLane: /lane discipline|wrong lane/,
-  stall: /stalled/, wrongGear: /^Control: gears/, coast: /coasting/, handbrake: /parking brake/, rbRush: /give way|collision/ };
+  stall: /stalled/, wrongGear: /^Control: gears/, coast: /coasting/, handbrake: /parking brake/, rbRush: /give way|collision/, closePass: /passing a cyclist/ };
 async function runLesson(def, s0, bad = null, maxSec = 3600) {
   seed = s0;
   // --city: Kent's lessons in Driving City, as the game now runs them. Both its Kent towns are areas of
@@ -362,6 +364,7 @@ async function runLesson(def, s0, bad = null, maxSec = 3600) {
   if (kent) { world.traffic.P.x = st.x; world.traffic.P.z = st.z; }
   const autoState = { debug: true };
   let prog = { s: -1, t: 0 }, stall = null;
+  const cyc = { behind: 0, stuck: 0, over: 0 }; // --cyclists
   const waits = []; let waitAt = null; // --waits: every stop of 15 s or more, where and what for
   const stall0 = {};
   const watch = opt('watch') ? opt('watch').split(',').map(Number) : null;
@@ -407,6 +410,13 @@ async function runLesson(def, s0, bad = null, maxSec = 3600) {
       stall0.k = k;
     }
     if (opt('dump') && !run.__dumped) { run.__dumped = true; const [a, b] = opt('dump').split(',').map(Number); for (const p of run.route.pts) if (p.s >= a && p.s <= b) console.log(`   PT s ${p.s.toFixed(1)} (${p.x.toFixed(2)}, ${p.z.toFixed(2)}) way ${p.way} lane ${p.lane}/${p.road?.lanes ?? "?"} parked ${p.parked ? 1 : 0}${p.off != null ? ' off ' + p.off.toFixed(2) : ''}${p.man ? ' man' : ''}${p.rb ? ' rb' : ''}`); }
+    if (flag('cyclists')) for (const c of world.traffic.cars) {
+      if (!c.bike) continue;
+      cyc.stuck = Math.max(cyc.stuck, c.stopT);
+      const fx = Math.sin(car.heading), fz = Math.cos(car.heading), dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz;
+      if (al > 0 && al < 25 && Math.abs(dx * fz - dz * fx) < 3 && c.fx * fx + c.fz * fz > 0.7) cyc.behind += dt;
+      for (const o of world.traffic.cars) if (o !== c && Math.abs(o.x - c.x) < 4 && Math.abs(o.z - c.z) < 4 && Math.abs((o.deck || 0) - (c.deck || 0)) < 2) { const x = c.x - o.x, z = c.z - o.z; if (Math.abs(x * o.fx + z * o.fz) < o.L / 2 && Math.abs(x * o.fz - z * o.fx) < o.W / 2 + 0.1) { cyc.over++; if (cyc.last !== o.id + c.id * 1e5 && flag('trace')) console.log(`   OVERBIKE t ${elapsed.toFixed(1)} car #${o.id} v ${o.v.toFixed(1)} ghost ${o.ghost.toFixed(1)} h${Math.round(o.heading * 57.3)} nudge ${o.nudge.toFixed(1)} passing ${o.bkId} stop ${o.stopT.toFixed(0)}, bike #${c.id} v ${c.v.toFixed(1)} h${Math.round(c.heading * 57.3)} nudge ${c.nudge.toFixed(1)} age ${(c.s).toFixed(0)} at (${c.x.toFixed(0)}, ${c.z.toFixed(0)}) al ${(x * o.fx + z * o.fz).toFixed(1)} lat ${(x * o.fz - z * o.fx).toFixed(1)}`); cyc.last = o.id + c.id * 1e5; } }
+    }
     const before = flag('trace') ? world.traffic.cars.map((c) => ({ c, x: c.x, z: c.z, v: c.v, held: c.held, ghost: c.ghost, block: c.blockId, ev: `${c.ev[c.evI]?.kind}@${((c.ev[c.evI]?.s ?? 0) - c.s).toFixed(0)}` })) : null;
     if (world.traffic.collide(car)) {
       car.sync(0); drive.trafficHit = world.traffic.lastHit?.blame !== 'other';
@@ -465,7 +475,7 @@ async function runLesson(def, s0, bad = null, maxSec = 3600) {
     counts: result?.counts || run.counts(), faults: run.faults.map((x) => `${x.sev[0]}:${x.cat}@${Math.round(x.s)}${x.at ? ` (${x.at.x},${x.at.z})` : ''}`),
     trace, frames: f, otherHits, enterHits, colliders: world.colliders.boxes?.length ?? 0, detoured, rerouted: said.filter((t) => /recalculated|take you back/.test(t)).length, satnav: said.filter((t) => t.startsWith('Sat nav')).length, simMin: +(elapsed / 60).toFixed(1), wallS: +((Date.now() - t0) / 1000).toFixed(1), length: Math.round(run.route.length), s: Math.round(run.s),
     said, tasks: result?.tasks, waits, cut: run.cut || null, // cut: the examiner brought a late test back by a shorter way, or took an early one a longer way round (lessons.js watchClock)
-    peds: world.traffic.stats, estop: run.estop?.state || 'none', maxDist: +maxLat.toFixed(1), stuckAt: result ? null : { x: +car.pos.x.toFixed(1), z: +car.pos.z.toFixed(1), text: run.text }, stall,
+    peds: world.traffic.stats, cyclists: { passed: run.cyclistsPassed || [], ...cyc }, estop: run.estop?.state || 'none', maxDist: +maxLat.toFixed(1), stuckAt: result ? null : { x: +car.pos.x.toFixed(1), z: +car.pos.z.toFixed(1), text: run.text }, stall,
   };
 }
 
@@ -570,6 +580,7 @@ for (const [def, s, gen] of jobs) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${r.id.padEnd(16)} ${r.trans.padEnd(6)} seed ${s}${r.bad ? ` bad ${r.bad}` : ''}: ${r.done ? (r.passed ? 'passed' : 'not passed') : r.cancelled ? `cancelled (${r.cancelled})` : `did not finish (s ${r.s} of ${r.length} m at ${JSON.stringify(r.stuckAt)})`}, ${r.counts.minor} minor ${r.counts.serious} serious ${r.counts.dangerous} dangerous, route ${(r.length / 1000).toFixed(2)} km, ${r.simMin} sim min${r.terminated === 'danger' || r.terminated === 'serious' ? ` (STOPPED on the ${r.terminated === 'danger' ? 'dangerous' : 'serious'} fault, so not the route's own duration)` : r.terminated ? ` (stopped early: ${r.terminated})` : ''}, ${r.wallS} s wall, estop ${r.estop}${r.cut ? (r.cut.longer ? `, taken a longer way at ${(r.cut.t / 60).toFixed(1)} min (${r.cut.added} min added, to end at ${r.cut.end})` : `, brought back early at ${(r.cut.t / 60).toFixed(1)} min (${r.cut.saved} min saved, to end at ${r.cut.end})`) : ''}${r.stalls || r.grinds ? `, STALLS ${r.stalls} grinds ${r.grinds}` : ''}${r.otherHits ? `, hit by traffic (${r.otherHits} frames)` : ''}${r.enterHits ? `, by a car not giving way (${r.enterHits} frames)` : ''}${flag('colliders') ? `, ${r.colliders} colliders` : ''}${bad ? `, ${r.matching} matching ${opt('bad')} fault(s)` : ''}${flag('hash') ? `, trace ${r.trace} frames ${r.frames}` : ''}${r.timeFail ? ` (OUTSIDE ${win[0] - 1}-${win[1] + 1} min)` : ''}`);
   if (!flag('quiet') && r.faults.length) console.log('      ' + r.faults.join('\n      '));
   if (flag('peds') && r.peds) { const p = r.peds; console.log(`      crossed: zebra ${p.zebraCrossings} (gave up ${p.zebraGaveUp}), signals ${p.signalCrossings} (gave up ${p.signalGaveUp}); squeezed ${p.squeezed || 0} (past the learner ${p.squeezedMe || 0}), watchdog ${p.watchdog}${p.meJoining || p.ringAbort || p.ringCurve ? `; waited for the learner joining ${p.meJoining || 0}, stopped short ${p.ringAbort || 0}, saw it coming round ${p.ringCurve || 0}` : ''}`); }
+  if (flag('cyclists') && r.peds) { const c = r.cyclists, p = r.peds; console.log(`      CYCLISTS learner passed ${c.passed.length}${c.passed.length ? ' (' + c.passed.map((q) => `${q.gap} m at ${q.mph} mph, s ${q.s}`).join('; ') + ')' : ''}, behind one ${Math.round(c.behind)} s; traffic passed ${p.bikePasses || 0}, closest ${(p.bikePassMin ?? 0).toFixed(2)} m; longest stuck ${Math.round(c.stuck)} s; car over bike ${c.over} frames`); }
   if (r.stall) console.log('      STALL ' + JSON.stringify(r.stall, null, 0));
   if (flag('waits') && r.waits.length) console.log(`      WAITS ${r.waits.reduce((a, w) => a + w.dur, 0)} s: ` + r.waits.map((w) => `${w.dur}s ${w.way} (${w.at}) ${w.ev} ${w.ahead} ahead`).join(' | '));
   if (flag('talk')) console.log('      SAID ' + r.said.map((t, i) => `${i}: ${t}`).join('\n      SAID ') + (r.tasks ? `\n      TASKS ${JSON.stringify(r.tasks)}` : ''));

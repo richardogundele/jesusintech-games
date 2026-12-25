@@ -100,6 +100,8 @@ const CORRECT = [
   [/hit the kerb|edge line|mounted the pavement|left the carriageway/i, 'You touched the kerb. Look well ahead to where you want to go and the steering follows.'],
   [/normal driving|wrong side/i, 'Keep left: about a metre in from the kerb in normal driving.'],
   [/judgement: meeting/i, 'A car was coming and the parked cars were on our side, so it was ours to wait. Hold back before the first parked car, let it through, then move out.'],
+  [/passing a cyclist/i, 'Too close to that cyclist. Leave at least a metre and a half, and if there isn\'t room, wait behind until there is.'],
+  [/collision with a cyclist/i, 'You hit someone on a bicycle. Hold back behind cyclists, look for them before you turn left, and only pass with plenty of room.'],
   [/clearance/i, 'Too close to the parked cars. Leave a door\'s width, and slow down if you can\'t.'],
   [/creep not controlled/i, 'There was traffic, so you needed to stop at the line. In an automatic, hold it on the footbrake: it creeps forward on its own.'],
   [/control: parking brake/i, 'Handbrake on whenever you stop for more than a moment, and off before you move.'],

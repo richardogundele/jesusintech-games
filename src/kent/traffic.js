@@ -38,6 +38,12 @@ const { nodeInfo } = _internals;
 // passes in (models.js needs Vite, so node tests pass stand-ins). The per-frame code creates no objects; spawning
 // (a route and its lane path) is the only heavy work and is rate limited.
 //
+// Cyclists are entries in `cars` too, with `bike: true`, so that every give-way rule here and in
+// lessons.js sees them as it sees a car. What is different about one: it rides near the kerb (its path
+// is moved over in #setPath, and back to the lane's centre for junctions and parked cars), at 10-13
+// mph, on 20 and 30 mph streets only (bikeAvoid), and never eases left for anyone. Cars wait behind it
+// and pass with a metre and a half to spare when the other side is clear for long enough (#passBike).
+//
 // Conventions: x east, z south, a heading h travels along (sin h, cos h), left-hand traffic.
 
 const MPH = 0.44704;
@@ -58,6 +64,11 @@ const NUDGE = 0.7;        // how far a driver eases left to pass oncoming traffi
 const SPAWN_MIN = 150, SPAWN_MAX = 700, DESPAWN = 900, UNSEEN = 120, HIDE = 420, STUCK = 120;
 const PED_MIN = 60, PED_MAX = 350, PED_DROP = 450, PED_HIDE = 160;
 const SIGNAL_CROSSINGS = new Set(['pelican', 'puffin', 'toucan', 'signals']);
+const BIKE_KERB = 0.75;   // a cyclist's line, in from the edge of the road (m)
+const BIKE_GAP = 1.5;     // the room a car leaves a cyclist it passes, body to body (Highway Code 163)
+const BIKE_FEEL = 1.25;   // and with less than this beside one, it is still behind it, not passing
+const BIKE_MIN = 4.4, BIKE_MAX = 6; // cruising speed, 10 to 13 mph (m/s)
+const BIKE_SPAWN_MAX = 450, BIKE_DESPAWN = 600; // nearer than the cars': there are few of them, and they are slow
 const PAVE_OFF = KERB_W + PAVE_W / 2; // pavement centre beyond the carriageway edge
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 // not Math.hypot: V8 allocates for its arguments on every call, and this runs hundreds of times a frame
@@ -101,15 +112,15 @@ export class KentTraffic {
    * userData.animate(speed, dt). onEvent(kind, car, e) is a test hook ('line' when a car's front
    * crosses an event line, 'spawn' / 'despawn').
    */
-  constructor({ net, scene, signals = null, maxCars = 45, maxPeds = 40, bodies = [], buildCar = null, buildPedestrian = null, rnd = Math.random, onEvent = null, groundY = null, gradeAt = null } = {}) {
+  constructor({ net, scene, signals = null, maxCars = 45, maxPeds = 40, maxBikes = 0, buildCyclist = null, bodies = [], buildCar = null, buildPedestrian = null, rnd = Math.random, onEvent = null, groundY = null, gradeAt = null } = {}) {
     this.net = net; this.scene = scene; this.signals = signals;
     // on a region with hills the other traffic rides the slope too, or 45 cars hang in the air
     this.groundY = groundY; this.gradeAt = gradeAt;
-    this.maxCars = maxCars; this.maxPeds = maxPeds;
+    this.maxCars = maxCars; this.maxPeds = maxPeds; this.maxBikes = maxBikes; this.buildCyclist = buildCyclist;
     this.bodies = bodies; this.buildCar = buildCar; this.buildPedestrian = buildPedestrian;
     this.rnd = rnd; this.onEvent = onEvent;
     this.cars = []; this.peds = [];
-    this.pool = []; this.pedPool = [];
+    this.pool = []; this.pedPool = []; this.bikePool = []; this.nBikes = 0; this.bikeT = 0;
     this.nextId = 1;
     this.P = { x: net.home?.x ?? 0, z: net.home?.z ?? 0 };
     this.spawnT = 0; this.pedT = 0;
@@ -122,6 +133,9 @@ export class KentTraffic {
     // left the streets inside (Birmingham's tests all ran faster, one under 13 minutes). Nor does a car
     // start out on one: they are quiet roads round the outside, and the traffic in the areas is as it was.
     this.outerIds = [...net.ways.values()].filter((w) => w.outer).map((w) => w.id);
+    // where a cyclist does not ride: anything faster than 30, carriageways with lanes to change between, big rings
+    this.bikeAvoid = [...net.ways.values()].filter((w) => w.outer || w.limit > 30 || w.cls === 'trunk' || w.link || (w.oneway && !w.rb && (w.lanesF || 1) >= 2) || (w.rb && (net.roundabouts.get(w.rb)?.r ?? 0) > 16)).map((w) => w.id);
+    this.bikeNo = new Set(this.bikeAvoid);
     // zebras and signal-controlled crossings, by the key lanePath names them with and by way
     this.crossings = new Map(); this.crossByWay = new Map();
     for (const c of net.data.crossings || []) {
@@ -137,7 +151,7 @@ export class KentTraffic {
     this.me = { x: null, z: null, fx: 0, fz: 1, v: 0 }; // the player's car, for the give-way rules
     this.ext = 0;      // scratch: #onPath's along-path half-extent of what it found
     this.view = netView(net); // roads.js's junction geometry (where it paints the stop lines)
-    this.cache = { kx: NaN, kz: NaN, cars: [], carCum: null, peds: [], pedCum: null };
+    this.cache = { kx: NaN, kz: NaN, bikes: [], bikeCum: null, cars: [], carCum: null, peds: [], pedCum: null };
     this.boxes = [...net.ways.values()].map((way) => {
       let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
       for (const p of way.pts) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < z0) z0 = p[1]; if (p[1] > z1) z1 = p[1]; }
@@ -232,7 +246,7 @@ export class KentTraffic {
       // "drove into it", and one frame of that was a dangerous fault for being hit.
       if (c.touchT != null && clock - c.touchT < 0.35) player = c.touchPlayer; else c.touchPlayer = player;
       c.touchT = clock;
-      if (!this.lastHit || this.lastHit.blame !== 'player') this.lastHit = { blame: player ? 'player' : 'other', id: c.id, entering };
+      if (!this.lastHit || this.lastHit.blame !== 'player') this.lastHit = { blame: player ? 'player' : 'other', id: c.id, entering, bike: c.bike };
       car.pos.x += ax * depth;
       car.pos.z += az * depth;
       const into = car.vel.x * ax + car.vel.y * az;
@@ -363,10 +377,19 @@ export class KentTraffic {
       // in my way if its body reaches into the strip my body sweeps along my path (a car alongside
       // in the next lane is not)
       const chord = Math.sqrt(d2);
+      // A car and a cyclist going the same way: the car is behind it until it has properly moved out, and
+      // the cyclist does not ride up the inside of a queue.
+      const sameBike = cosR > 0.8 && !!A.bike !== !!B.bike;
+      // A cyclist about to take the lane, with a car level with it or half past (held up by a queue, say):
+      // it waits by the kerb until the car has gone on. (The car does the same for one half ahead of it.)
+      if (sameBike && A.bike) {
+        const al = dx * A.fx + dz * A.fz, gap = Math.abs(dx * A.fz - dz * A.fx) - (A.W + B.W) / 2;
+        if (al > 0 && al < (A.L + B.L) / 2 && gap < 1.2 && this.#movingOut(A)) { want = Math.min(want, A.v > 2 ? A.v - 1 : 0); blockId = B.id; freeD = Math.min(freeD, 0); freeId = B.id; continue; }
+      }
       // (measured from where my nudge has put me, not from my path's line: a car out on the centre line
       // round parked cars is in my path's way and not in mine once I have eased left, and measured from
       // the line I stopped behind it for good)
-      const arc = this.#onPath(A, B.x - A.fz * A.nudge, B.z + A.fx * A.nudge, B.fx, B.fz, B.L / 2, B.W / 2, 0.15, chord, s + look + 3);
+      const arc = this.#onPath(A, B.x - A.fz * A.nudge, B.z + A.fx * A.nudge, B.fx, B.fz, B.L / 2, B.W / 2, sameBike ? (A.bike ? (B.v < 3 ? 0.9 : 0.15) : this.#movingOut(B) ? 2 : BIKE_FEEL) : 0.15, chord, s + look + 3);
       if (arc >= 0) {
         // two cars each waiting for the other (a squeeze on a bend, a turn across a junction mouth):
         // whoever can actually get past the other's body without touching it goes; both can, lower id
@@ -383,7 +406,7 @@ export class KentTraffic {
         if (g < freeD) { freeD = g; freeId = B.id; }
         continue;
       }
-      if (chord < 70) {
+      if (chord < 70 && !sameBike) { // (the two paths run a metre apart all along the street: that is not a crossing)
         const dA = this.#yieldTo(A, B, look);
         if (dA >= 0) {
           const g = dA - A.L / 2 - 2.5, was = want;
@@ -438,6 +461,10 @@ export class KentTraffic {
       for (let j = A.idx + 1; !near && j < A.n && A.ps[j] - s < 12; j++) near = !!A.opp[j];
       if (near) nudge = Math.max(nudge, NUDGE);
     }
+    // A cyclist keeps its own line: it is at the kerb already. A car going round one is out by the room it
+    // needs, whatever else would have it ease left.
+    if (A.bike) nudge = 0;
+    else if (this.nBikes) { const off = this.#passBike(A); if (off) nudge = off; }
     // the player, and anyone walking on the carriageway
     if (obstacle && !(A.ghost > 0) && Math.abs((A.deck || 0) - (this.me.deck || 0)) <= 2.5) {
       const dx = obstacle.x - A.x, dz = obstacle.z - A.z, d2 = dx * dx + dz * dz;
@@ -494,7 +521,8 @@ export class KentTraffic {
           const beside = sameWay && this.me.ind === 'left' && this.#parkedAround(A, s, al);
           // When overtaking a stopped player facing my way, check past the player too so we never
           // pull out round a player who is merely stopped behind a queue ahead of them.
-          const start = lat > (sameWay ? (beside ? -0.6 : 0.5) : 0.3) && lat < room && !this.#queueAhead(A, sameWay ? Math.max(15, al + 20) : 15) && this.#oppositeClear(A, 55);
+          // (a cyclist's path is by the kerb, so the learner is judged against its lane's centre)
+          const start = lat + (A.bike && lat ? A.kerb[A.idx] : 0) > (sameWay ? (beside ? -0.6 : 0.5) : 0.3) && lat < room && !this.#queueAhead(A, sameWay ? Math.max(15, al + 20) : 15) && this.#oppositeClear(A, 55);
           // The move out is decided once, at the start, and held: recomputed from the live offset as
           // the cars moved, it ran away to three metres and more.
           if (start && !(A.passT > 0)) A.passOff = Math.max(-2.8, -(room - lat));
@@ -507,7 +535,7 @@ export class KentTraffic {
         // me kerbwards with it, measured from where the ease had put me it still looked on my right,
         // and the ease (applied after the pass) cancelled every pass -- each oncoming car sat nose to
         // nose with it until the gridlock squeeze (London seed 11: 30 cars ghosted past the learner).
-        if (oncoming && d2 < 196 && !passOn) {
+        if (oncoming && d2 < 196 && !passOn && !A.bike && !A.bkId) {
           const lat = dx * A.fz - dz * A.fx, room = (A.W + obstacle.W) / 2 + 0.9;
           if (lat < 0 && lat + A.nudge < 0 && -lat < room && !(A.park && A.park[A.idx])) nudge = Math.max(nudge, Math.min(NUDGE, room + lat)); // (not while out round parked cars: the ease left would be into them)
         }
@@ -654,6 +682,133 @@ export class KentTraffic {
     // how long it has stood giving way (for #busyAt's patience): from the first stop at the line until it is away
     if (v > 1.5 || !A.minorNode) A.giveT = null; else if (held && A.giveT == null) A.giveT = this.clock || 0;
     return want;
+  }
+
+  /**
+   * Going round a cyclist: how far to move out (negative: to the right), or 0. Decided once, with the
+   * room and the time to do it all: nothing coming, no junction, crossing, bend or parked cars before I
+   * am back in, for me or for it. Until I am out, #plan's follow rule holds me behind it. If something
+   * comes while I am still behind, I drop back; alongside, I finish.
+   */
+  #passBike(A) {
+    const t = this.clock || 0;
+    if (A.bkId) {
+      const B = this.#byId(A.bkId);
+      if (!B || B.fx * A.fx + B.fz * A.fz < 0.5) { A.bkId = 0; return 0; }
+      const dx = B.x - A.x, dz = B.z - A.z, al = dx * A.fx + dz * A.fz, reach = (A.L + B.L) / 2;
+      if (Math.abs(al) < reach) A.bkGap = Math.min(A.bkGap, Math.abs(dx * A.fz - dz * A.fx) - (A.W + B.W) / 2);
+      if (al < -reach - 2.5) { // past it, with my tail clear
+        A.bkId = this.#nextBike(A, B, reach + 9); // another close in front of it: stay out for that one too
+        this.stats.bikePasses = (this.stats.bikePasses || 0) + 1; this.stats.bikePassMin = Math.min(this.stats.bikePassMin ?? 99, A.bkGap);
+        A.bkGap = 99;
+        return A.bkId ? A.bkOff : 0;
+      }
+      // (dropping back only while there is the room to slow down to its speed behind it: too close for
+      // that, coming back in is coming back in on top of it, and finishing is the safer of the two)
+      const over = Math.max(0, A.v - B.v), T = (al + reach + 3) / Math.max(2, A.vcap[A.idx] - B.v) + 1;
+      if (al > reach + 1.5 + over * over / 6 && (!this.ridesOn(B, B.s + B.v * T) || !this.#passClear(A, -A.bkOff, T) || !this.#roomPast(A, B, T))) { A.bkId = 0; A.bkLook = t + 2; return 0; }
+      return A.bkOff;
+    }
+    if (t < (A.bkLook || 0) || A.park[A.idx] || A.rbArr[A.idx]) return 0;
+    let B = null, bAl = 40;
+    for (const C of this.cars) {
+      if (!C.bike || C.v < 1 || Math.abs((A.deck || 0) - (C.deck || 0)) > 2.5) continue;
+      const dx = C.x - A.x, dz = C.z - A.z, al = dx * A.fx + dz * A.fz;
+      if (al > (A.L + C.L) / 2 && al < bAl && Math.abs(dx * A.fz - dz * A.fx) < 4 && C.fx * A.fx + C.fz * A.fz > 0.95) { B = C; bAl = al; }
+    }
+    if (!B) return 0;
+    A.bkLook = t + 0.4; // (the look below is the dear part)
+    const f = this.#pathFrame(A, B.x, B.z, 45), vA = A.vcap[A.idx];
+    if (!f || f.lat < -0.3 || vA < B.v + 2) return 0;
+    if (f.al > (A.L + B.L) / 2 + 8 + 2.5 * Math.max(0, A.v - B.v)) return 0; // not yet: out from well back is a long way on the wrong side
+    const out = (A.W + B.W) / 2 + BIKE_GAP - f.lat;
+    if (out < 0.05 || out > 2.9) return 0; // room as I am; or it is out in the lane, for a junction
+    let last = f.al; // the furthest of a close group: they are passed in one go, so that is what has to fit
+    for (let more = true; more;) {
+      more = false;
+      for (const C of this.cars) {
+        if (!C.bike || C === B || C.fx * A.fx + C.fz * A.fz < 0.7 || Math.abs((A.deck || 0) - (C.deck || 0)) > 2.5) continue;
+        const g = this.#pathFrame(A, C.x, C.z, 70);
+        if (g && g.lat > -0.3 && g.lat < 5 && g.al > last + 0.1 && g.al < last + A.L + 14) { last = g.al; more = true; }
+      }
+    }
+    const T = (last + (A.L + B.L) / 2 + 3) / Math.max(2, vA - B.v) + 2.5, end = A.s + last + B.v * T + 20, bEnd = B.s + B.v * T + 8;
+    if (A.evI < A.ev.length && A.ev[A.evI].s < end) return 0;
+    if (end > A.ps[A.n - 1] || (B.evI < B.ev.length && B.ev[B.evI].s < bEnd + 15)) return 0;
+    for (let j = A.idx, h0 = null; j < A.n - 2 && A.ps[j] < end; j += 2) {
+      if (A.park[j] || A.opp[j] || A.vcap[j] < B.v + 2) return 0;
+      const h = Math.atan2(A.px[j + 2] - A.px[j], A.pz[j + 2] - A.pz[j]); h0 ??= h;
+      if (Math.cos(h - h0) < 0.94) return 0; // a bend of 20 degrees
+    }
+    if (!this.ridesOn(B, bEnd)) return 0;
+    const w = this.net.nearest(A.x, A.z, 8)?.way;
+    if (!w || w.rb || Math.abs(this.net.laneOffset(w, 1)) - out - A.W / 2 < 0.3 - w.halfW) return 0; // off the far side of the road
+    if (!this.#roomPast(A, B, T, last) || !this.#passClear(A, out, T)) return 0;
+    A.bkId = B.id; A.bkOff = -out; A.bkGap = 99;
+    return A.bkOff;
+  }
+  /** whether cyclist B keeps to its kerb, going straight on, as far as `to` along its path: one about to move out or turn is not to be overtaken */
+  ridesOn(B, to) {
+    if (to > B.ps[B.n - 1]) return false;
+    const k = B.kerb[B.idx] - 0.15;
+    for (let j = B.idx; j < B.n - 2 && B.ps[j] < to; j++) {
+      const x = B.px[j + 2] - B.px[j], z = B.pz[j + 2] - B.pz[j];
+      if (B.kerb[j] < k || x * B.fx + z * B.fz < 0.87 * len(x, z)) return false; // (30 degrees: a turn, or a bend too tight to pass on)
+    }
+    return true;
+  }
+  /**
+   * Room to come back in once past B (and the group in front of it, the furthest `last` m along my path):
+   * no car between us, nor one so close beyond that it would still be there in T seconds. Along my path,
+   * not straight ahead: on a bend the car in front of the cyclist is off to one side.
+   */
+  #roomPast(A, B, T, last = null) {
+    const b = this.#pathFrame(A, B.x, B.z, 45)?.al; if (b == null) return false;
+    const far = last ?? b;
+    const inWay = (C) => {
+      if (C.fx * A.fx + C.fz * A.fz < 0 || Math.abs((A.deck || 0) - (C.deck || 0)) > 2.5 || Math.hypot(C.x - A.x, C.z - A.z) > 80) return false;
+      const g = this.#pathFrame(A, C.x, C.z, 90);
+      if (!g || g.al <= A.L / 2 || Math.abs(g.lat) > 4) return false;
+      return g.al < b || g.al - far + (C.v - B.v) * T - (C.L || 4.2) / 2 < A.L + 5;
+    };
+    if (this.me.x != null && inWay(this.me)) return false; // (the player counts: not cut in on either)
+    return !this.cars.some((C) => C !== A && !C.bike && inWay(C));
+  }
+  /** a cyclist in the middle of the lane, or about to take it: not one to draw level with, however wide the road */
+  #movingOut(B) {
+    const k = B.kerb[B.idx], end = B.s + 8 + B.v * 4;
+    if (k < 0.2) return true;
+    for (let j = B.idx + 1; j < B.n && B.ps[j] < end; j++) if (B.kerb[j] < k - 0.15) return true;
+    return false;
+  }
+  /** the id of a cyclist other than B, going my way, beside me or up to d m ahead; 0 for none */
+  #nextBike(A, B, d) {
+    for (const C of this.cars) {
+      if (!C.bike || C === B || C.fx * A.fx + C.fz * A.fz < 0.9 || Math.abs((A.deck || 0) - (C.deck || 0)) > 2.5) continue;
+      const dx = C.x - A.x, dz = C.z - A.z, al = dx * A.fx + dz * A.fz, lat = dx * A.fz - dz * A.fx;
+      if (al > -(A.L + C.L) / 2 && al < d && lat > 0 && lat < 5) return C.id;
+    }
+    return 0;
+  }
+  /** nobody, the player included, in the strip to the right of my path or getting to it within T seconds (out: how far I move over) */
+  #passClear(A, out, T) {
+    const vA = Math.max(A.v, A.vcap[A.idx]);
+    const blocks = (x, z, fx, fz, v, bike) => {
+      const dx = x - A.x, dz = z - A.z, d = len(dx, dz), far = (v + vA) * (T + 1) + 5;
+      if (d > far) return false;
+      let al = dx * A.fx + dz * A.fz, lat = dx * A.fz - dz * A.fx + A.nudge, dot = fx * A.fx + fz * A.fz;
+      if (al > 10) {
+        const f = this.#pathFrame(A, x, z, far); if (!f) return false;
+        const i = Math.min(A.n - 2, f.i), tx = A.px[i + 1] - A.px[i], tz = A.pz[i + 1] - A.pz[i], tl = len(tx, tz) || 1;
+        al = f.al; lat = f.lat; dot = (fx * tx + fz * tz) / tl;
+      }
+      if (lat > -1.2 || lat < (bike ? -out - (A.W + 0.6) / 2 - 0.7 : -6)) return false; // (a cyclist at the far kerb can be passed, with room)
+      if (dot > 0.3) return al > -9 ? al < 12 : -al / Math.max(0.1, v - vA) < 4; // going my way: beside me, or coming up fast
+      return dot < -0.3 && al > -4;
+    };
+    for (const C of this.cars) if (C !== A && Math.abs((A.deck || 0) - (C.deck || 0)) <= 2.5 && blocks(C.x, C.z, C.fx, C.fz, C.v, C.bike)) return false;
+    const me = this.me;
+    return !(me.x != null && me.hx != null && Math.abs((A.deck || 0) - (me.deck || 0)) <= 2.5 && blocks(me.x, me.z, me.hx, me.hz, me.v, false));
   }
 
   /** interpolated deck height along a car's path at its current s */
@@ -1016,7 +1171,8 @@ export class KentTraffic {
   // ---------- cars: move ----------
   #move(A, dt) {
     const dv = A.want - A.v;
-    A.v += dv > ACCEL * dt ? ACCEL * dt : dv < -MAX_BRAKE * dt ? -MAX_BRAKE * dt : dv;
+    const acc = A.bike ? 1.1 : ACCEL;
+    A.v += dv > acc * dt ? acc * dt : dv < -MAX_BRAKE * dt ? -MAX_BRAKE * dt : dv;
     if (A.v < 0) A.v = 0;
     if (A.stun > 0) A.stun -= dt;
     if (A.passT > 0) A.passT -= dt;
@@ -1106,6 +1262,7 @@ export class KentTraffic {
         w.spin.rotation.x += (w.spinSign ?? 1) * (c.v / (wheelR || 0.35)) * dt;
         if (w.front) w.pivot.rotation.y = c.steerVis;
       }
+      c.model.animate?.(c.v, dt, c.steerVis); // a cyclist's legs, and the lean
       if (lights) {
         const braking = (c.prevV != null && (c.prevV - c.v) > 1.2 * dt) || (c.held && c.v < 1.2);
         lights.brake.visible = braking;
@@ -1146,7 +1303,7 @@ export class KentTraffic {
       const jammed = A.stopT > 30 && A.noRoom && A.blockId && this.#byId(A.blockId)?.blockId === A.id; // nose to nose, no way back
       // a car that has reached the end of its route parks in the lane: in sight of the player it gets
       // a new destination (below); if that fails it goes after 20 s rather than block the road for good
-      if (A.drop || d > DESPAWN || (d > UNSEEN && (end || A.stopT > STUCK || jammed)) || (A.s >= A.ps[A.n - 1] - 4 && A.stopT > 20)) {
+      if (A.drop || d > (A.bike ? BIKE_DESPAWN : DESPAWN) || (d > UNSEEN && (end || A.stopT > STUCK || jammed)) || (A.s >= A.ps[A.n - 1] - 4 && A.stopT > 20)) {
         if (!end && (A.stopT > STUCK || jammed) && d <= DESPAWN) this.stats.watchdog++;
         this.#despawn(i, d);
         continue;
@@ -1155,7 +1312,9 @@ export class KentTraffic {
       if (!heavy && !A.extTried && A.s > A.ps[A.n - 1] - 120 && d < 400) { A.extTried = true; heavy = true; if (this.#extend(A)) this.stats.extended++; }
     }
     this.spawnT -= dt;
-    if (!heavy && cars.length < this.maxCars && this.spawnT <= 0) { this.spawnT = 0.06; this.#refreshCache(); this.#spawnCar(); }
+    this.bikeT -= dt;
+    if (!heavy && this.nBikes < this.maxBikes && this.bikeT <= 0) { this.bikeT = 0.5; heavy = true; this.#refreshCache(); this.#spawnCar(true); }
+    if (!heavy && cars.length - this.nBikes < this.maxCars && this.spawnT <= 0) { this.spawnT = 0.06; this.#refreshCache(); this.#spawnCar(); }
     for (let i = this.peds.length - 1; i >= 0; i--) {
       const p = this.peds[i];
       if (p.dead || (len(p.x - P.x, p.z - P.z) > PED_DROP && p.state === 'walk')) { if (p.mesh) p.mesh.visible = false; this.peds.splice(i, 1); this.pedPool.push(p); }
@@ -1222,7 +1381,8 @@ export class KentTraffic {
     const A = this.cars[i];
     if (A.mesh) A.mesh.visible = false;
     A.lane.rb = null; A.v = 0;
-    this.cars.splice(i, 1); this.pool.push(A);
+    this.cars.splice(i, 1);
+    if (A.bike) { this.nBikes--; this.bikePool.push(A); } else this.pool.push(A);
     this.stats.despawned++;
     if (this.onEvent) this.onEvent('despawn', A, d);
   }
@@ -1231,15 +1391,16 @@ export class KentTraffic {
     const P = this.P, kx = Math.floor(P.x / 250), kz = Math.floor(P.z / 250);
     if (this.cache.kx === kx && this.cache.kz === kz) return;
     const R = SPAWN_MAX + 250, x0 = P.x - R, x1 = P.x + R, z0 = P.z - R, z1 = P.z + R;
-    const cars = [], peds = [];
+    const cars = [], peds = [], bikes = [];
     for (const b of this.boxes) {
       if (b.x1 < x0 || b.x0 > x1 || b.z1 < z0 || b.z0 > z1) continue;
       const w = b.way;
       if (!w.rb && w.cls !== 'service' && w.len > 70 && !w.outer) cars.push(w); // (not out on a ring road: see outerIds)
+      if (!w.rb && w.cls !== 'service' && w.len > 70 && !this.bikeNo.has(w.id)) bikes.push(w);
       if (paveOk(w)) peds.push(w);
     }
     const cum = (list) => { const a = new Float64Array(list.length); let t = 0; list.forEach((w, i) => { t += w.len; a[i] = t; }); return a; };
-    this.cache = { kx, kz, cars, carCum: cum(cars), peds, pedCum: cum(peds) };
+    this.cache = { kx, kz, cars, carCum: cum(cars), peds, pedCum: cum(peds), bikes, bikeCum: cum(bikes) };
   }
   /** a random point on a random way of a list, weighted by length: [way, seg, s, x, z] */
   #pickOn(list, cum) {
@@ -1272,41 +1433,56 @@ export class KentTraffic {
     }
     return null;
   }
-  #spawnCar() {
-    const P = this.P, net = this.net;
+  #spawnCar(bike = false) {
+    const P = this.P, net = this.net, avoid = bike ? this.bikeAvoid : this.outerIds;
     for (let tries = 0; tries < 12; tries++) {
-      const pick = this.#pickOn(this.cache.cars, this.cache.carCum); if (!pick) return false;
+      const pick = bike ? this.#pickOn(this.cache.bikes, this.cache.bikeCum) : this.#pickOn(this.cache.cars, this.cache.carCum); if (!pick) return false;
       const [w, , s, x, z] = pick;
       const dp = len(x - P.x, z - P.z);
-      if (dp < SPAWN_MIN || dp > SPAWN_MAX) continue;
+      if (dp < SPAWN_MIN || dp > (bike ? BIKE_SPAWN_MAX : SPAWN_MAX)) continue;
       if (this.#nearNode(w, s, 30) || this.#carNear(x, z, 30)) continue;
       const dest = this.#pickDest(x, z); if (!dest) continue;
       // one route per call: they cost a few milliseconds
       let route = null;
-      try { route = net.route({ x, z, maxD: 10 }, dest.id, { avoid: this.outerIds }); } catch { route = null; }
+      try { route = net.route({ x, z, maxD: 10 }, dest.id, { avoid }); } catch { route = null; }
       const lp = route && route.ways.length ? net.lanePath(route) : null;
       if (!lp || lp.pts.length < 30 || route.ways[0].way !== w || len(lp.pts[0].x - P.x, lp.pts[0].z - P.z) < SPAWN_MIN) { this.stats.failed++; return false; }
-      const A = this.pool.pop() || this.#newCar();
-      A.under = this.rnd() * 5;
+      const A = bike ? this.bikePool.pop() || this.#newBike() : this.pool.pop() || this.#newCar();
+      if (!A) { this.bikeT = 10; return false; }
+      A.under = bike ? 0 : this.rnd() * 5;
+      if (bike) A.cruise = BIKE_MIN + this.rnd() * (BIKE_MAX - BIKE_MIN);
       this.#setPath(A, lp, route, dest);
       // start at a speed that can still stop for the first line on the route (lights, a give-way)
       const first = A.ev.length ? A.ev[0].s - A.L / 2 : Infinity;
       A.v = Math.min(A.vcap[0] * 0.9, Math.sqrt(2 * STOP_BRAKE * Math.max(0, first - 3))); A.stun = 0; A.stopT = 0; A.extTried = false; A.lastGroup = null; A.lastGroupS = -1e9;
-      A.held = false; A.freeD = Infinity; A.minorNode = 0; A.minorNode2 = 0; A.nudge = 0; A.nudgeT = 0; A.blockId = 0; A.bumpId = 0; A.blockedByMe = false; A.backUp = 0; A.noRoom = false; A.ghost = 0; A.drop = false; A.passT = 0; A.passOff = 0; A.pkT = 0; A.pkGo = 0;
+      A.held = false; A.freeD = Infinity; A.minorNode = 0; A.minorNode2 = 0; A.nudge = 0; A.nudgeT = 0; A.blockId = 0; A.bumpId = 0; A.blockedByMe = false; A.backUp = 0; A.noRoom = false; A.ghost = 0; A.drop = false; A.passT = 0; A.passOff = 0; A.pkT = 0; A.pkGo = 0; A.bkId = 0; A.bkLook = 0;
       this.#move(A, 0);
       if (A.mesh) A.mesh.position.set(A.x, (this.groundY ? this.groundY(A.x, A.z, null) : 0) + (w.hasDeck ? net.deckAt(w, s) : 0), A.z);
       this.cars.push(A);
+      if (bike) this.nBikes++;
       this.stats.spawned++;
       if (this.onEvent) this.onEvent('spawn', A, dp);
       return true;
     }
     return false;
   }
+  #newBike() {
+    const model = this.buildCyclist?.(this.bikesMade || 0);
+    if (!model) return null; // the people have not loaded: a bicycle with nobody on it is not wanted
+    this.bikesMade = (this.bikesMade || 0) + 1;
+    cullAsPerson(model.root);
+    const A = this.#carRecord(model, model.length ?? 1.8, model.width ?? 0.6, model.radius ?? 0.95);
+    A.bike = true; A.kerb = null;
+    return A;
+  }
   #newCar() {
     const bodies = this.bodies, body = bodies.length ? bodies[Math.floor(this.rnd() * bodies.length)] : { dims: { L: 4.6, W: 1.85 }, colors: [0x8a8f96] };
     const spec = { ...body, color: body.colors ? body.colors[Math.floor(this.rnd() * body.colors.length)] : 0x8a8f96 };
     const model = this.buildCar ? this.buildCar(spec) : null;
     const L = body.dims?.L ?? 4.6, W = body.dims?.W ?? 1.85, radius = model?.radius ?? len(L, W) / 2;
+    return this.#carRecord(model, L, W, radius);
+  }
+  #carRecord(model, L, W, radius) {
     if (model) { model.root.visible = false; this.scene.add(model.root); }
     return {
       id: this.nextId++, model, mesh: model ? model.root : null, L, W, r: radius, radius,
@@ -1314,6 +1490,7 @@ export class KentTraffic {
       lane: { rb: null }, u: 0, stun: 0, stunned: false, under: 0, ghost: 0,
       n: 0, px: null, pz: null, ps: null, vcap: null, rbArr: [], ev: [], evI: 0, s: 0, idx: 0, aim: 0,
       route: null, dest: null, held: false, freeD: Infinity, blockId: 0, bumpId: 0, blockedByMe: false, nudge: 0, nudgeT: 0, backUp: 0, noRoom: false, minorNode: 0, minorNode2: 0, lastGroup: null, lastGroupS: -1e9, stopT: 0, extTried: false,
+      bike: false, bkId: 0, bkOff: 0, bkGap: 99, bkLook: 0,
     };
   }
   /** load a lane path into a car: typed arrays, the speed it may do at each point, its lines */
@@ -1337,7 +1514,9 @@ export class KentTraffic {
       }
       const lim = Math.min(p.road?.limit ?? 30, CRUISE[cls] ?? 30, p.parked ? 20 : 99); // (20 past parked cars, as a driver slows for them)
       vcap[i] = Math.max(4, (lim - A.under) * MPH);
+      if (A.bike) vcap[i] = Math.min(vcap[i], A.cruise);
     }
+    if (A.bike) this.#toKerb(A, lp);
     // bends: heading change across +-3 m
     for (let i = 2; i < n - 2; i++) {
       const h1 = Math.atan2(px[i] - px[i - 2], pz[i] - pz[i - 2]), h2 = Math.atan2(px[i + 2] - px[i], pz[i + 2] - pz[i]);
@@ -1413,6 +1592,32 @@ export class KentTraffic {
     A.heading = Math.atan2(px[Math.min(n - 1, 3)] - px[0], pz[Math.min(n - 1, 3)] - pz[0]); A.fx = Math.sin(A.heading); A.fz = Math.cos(A.heading);
   }
   /**
+   * Move a cyclist's path over from the lane's centre to near the kerb. It takes the middle of the lane
+   * for junctions, rings and parked cars (Highway Code 72), so nobody turns left across it, and moves
+   * between the two over a dozen metres. A.kerb: how far over it is at each point.
+   */
+  #toKerb(A, lp) {
+    const net = this.net, pts = lp.pts, n = pts.length, px = A.px, pz = A.pz, ps = A.ps;
+    if (!A.kerb || A.kerb.length < n) A.kerb = new Float32Array(A.px.length);
+    const k = A.kerb;
+    for (let i = 0; i < n; i++) {
+      const p = pts[i], w = net.ways.get(p.way);
+      k[i] = !w || w.rb || p.rb || p.parked || (p.lane || 1) > 1 ? 0 : Math.max(0, Math.min(1.8, w.halfW - Math.abs(net.laneOffset(w, 1)) - (p.off || 0) - BIKE_KERB));
+    }
+    for (const e of lp.events) {
+      if (e.kind === 'zebra' || e.kind === 'bend' || (e.kind === 'lights' && e.crossing)) continue;
+      const a = Math.min(e.s, e.lineS ?? e.s, e.entryS ?? e.s) - 15, b = Math.max(e.s, e.exitS ?? e.s) + 12;
+      for (let i = 0; i < n && ps[i] <= b; i++) if (ps[i] >= a) k[i] = 0;
+    }
+    for (let i = 1; i < n; i++) k[i] = Math.min(k[i], k[i - 1] + 0.08 * (ps[i] - ps[i - 1]));
+    for (let i = n - 2; i >= 0; i--) k[i] = Math.min(k[i], k[i + 1] + 0.08 * (ps[i + 1] - ps[i]));
+    let lx = 0, lz = 0;
+    for (let i = 0; i < n; i++) { // left of travel is (dz, -dx); from the unmoved points, so the next one ahead is still where it was
+      if (i < n - 1) { const dx = px[i + 1] - px[i], dz = pz[i + 1] - pz[i], l = len(dx, dz); if (l > 1e-4) { lx = dz / l; lz = -dx / l; } }
+      px[i] += lx * k[i]; pz[i] += lz * k[i];
+    }
+  }
+  /**
    * Re-route from a junction the car has already passed, through its old destination, on to a new
    * one, and put the car back where it is on the new path. False if that can't be done cleanly.
    */
@@ -1430,11 +1635,11 @@ export class KentTraffic {
     if (!from) return false;
     const dest = this.#pickDest(A.dest.x, A.dest.z); if (!dest) return false;
     let r2 = null;
-    try { r2 = net.route(from.id, dest.id, { via: [A.dest.id], avoid: this.outerIds }); } catch { r2 = null; }
+    try { r2 = net.route(from.id, dest.id, { via: [A.dest.id], avoid: A.bike ? this.bikeAvoid : this.outerIds }); } catch { r2 = null; }
     if (!r2) return false;
     for (let k = 0; k + 1 < r2.ways.length; k++) if (r2.ways[k].way === r2.ways[k + 1].way && r2.ways[k].dir !== r2.ways[k + 1].dir) return false; // a U-turn at the old destination
     const lp = net.lanePath(r2);
-    let bi = -1, bd = 2.25;
+    let bi = -1, bd = A.bike ? 9 : 2.25; // (a cyclist is over by the kerb from the lane's centre)
     for (let i = 0; i < lp.pts.length - 1; i++) {
       const p = lp.pts[i], dx = p.x - A.x, dz = p.z - A.z, d2 = dx * dx + dz * dz;
       if (d2 >= bd) continue;

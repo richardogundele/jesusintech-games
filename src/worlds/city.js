@@ -11,7 +11,7 @@ import { makeTerrain } from './terrain.js';
 import { hdri, pbr, instanced } from '../assets.js';
 import { macroVary } from '../kent/surface.js';
 import { markingTexture } from '../signs.js';
-import { buildCar, buildPedestrian, buildYacht } from '../models.js';
+import { buildCar, buildPedestrian, buildCyclist, buildYacht } from '../models.js';
 import { TRAFFIC } from '../catalog.js';
 import { label } from '../materials.js';
 import { RoadNet } from '../kent/net.js';
@@ -71,7 +71,7 @@ export function buildCity(renderer, { data }) {
   const parked = makeParkedBuilder({ net, buildCar, bodies: TRAFFIC, colliders, groundY, offStreet: scenery.offstreet.carsFor });
   const tiles = new TileManager({ net, scene, builders: [roads, scenery, signs, parked], near: 1000, far: 2500, dropAt: 3200, budgetMs: 4 });
   const signals = new SignalSystem({ net, signsBuilder: signs });
-  const traffic = new KentTraffic({ net, scene, signals, bodies: TRAFFIC, buildCar, buildPedestrian, maxCars: 80, maxPeds: 55, groundY: heightAt, gradeAt });
+  const traffic = new KentTraffic({ net, scene, signals, bodies: TRAFFIC, buildCar, buildPedestrian, maxCars: 80, maxPeds: 55, maxBikes: 10, buildCyclist, groundY: heightAt, gradeAt });
 
   // home: the house and driveway where your learner Polo waits
   const house = buildKentHouse({ scene, colliders, tickers, origin: data.home, interactions, hooks, materials: { pbr }, driveEnd: 44 });
