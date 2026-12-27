@@ -171,6 +171,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 .launcher-shell {
   width: min(940px, 100%);
   height: min(94vh, 810px);
+  height: min(94dvh, 810px);
   display: flex;
   flex-direction: column;
   background: rgba(15, 18, 24, 0.9);
@@ -182,6 +183,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 }
 #launcher-body {
   flex: 1;
+  min-height: 0;
   padding: clamp(16px, 2.2vh, 24px) clamp(18px, 2.6vw, 28px);
   overflow-y: auto;
   scrollbar-width: thin;
@@ -304,13 +306,13 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
   border-color: rgba(232, 199, 122, 0.42);
 }
 .launch-card.clickable { cursor: pointer; }
-.launch-card:hover {
+.launch-card.clickable:hover, .launch-card:focus-within {
   border-color: rgba(232, 199, 122, 0.55);
   background: rgba(255, 255, 255, 0.075);
   transform: translateY(-2px);
   box-shadow: 0 14px 32px rgba(0, 0, 0, 0.3);
 }
-.launch-card.featured:hover {
+.launch-card.featured:focus-within {
   background: linear-gradient(150deg, rgba(232, 199, 122, 0.21) 0%, rgba(255, 255, 255, 0.06) 68%);
   border-color: rgba(232, 199, 122, 0.72);
 }
@@ -370,7 +372,9 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
   gap: 10px;
   margin-top: auto;
 }
-.lc-foot-wrap { flex-wrap: wrap; row-gap: 8px; }
+.lc-field { display: grid; flex: 1; min-width: 0; gap: 4px; color: var(--text-2); font-size: var(--fs-xs); }
+.lc-field .lc-select { width: 100%; }
+.lc-foot:has(.lc-field) { align-items: end; }
 .lc-select {
   flex: 1;
   min-width: 0;
@@ -408,16 +412,6 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 }
 .lc-cta.primary:hover { background: #f2d58b; box-shadow: 0 6px 20px rgba(232, 199, 122, 0.3); }
 
-.lc-chips { display: flex; flex-wrap: wrap; gap: 5px; }
-.lc-chip {
-  font-size: 11px;
-  font-weight: 550;
-  color: var(--text-2);
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  padding: 3px 8px;
-  border-radius: var(--r-pill);
-}
 .lc-note { font-size: 12px; color: var(--text-3); }
 .lc-link {
   font-size: 13px;
@@ -649,7 +643,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 
 @media (max-width: 720px) {
   .launch-grid, .launch-lessons, .town-grid, .about-cols { grid-template-columns: 1fr; }
-  .lc-foot { flex-direction: column; align-items: stretch; }
+  .lc-foot, .lc-foot:has(.lc-field) { flex-direction: column; align-items: stretch; }
   .lc-cta { width: 100%; text-align: center; }
   .launch-foot { flex-direction: column; align-items: flex-start; gap: 6px; }
 }
@@ -698,13 +692,13 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 .hud-top-left { position: absolute; top: var(--edge); left: var(--edge); display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); max-width: 280px; }
 /* the always-visible way in to manual/auto, which car, and tests — opens the main menu */
 .hud-tl-bar { display: flex; align-items: center; gap: 8px; pointer-events: auto; }
-#settings-btn, #mute-btn {
+#settings-btn, #mute-btn, #camera-view {
   pointer-events: auto; cursor: pointer; font: 600 var(--fs-sm) var(--font); letter-spacing: 0.02em;
   color: var(--text); background: rgba(9, 13, 20, 0.55); border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: var(--r-pill); padding: 7px 14px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
   transition: border-color var(--dur-1) ease, background-color var(--dur-1) ease, color var(--dur-1) ease;
 }
-#settings-btn:hover, #mute-btn:hover { border-color: var(--gold); background: rgba(9, 13, 20, 0.75); }
+#settings-btn:hover, #mute-btn:hover, #camera-view:hover { border-color: var(--gold); background: rgba(9, 13, 20, 0.75); }
 #mute-btn { display: grid; place-items: center; padding: 7px 10px; min-width: 36px; height: 34px; }
 #mute-btn svg { width: 17px; height: 17px; }
 #mute-btn .snd-off { display: none; }
@@ -728,7 +722,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 .faults-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: var(--sp-3); }
 .faults-tabs button { cursor: pointer; border: 1px solid var(--hairline); background: rgba(255, 255, 255, 0.06); color: var(--text-2);
   font: 600 var(--fs-xs) var(--font); padding: 6px 12px; border-radius: var(--r-pill); }
-.faults-tabs button[aria-selected="true"] { background: var(--gold); border-color: var(--gold); color: #1a1408; }
+.faults-tabs button[aria-pressed="true"] { background: var(--gold); border-color: var(--gold); color: #1a1408; }
 #faults-body { display: grid; gap: 10px; }
 .faults-none { color: var(--text-2); font-size: var(--fs-sm); margin: var(--sp-3) 0; }
 .fault-card { padding: 12px 14px; border-radius: var(--r-sm); background: rgba(255, 255, 255, 0.05); border-left: 3px solid var(--amber); }
@@ -886,7 +880,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 #ctl-tip kbd { margin-right: 6px; }
 
 /* Keep long street names clear of the instruments. */
-.hud-bottom-right { max-width: 23vw; overflow-wrap: anywhere; position: absolute; right: var(--edge); bottom: var(--edge); display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.hud-bottom-right { overflow-wrap: anywhere; position: absolute; right: var(--edge); bottom: var(--edge); display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 /* Learner instruments scale together, including the dial markings. */
 #speedo {
   --dial: clamp(92px, min(16vw, 17.5vh), 184px);
@@ -997,7 +991,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 }
 @media (max-width: 1000px) {
   .hud-bottom-centre { bottom: 10px; }
-  .hud-bottom-right { max-width: 21vw; }
+
   #lesson, #toast, #sign-pop, #fault-tip { max-width: min(460px, calc(100vw - 2 * var(--edge))); }
   #lesson, #sign-pop, #fault-tip { min-width: 0; }
 }
@@ -1054,6 +1048,9 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 /* Result hero (trial medal or test verdict): a balanced debrief card with a solid sticky footer */
 #result { background: rgba(0,0,0,0.5); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
 .modal.result { max-width: 720px; padding: var(--sp-6) var(--sp-6) 0; overflow-x: hidden; scrollbar-gutter: stable; }
+#res-name { margin: 0; font-size: clamp(19px, 3vw, 28px); line-height: 1.2; }
+#res-name:focus, #quiz-q:focus, #guide-page-title:focus { outline: none; }
+#res-status { flex-basis: 100%; margin: 0; font-size: var(--fs-sm); text-align: center; }
 /* the verdict badge is tinted from its own text colour (set inline: green / red / medal), so one rule serves every state */
 #res-medal { display: block; width: fit-content; font-size: var(--fs-sm); letter-spacing: 0.22em; text-transform: uppercase; margin: var(--sp-4) auto 0; font-weight: 700;
   padding: 6px 16px; border-radius: var(--r-pill); background: color-mix(in srgb, currentColor 14%, transparent); border: 1px solid color-mix(in srgb, currentColor 32%, transparent); }
@@ -1093,7 +1090,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
   background: #14171c; border-top: 1px solid var(--hairline); box-shadow: 0 -10px 24px rgba(0, 0, 0, 0.28); }
 .res-actions .btn-ghost { margin: 0; padding: 9px 14px; font-size: var(--fs-xs); }
 #res-menu { font-weight: 700; border-color: currentColor; }
-.res-actions .btn-primary { order: 10; padding: 11px 24px; }
+.res-actions .btn-primary { padding: 11px 24px; letter-spacing: normal; text-transform: none; }
 
 /* Clean white printable DL25 debrief sheet (Print / Save PDF) */
 @media print {
@@ -1188,7 +1185,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 
 /* the DL25 marking sheet on a test result — read it like a premium report */
 .modal.result.sheet { max-width: 820px; text-align: left; }
-.modal.result.sheet #res-medal, .modal.result.sheet #res-time, .modal.result.sheet .eyebrow,
+.modal.result.sheet #res-medal, .modal.result.sheet #res-time, .modal.result.sheet #res-name,
 .modal.result.sheet #res-sub { text-align: center; }
 .dl25 { text-align: left; margin-top: var(--sp-5); color: var(--text); font-size: var(--fs-sm); }
 .dl25 > * + * { margin-top: var(--sp-4); }
@@ -1288,8 +1285,13 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 #guide[data-theme="light"] .cockpit button { background: #fff; border-color: rgba(107, 68, 38, 0.18); }
 #guide[data-theme="light"] .guide-nav button.ghost { border-color: rgba(107, 68, 38, 0.3); }
 @media (prefers-reduced-motion: reduce) { #guide .modal.guide { animation: none; } }
-/* a wrong answer outside the real test: the right one shown, then a click (or a few seconds) carries on */
-.quiz-a.reveal button { cursor: pointer; }
+/* Reviewed answers stay visible while the learner reads the feedback. */
+.quiz-a.reveal button { cursor: default; }
+.quiz-a.reveal button:active { transform: none; }
+.quiz-feedback { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+  margin-top: var(--sp-4); padding-top: var(--sp-3); border-top: 1px solid currentColor; }
+.quiz-feedback .quiz-note { flex: 1 1 180px; margin: 0; }
+.quiz-feedback .btn-primary { padding: 10px 20px; letter-spacing: normal; text-transform: none; }
 .quiz-a.reveal button.right, #quiz[data-theme="light"] .quiz-a.reveal button.right { border-color: #2f9e57; background: rgba(47, 158, 87, 0.16); }
 .quiz-a.reveal button.wrong, #quiz[data-theme="light"] .quiz-a.reveal button.wrong { border-color: #d0453a; background: rgba(208, 69, 58, 0.12); text-decoration: line-through; opacity: 0.8; }
 .quiz-a.reveal button:not(.right):not(.wrong) { opacity: 0.45; }
@@ -1347,6 +1349,20 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
   border-bottom-color: transparent; box-shadow: inset 0 2px var(--gold); color: var(--gold);
 }
 #launch-tabs button:focus-visible { outline: 2px solid var(--gold); outline-offset: -4px; }
+@media (max-width: 600px) {
+  .launch-toolbar { display: grid; gap: 6px; padding: 8px; }
+  #launch-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; }
+  #launch-tabs button { border-radius: 7px; padding: 8px 4px; min-height: 40px; }
+  .launch-toolbar .launch-resume { width: 100%; margin: 0; }
+  .title-inner { padding: 14px; }
+  .modal, .sheet { max-height: 90dvh; }
+  .modal.quiz { padding: 16px; }
+  .quiz-a button, .modal.quiz .quiz-x { min-height: 44px; }
+  .modal.quiz .quiz-x { width: 44px; }
+  #quiz-plate img { width: min(144px, 26dvh); height: min(144px, 26dvh); }
+  .res-actions { padding-block: 10px; }
+  .res-actions .btn-ghost { margin-top: 0; min-height: 36px; }
+}
 #menu-panel {
   --ph-bg: #14181f; --ph-card: #ffffff0e; --ph-card-2: #0e1119;
   --ph-ink: var(--text); --ph-muted: var(--text-2); --ph-line: var(--line);
@@ -1441,6 +1457,8 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
   font: 800 20px/1 "Arial Narrow", Arial, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; text-align: center; outline: none; }
 #menu-panel .name-row > input { background: var(--ph-bg); color: var(--ph-ink); border: 1px solid var(--ph-line); border-radius: 10px; font: 600 14.5px var(--font); letter-spacing: 0; text-transform: none; text-align: left; }
 #menu-panel .plate-row > input:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ph-accent) 45%, transparent); }
+#menu-panel .set-feedback { color: var(--green-soft); font-size: var(--fs-sm); }
+#menu-panel .set-feedback:empty { margin: 0; }
 
 /* profile: a grid of figures */
 #menu-panel .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }

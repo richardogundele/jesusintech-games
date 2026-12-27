@@ -25,6 +25,7 @@ import { generateTest, signsOnRoute, shiftedPool } from './kent/test-routes.js';
 import { autoPool, wholeCityPool } from './kent/auto-pool.js';
 import { signQuestion } from './sign-quiz.js';
 import { showGuide, testEverything, cockpitCheck } from './guides.js';
+import { DriverSeat, seatPose, seatFov, LOOK_SIDE, LOOK_BACK } from './driver-seat.js';
 import { buildCar } from './models.js';
 import { TRAFFIC } from './catalog.js';
 import { loadAll, updateCulling, loadRegion, misc } from './assets.js';
@@ -72,15 +73,14 @@ window.addEventListener('resize', () => {
   pipeline.setSize(viewW(), viewH());
   hud?.syncDockHeight?.();
 });
-// The learner car's three mirrors. The interior mirror sits top centre (its 2px frame is #mirror: 296 x 74
-// at top 16px, style.css). The door mirrors sit one each side, mid-height at the screen's edge (frames
-// #mirror-l / #mirror-r at the same DOOR_* numbers): each shows when you signal its way, both when you
-// check your mirrors (Q) or reverse, so the habit is the real one: interior mirror, then the door mirror
-// on the side you're going.
+// All three mirrors stay available in every driving view. Outside the cockpit, the HUD
+// holds the live rear and side views. Inside, it fills in any mirror outside the driver's view.
 // A mirror shows what is behind you on your left on its left. A camera looking backwards shows it on the
 // right, so every mirror renders to a small target and is drawn back flipped on a quad (a flipped camera
 // would turn every face in the scene inside out). Measured on screen: a door mirror shows the car's own
 // flank on its inside edge, and a car overtaking on your right is on the right of the interior mirror.
+// From the driver's seat the same pictures go on the cabin's own mirror glass (driver-seat.js), all
+// three all the time, and a HUD frame shows only for a mirror that is off the screen.
 const IN_W = 292, IN_H = 70, DOOR_W = 200, DOOR_H = 124;
 const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, -1, 1);
 const _rSize = new THREE.Vector2();
@@ -93,13 +93,44 @@ function mirrorView(w, h, fov) {
   q.scale.x = -1; // flipped left to right (three.js turns the winding round for a negative scale)
   q.frustumCulled = false;
   const scene = new THREE.Scene(); scene.add(q);
-  return { rt, scene, cam: new THREE.PerspectiveCamera(fov, w / h, 0.3, 600), w, h };
+  return { rt, scene, cam: new THREE.PerspectiveCamera(fov, w / h, 0.3, 600) };
 }
-const mirrors = { inside: mirrorView(IN_W, IN_H, 42), left: mirrorView(DOOR_W, DOOR_H, 36), right: mirrorView(DOOR_W, DOOR_H, 36) };
-const doors = { left: 0, right: 0 }; // seconds left showing each door mirror
-const doorsFit = () => viewW() >= 760 && viewH() >= 520; // no room on a small screen
-/** render mirror m from its camera and draw it flipped inside the DOM frame element el */
-function drawMirror(m, el, hideCar) {
+const mirrors = { inside: mirrorView(IN_W, IN_H, 22), left: mirrorView(DOOR_W, DOOR_H, 36), right: mirrorView(DOOR_W, DOOR_H, 36) };
+const mirrorViews = { inside: mirrors.inside.rt.texture, left: mirrors.left.rt.texture, right: mirrors.right.rt.texture, flash: false };
+let mirrorCar = null;
+let nextDoor = 'left';
+/** point the mirror cameras from where the car is now */
+function aimMirrors() {
+  // forward, and (cos h, -sin h): measured on screen, that is the car's left as you see it from behind
+  const fx = Math.sin(car.heading), fz = Math.cos(car.heading), rx = Math.cos(car.heading), rz = -Math.sin(car.heading);
+  const mi = mirrors.inside;
+  const rearHeight = car.model.height * 0.9;
+  mi.cam.position.set(car.pos.x + fx * 0.2, car.pos.y + rearHeight, car.pos.z + fz * 0.2);
+  mi.cam.lookAt(car.pos.x - fx * 30, car.pos.y + rearHeight - 0.35, car.pos.z - fz * 30);
+  // the door mirrors see the car's own flank, as real ones do
+  for (const side of ['left', 'right']) {
+    const m = mirrors[side], k = side === 'left' ? 1 : -1, half = (car.model.width || 1.75) / 2;
+    const px = car.pos.x + rx * k * (half + 0.12) + fx * 0.55, pz = car.pos.z + rz * k * (half + 0.12) + fz * 0.55;
+    const height = car.model.height * 0.7;
+    m.cam.position.set(px, car.pos.y + height, pz);
+    m.cam.lookAt(px - fx * 30 + rx * k * 6.3, car.pos.y + height - 0.25, pz - fz * 30 + rz * k * 6.3);
+  }
+}
+/** render mirror m's camera into its target (the interior mirror leaves the car out) */
+function renderMirror(m, hideCar) {
+  const prevAutoClear = renderer.autoClear;
+  const root = car.model.root;
+  const wasVisible = root.visible;
+  renderer.autoClear = true;
+  renderer.setRenderTarget(m.rt);
+  if (hideCar) root.visible = false;
+  renderer.render(world.scene, m.cam);
+  root.visible = wasVisible;
+  renderer.setRenderTarget(null);
+  renderer.autoClear = prevAutoClear;
+}
+/** Draw the same reflection as the cabin glass, flipped inside the HUD frame. */
+function drawMirror(m, el) {
   if (!el || el.classList.contains('hidden')) return;
   const cr = canvas.getBoundingClientRect();
   const r = el.getBoundingClientRect();
@@ -112,16 +143,8 @@ function drawMirror(m, el, hideCar) {
   const h = Math.max(1, Math.round((r.height - 4) * sy));
   const y = _rSize.y - yTop - h;
   if (x + w <= 0 || x >= _rSize.x || y + h <= 0 || y >= _rSize.y) return;
-  const aspect = w / h;
-  if (Math.abs(m.cam.aspect - aspect) > 0.01) { m.cam.aspect = aspect; m.cam.updateProjectionMatrix(); }
   const prevAutoClear = renderer.autoClear;
   renderer.autoClear = true;
-  renderer.setScissorTest(false);
-  renderer.setRenderTarget(m.rt);
-  if (hideCar) car.model.root.visible = false;
-  renderer.render(world.scene, m.cam);
-  car.model.root.visible = true;
-  renderer.setRenderTarget(null);
   renderer.setScissorTest(true);
   renderer.setScissor(x, y, w, h);
   renderer.setViewport(x, y, w, h);
@@ -141,26 +164,37 @@ const draw = () => {
   }
   if (!renderer.domElement.width || !renderer.domElement.height) return; // minimised / zero-size window
   updateCulling(camera.position);
-  pipeline.render(world.scene);
-  if (car?.drive && mode === 'car') {
-    // forward, and (cos h, -sin h): measured on screen, that is the car's left as you see it from behind
-    const fx = Math.sin(car.heading), fz = Math.cos(car.heading), rx = Math.cos(car.heading), rz = -Math.sin(car.heading);
-    const auto = renderer.shadowMap.autoUpdate;
+  // from the driver's seat, the cabin stands in for the car's body (only while the camera is really there:
+  // the menu and the cutscenes have their own)
+  const cabin = inCabin(), live = !!car && mode === 'car' && !hud.el.classList.contains('hidden');
+  const auto = renderer.shadowMap.autoUpdate;
+  if (live) {
     renderer.shadowMap.autoUpdate = false;
-    const mi = mirrors.inside;
-    mi.cam.position.set(car.pos.x + fx * 0.2, car.pos.y + 1.25, car.pos.z + fz * 0.2);
-    mi.cam.lookAt(car.pos.x - fx * 30, car.pos.y + 0.9, car.pos.z - fz * 30);
-    drawMirror(mi, hud.mirrorEl, true);
-    // the door mirrors see the car's own flank, as real ones do
-    if (doorsFit()) for (const side of ['left', 'right']) {
-      if (!(doors[side] > 0)) continue;
-      const m = mirrors[side], k = side === 'left' ? 1 : -1, half = (car.model.width || 1.75) / 2;
-      const px = car.pos.x + rx * k * (half + 0.12) + fx * 0.55, pz = car.pos.z + rz * k * (half + 0.12) + fz * 0.55;
-      m.cam.position.set(px, car.pos.y + 1.0, pz);
-      m.cam.lookAt(px - fx * 30 + rx * k * 3.2, car.pos.y + 0.75, pz - fz * 30 + rz * k * 3.2);
-      drawMirror(m, side === 'left' ? hud.doorL : hud.doorR, false);
+    aimMirrors();
+    renderMirror(mirrors.inside, true);
+    // Prime both views on entry, then alternate the side renders to limit the extra render cost.
+    if (mirrorCar !== car) {
+      renderMirror(mirrors.left, false);
+      renderMirror(mirrors.right, false);
+    } else {
+      renderMirror(mirrors[nextDoor], false);
+      nextDoor = nextDoor === 'left' ? 'right' : 'left';
     }
+    mirrorViews.flash = drive.mirrorFlash > 0;
     renderer.shadowMap.autoUpdate = auto;
+  }
+  mirrorCar = live ? car : null;
+  const outOfSeat = cabin ? driverSeat.show(car, live ? mirrorViews : null) : null;
+  camera.updateMatrixWorld();
+  const needsFrame = side => live && (!cabin || !driverSeat.inView(side, camera));
+  hud.mirror(needsFrame('inside'), mirrorViews.flash);
+  hud.doorMirrors(needsFrame('left'), needsFrame('right'), mirrorViews.flash);
+  pipeline.render(world.scene);
+  outOfSeat?.();
+  if (live) {
+    drawMirror(mirrors.inside, hud.mirrorEl);
+    drawMirror(mirrors.left, hud.doorL);
+    drawMirror(mirrors.right, hud.doorR);
   }
 };
 
@@ -229,7 +263,29 @@ const player = { mesh: null, pos: new THREE.Vector3(), heading: 0, speed: 0 };
 let world = null;
 let mode = 'menu'; // menu | foot | car | cutscene
 let car = null;
-let camMode = 0;
+let camMode = state.cam;
+const CAM_VIEWS = ['Chase', 'Wide', 'Bonnet', "Driver’s seat"];
+const cameraPicker = $('camera-view');
+const cameraControl = $('camera-control');
+CAM_VIEWS.forEach((name, index) => cameraPicker.add(new Option(name, String(index))));
+cameraPicker.value = String(camMode);
+cameraPicker.addEventListener('change', () => {
+  setCamera(Number(cameraPicker.value));
+  cameraPicker.blur();
+});
+const SEAT = 3;
+const driverSeat = new DriverSeat();
+let seated = false; // the camera was last placed in the driver's seat
+const inCabin = () => seated && !!car && camera.position.distanceToSquared(desired) < 0.5;
+const glance = { yaw: 0, code: null, back: false, at: 0 }; // looking round with F / G: where the head is (+ = left), the key, and whether it was tapped twice (over the shoulder)
+function setCamera(m) {
+  camMode = state.cam = ((m % CAM_VIEWS.length) + CAM_VIEWS.length) % CAM_VIEWS.length;
+  cameraPicker.value = String(camMode);
+  save();
+  // Cut cleanly between mounted views. Interpolating through the roof hides the road.
+  if (car && mode === 'car' && !eyeShot) snapCamera();
+
+}
 let camShake = 0, crashCooldown = 0; // a jolt + a short mute so one bump doesn't spam the crash sound
 let cutscene = null;
 let controlsOpen = false; // the H card: the world waits while it's open
@@ -253,6 +309,7 @@ function togglePause() {
   gamePaused = !gamePaused;
   if (gamePaused) keys.clear();
   document.getElementById('pausescreen')?.classList.toggle('hidden', !gamePaused);
+  if (gamePaused) $('pause-resume').focus({ preventScroll: true });
 }
 document.getElementById('pause-resume')?.addEventListener('click', () => togglePause());
 document.getElementById('pause-menu')?.addEventListener('click', () => {
@@ -288,7 +345,7 @@ function renderFaults() {
   const n = { minor: all.filter((f) => f.sev === 'minor').length, serious: all.filter((f) => f.sev !== 'minor').length };
   const tabs = [['minor', `Driving faults · ${n.minor}`], ['serious', `Serious · ${n.serious}`], ['all', `All · ${all.length}`]];
   document.getElementById('faults-tabs').innerHTML = tabs.map(([k, label]) =>
-    `<button type="button" role="tab" data-kind="${k}" aria-selected="${k === faultsKind}">${label}</button>`).join('');
+    `<button type="button" data-kind="${k}" aria-pressed="${k === faultsKind}" aria-controls="faults-body">${label}</button>`).join('');
   // one card per kind of fault (newest first), with how many times and when the last one was
   const groups = new Map();
   for (const f of all.filter(want)) {
@@ -327,6 +384,7 @@ function openFaults(kind) {
   keys.clear();
   renderFaults();
   faultsEl.classList.remove('hidden');
+  $('faults-close').focus({ preventScroll: true });
 }
 function closeFaults() {
   if (!faultsOpen) return;
@@ -339,7 +397,11 @@ document.getElementById('faults-close').addEventListener('click', (e) => { e.cur
 faultsEl.addEventListener('click', (e) => {
   if (e.target === faultsEl) { closeFaults(); return; }
   const t = e.target.closest('[data-kind]');
-  if (t) { faultsKind = t.dataset.kind; renderFaults(); }
+  if (t) {
+    faultsKind = t.dataset.kind;
+    renderFaults();
+    faultsEl.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+  }
 });
 hud.onGoals = () => openMenu('profile');
 const muteBtn = $('mute-btn');
@@ -421,15 +483,21 @@ window.addEventListener('keydown', (e) => {
     else if (e.code === 'Tab') trapModalTab(e, launcher.el);
     return; // let text fields, selects and tabs handle their native keys
   }
-  if (e.target?.tagName === 'INPUT') return;
+  if (e.target === cameraPicker || e.target?.tagName === 'INPUT') return;
   if (lessonStarting && mode !== 'quiz') return;
   if (e.code === 'Tab') {
+    if (mode === 'quiz' && trapModalTab(e, $('quiz'))) return;
     if (mode === 'result' && trapModalTab(e, $('result'))) return;
     if (controlsOpen && trapModalTab(e, $('controls'))) return;
     if (faultsOpen && trapModalTab(e, $('faultsscreen'))) return;
     if (gamePaused && trapModalTab(e, $('pausescreen'))) return;
   }
-  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  if (e.target.closest?.('button, a, summary')) {
+    if (e.code === 'Enter' && e.repeat) e.preventDefault();
+    if (e.code === 'Space' || e.code === 'Enter') return;
+  }
+  if ((mode === 'foot' || mode === 'car') && !faultsOpen && !controlsOpen && !gamePaused
+      && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (e.code === 'Tab' && !faultsOpen && !controlsOpen && !gamePaused && (mode === 'foot' || mode === 'car')) {
     e.preventDefault();
     if (!e.repeat) openMenu();
@@ -468,8 +536,12 @@ window.addEventListener('keydown', (e) => {
   }
   if (mode === 'car' && e.code === 'KeyQ') { drive.mirrorPressed = true; drive.mirrorFlash = 0.6; }
   if (e.code === 'KeyV' && mode === 'car') {
-    camMode = (camMode + 1) % 3; // (C is the clutch)
-    hud.toast(['Chase view', 'Wide view', 'Bonnet view'][camMode], 1200);
+    setCamera(camMode + 1); // (C is the clutch)
+  }
+  if (mode === 'car' && (e.code === 'KeyF' || e.code === 'KeyG')) {
+    const now = performance.now();
+    glance.back = glance.code === e.code && now - glance.at < 350;
+    glance.code = e.code; glance.at = now;
   }
   if (e.code === 'KeyM') toggleSound();
   // Mental-model nudge: many first-time PC players instinctively press W / S expecting WASD driving
@@ -504,6 +576,7 @@ function readInput() {
   const out = {
     // the pedals as they sit in the footwell, left to right: C clutch, B brake, A accelerator (the up and
     // down arrows are the accelerator and brake too); the left and right arrows steer, and walk you on foot
+    keyboard: true,
     up: down('KeyA', 'ArrowUp'),
     down: down('KeyB', 'ArrowDown'),
     steer: (down('ArrowRight') ? 1 : 0) - (down('ArrowLeft') ? 1 : 0),
@@ -665,10 +738,8 @@ function startFreeDrive(carPick = 'foot') {
       player.mesh.visible = false;
       snapCamera();
       freeExam.reset();
-      const boxTip = state.uk.trans === 'auto'
-        ? 'I engine, D drive, A/↑ gas, B/↓ brake, arrows to steer, Space handbrake.'
-        : 'I engine, C/Shift clutch, 1–5 gears, A/↑ gas, B/↓ brake, Space handbrake.';
-      hud.toast(`Free drive from home · ${chosen.name} (${state.uk.trans === 'manual' ? 'manual' : 'automatic'}). ${boxTip} E steps out to swap cars.`, 6500);
+      // The contextual hint already shows the next key to press.
+      hud.toast(`${chosen.name} · ${state.uk.trans === 'manual' ? 'Manual' : 'Automatic'}`, 2400);
       return;
     }
   }
@@ -693,10 +764,7 @@ async function runFromLauncher(fn) {
 const launcher = new Launcher({
   inLesson: () => Boolean(lesson),
   getCamera: () => camMode,
-  setCamera: (m) => {
-    camMode = ((m % 3) + 3) % 3;
-    hud.toast(['Chase view', 'Wide view', 'Bonnet view'][camMode], 1200);
-  },
+  setCamera,
   isMuted: () => !!audio.muted,
   toggleSound: () => toggleSound(),
   isDockVisible: () => !hud.dockCollapsed,
@@ -763,11 +831,18 @@ function closeResult() {
   $('result').classList.add('hidden');
   mode = prevMode;
 }
+function openResult() {
+  const result = $('result');
+  result.dataset.theme = state.theme === 'dark' ? 'dark' : 'light';
+  result.classList.remove('hidden');
+  result.querySelector('.modal').scrollTop = 0;
+  $('res-name').focus({ preventScroll: true });
+}
 let lastResultSummary = '';
 function setResultExtras(summaryText) {
   lastResultSummary = summaryText;
-  const copyBtn = $('res-copy');
-  if (copyBtn) copyBtn.textContent = 'Copy result';
+  $('res-status').classList.add('hidden');
+  $('res-status').textContent = '';
   const sup = $('res-support');
   if (sup) {
     sup.innerHTML = `${esc(SITE.debriefPrefix)} <a href="${esc(SITE.supportUrl)}" target="_blank" rel="noopener noreferrer">${esc(SITE.supportLabel)} &rarr;</a>`;
@@ -795,8 +870,7 @@ function showDriveResult(r, title = 'Drive report') {
   prevMode = 'foot';
   mode = 'result';
   audio.sfx(r.passed ? 'medal' : 'spend');
-  $('result').dataset.theme = state.theme === 'dark' ? 'dark' : 'light';
-  $('result').classList.remove('hidden');
+  openResult();
 }
 $('res-ok').onclick = closeResult;
 $('res-menu').onclick = () => {
@@ -826,13 +900,13 @@ function showNext(step) {
 }
 $('res-copy').onclick = async () => {
   if (!lastResultSummary) return;
-  const btn = $('res-copy');
+  const status = $('res-status');
+  status.classList.remove('hidden');
   try {
     await navigator.clipboard.writeText(lastResultSummary);
-    btn.textContent = 'Copied!';
-    setTimeout(() => { btn.textContent = 'Copy result'; }, 2200);
+    status.textContent = 'Result copied.';
   } catch {
-    hud.toast('Could not copy automatically — select the sheet text instead', 2600);
+    status.textContent = 'Could not copy. You can select the report text or save it as a PDF.';
   }
 };
 $('res-print').onclick = () => window.print();
@@ -1191,7 +1265,7 @@ function plateSeen(mesh) {
 let quizCancel = null;
 let quizOpenedAt = 0; // a number key pressed as a question appears is a gear change, not an answer (keydown below)
 // reveal: shows green/red feedback before closing (everywhere except the real test, where the examiner stays silent)
-// autoAdvance: if false (Road Signs drill), waits for a click after a wrong pick instead of auto-skipping on a timer
+// Practice questions with autoAdvance disabled wait for the learner to read the feedback.
 function quiz({ title, q, a, plate = false, img = null, cancelable = false, reveal = false, autoAdvance = true, keepMode = false }) {
   return new Promise((resolve) => {
     // (the held keys are left alone, here and when the card closes: keyup and blur keep the set honest, and a brake held
@@ -1222,7 +1296,11 @@ function quiz({ title, q, a, plate = false, img = null, cancelable = false, reve
     const box = $('quiz-a');
     box.innerHTML = '';
     box.classList.remove('reveal');
-    box.parentElement.querySelector('.quiz-note')?.remove();
+    const feedback = $('quiz-feedback');
+    const message = $('quiz-message');
+    const next = $('quiz-next');
+    feedback.classList.add('hidden');
+    message.textContent = '';
     let shown = false, revealTimer = null, closed = false, pickedOk = false;
     for (const i of order) {
       const b = document.createElement('button');
@@ -1230,42 +1308,36 @@ function quiz({ title, q, a, plate = false, img = null, cancelable = false, reve
       if (plate) b.className = 'plate';
       if (i === 0) b.dataset.right = '1';
       b.onclick = () => {
-        b.blur();
-        if (shown) { done(pickedOk); return; } // the answer is up: any click carries on
+        if (shown) return;
         if (!reveal) { done(i === 0); return; }
         shown = true;
         pickedOk = i === 0;
         box.classList.add('reveal');
-        if (pickedOk) {
-          audio.sfx('cp');
-          b.classList.add('right');
-          const note = document.createElement('p');
-          note.className = 'quiz-note ok';
-          note.textContent = 'Correct!';
-          box.after(note);
-          revealTimer = setTimeout(() => done(true), 650);
-        } else {
-          audio.sfx('spend');
-          b.classList.add('wrong');
-          box.querySelector('[data-right]').classList.add('right');
-          const note = document.createElement('p');
-          note.className = 'quiz-note';
-          note.textContent = 'Not quite — the right answer is in green. Click any button to continue.';
-          box.after(note);
-          if (autoAdvance) revealTimer = setTimeout(() => done(false), 7000);
-        }
+        audio.sfx(pickedOk ? 'cp' : 'spend');
+        b.classList.toggle('wrong', !pickedOk);
+        box.querySelector('[data-right]').classList.add('right');
+        for (const answer of box.children) answer.disabled = true;
+        message.classList.toggle('ok', pickedOk);
+        feedback.classList.remove('hidden');
+        message.textContent = pickedOk ? 'Correct.' : `Correct answer: ${a[0]}`;
+        next.onclick = () => done(pickedOk);
+        next.focus();
+        if (autoAdvance) revealTimer = setTimeout(() => done(pickedOk), pickedOk ? 1000 : 7000);
       };
       box.appendChild(b);
     }
     const back = mode;
     mode = 'quiz';
     $('quiz').classList.remove('hidden');
+    $('quiz-q').focus({ preventScroll: true });
+    box.closest('.modal').scrollTop = 0;
     quizCancel = cancelable ? () => done(null) : null;
     function done(ok) {
       clearTimeout(revealTimer);
       if (closed) return; // the reveal's timer and a click can both arrive
       closed = true;
       quizCancel = null;
+      next.onclick = null;
       if (closeBtn) closeBtn.onclick = null;
       if (!keepMode) {
         $('quiz').classList.add('hidden');
@@ -1444,8 +1516,7 @@ const lessonHooks = {
     mode = 'result';
     if (car) car.park();
     audio.sfx(r.passed ? 'medal' : 'spend');
-    $('result').dataset.theme = state.theme === 'dark' ? 'dark' : 'light';
-    $('result').classList.remove('hidden');
+    openResult();
     return run;
   },
 };
@@ -1455,7 +1526,7 @@ const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const tally = (n) => (n ? '<span class="tally">' + '<s>||||</s> '.repeat(Math.floor(n / 5)) + '|'.repeat(n % 5) + '</span>' : '');
 function sheetHtml(r) {
   if (!r.sheet || !r.mock) { // lessons: the faults and the lesson's tasks; tests get the whole DL25
-    const lines = r.lines.length ? r.lines.map((l) => `<div class="${l.sev}">${l.sev === 'minor' ? 'Driving fault' : l.sev === 'serious' ? 'Serious' : 'Dangerous'} · ${esc(l.cat)}${l.n > 1 ? ` ×${l.n}` : ''}</div>`).join('') : '<div>No faults at all. Textbook.</div>';
+    const lines = r.lines.length ? r.lines.map((l) => `<div class="${l.sev}">${l.sev === 'minor' ? 'Driving fault' : l.sev === 'serious' ? 'Serious' : 'Dangerous'} · ${esc(l.cat)}${l.n > 1 ? ` ×${l.n}` : ''}</div>`).join('') : '';
     const tasks = r.tasks ? `<div class="tasks">${Object.entries(r.tasks).map(([k, v]) => `<span class="${v ? 'done' : ''}">${v ? '✓' : '·'} ${{ up4: 'Up to fourth', down: 'Changed down for a junction', block: 'Block change', start: 'Started the engine', bite: 'Found the bite', biteDown: 'Clutch down at the bite', stall: 'Stalled on purpose', recover: 'Recovered the stall', astart: 'Started the engine', select: 'Selected D', creep: 'Creep control', handbrake: 'Handbrake at stop', reverse: 'Reversed in R', select2: 'Back into D', secureP: 'Parked: handbrake and P' }[k] || k}</span>`).join('')}</div>` : '';
     // the instructor's debrief by skill (coach.js): how many, how many cleanly, and each step
     const k = r.skill;
@@ -1465,7 +1536,7 @@ function sheetHtml(r) {
         ${k.issues.length ? `<div class="skill-issues">${k.issues.map((t) => `<div>${esc(t)}</div>`).join('')}</div>` : ''}</div>` : '';
     const parkLog = r.parkLog?.length ? `<div class="skill"><h4>Parallel park accuracy</h4>
         <div class="skill-steps">${r.parkLog.map((p) => `<div class="${p.ok ? 'ok' : 'miss'}"><span>${p.rep ? `#${p.rep} ` : ''}${esc(p.street)} (${p.len.toFixed(1)} m${p.tight ? ' tight' : ''})</span><b>${p.ok ? '✓' : '✗'} ${p.offCm} cm · ${p.deg}°</b></div>`).join('')}</div></div>` : '';
-    return `${parkLog}${skill}<div class="faults">${lines}</div>${tasks}${checklistHtml(r.checks)}`;
+    return `${parkLog}${skill}${lines ? `<div class="faults">${lines}</div>` : ''}${tasks}${checklistHtml(r.checks, r.mock)}`;
   }
   const S = r.sheet, B = r.brief || { improve: [] };
   const rows = S.rows.map((R) => `<tr class="${R.d || R.s || R.x ? 'hit' : ''}"><td>${esc(R.label)}${Object.keys(R.subs).length ? `<small>${Object.entries(R.subs).map(([k, n]) => `${k}${n > 1 ? ' ×' + n : ''}`).join(' · ')}</small>` : ''}</td><td>${tally(R.d)}</td><td class="s">${R.s ? (R.habitual ? 'S*' : 'S'.repeat(R.s)) : ''}</td><td class="x">${R.x ? 'D'.repeat(R.x) : ''}</td></tr>`).join('');
@@ -1485,11 +1556,12 @@ function sheetHtml(r) {
     </div>`;
 }
 /** every instruction the examiner gave, in order: ✓ carried out cleanly, ✗ with the first fault marked on it */
-function checklistHtml(checks) {
+function checklistHtml(checks, isTest = true) {
   if (!checks?.length) return '';
   const ok = checks.filter((c) => c.st === 'ok').length;
   const mark = { ok: '✓', bad: '✗', cut: '·', now: '·' };
-  return `<h4>The examiner's instructions · ${ok} of ${checks.length} done cleanly</h4><ol class="checks">${checks.map((c) => `<li class="${c.st}${c.sev ? ' ' + c.sev : ''}"><i>${mark[c.st] || '·'}</i><span>${esc(c.text)}${c.st === 'bad' && c.why ? `<em>${esc(c.why)}</em>` : c.st === 'cut' ? '<em>the test ended here</em>' : ''}</span></li>`).join('')}</ol>`;
+  const heading = isTest ? 'Examiner instructions' : 'Lesson tasks';
+  return `<h4>${heading} · ${ok} of ${checks.length} completed cleanly</h4><ol class="checks">${checks.map((c) => `<li class="${c.st}${c.sev ? ' ' + c.sev : ''}"><i>${mark[c.st] || '·'}</i><span>${esc(c.text)}${c.st === 'bad' && c.why ? `<em>${esc(c.why)}</em>` : c.st === 'cut' ? '<em>Unfinished when the drive ended</em>' : ''}</span></li>`).join('')}</ol>`;
 }
 /** the route with a dot where each fault happened (amber driving, red serious, purple dangerous) */
 function drawResultMap(map) {
@@ -1746,8 +1818,7 @@ async function setUpLesson(id) {
       setResultExtras(`${SITE.name} · ${def.real ? 'Driving test' : 'Mock test'}\nNOT PASSED · the eyesight check (reading a number plate from 20 metres)`); // (Copy result kept the last drive's text)
       $('result').querySelector('.modal').classList.remove('sheet');
       mode = 'result';
-      $('result').dataset.theme = state.theme === 'dark' ? 'dark' : 'light';
-      $('result').classList.remove('hidden');
+      openResult();
       return;
     }
     const tm = TELL_ME[Math.floor(Math.random() * TELL_ME.length)];
@@ -1792,9 +1863,10 @@ async function setUpLesson(id) {
     await warmTiles(st.x, st.z, autoQuiz ? 0 : 1500);
     lesson.waiting = false;
     if (!autoQuiz) { hud.show(true); await fade(0); }
-    const centreName = def.generated?.centreName || districtName(centre, 'Driving City');
-    const heading = def.mock ? `${centreName} driving test centre` : def.title;
-    hud.toast(`${heading} · ${car.trans === 'manual' ? 'manual' : 'automatic'}. Z and X are the indicators, Q checks your mirrors.`, 4000);
+    if (def.mock) {
+      const centreName = def.generated?.centreName || districtName(centre, 'Driving City');
+      hud.toast(`${centreName} driving test centre · ${car.trans}`, 4000);
+    }
   }
   // a first lesson starts with the cockpit drill, and some with the picture that goes with them
   // (the gear stick for the gears lesson, the clutch and gas see-saw for the clutch one)
@@ -1859,37 +1931,51 @@ function updateSoundscape() {
 }
 
 // ---------- camera ----------
-let camYaw = 0;
+let camYaw = 0, followSpeed = 0, followPitch = 0;
+const forward = new THREE.Vector3();
+const damp = (rate, dt) => 1 - Math.exp(-rate * dt);
 // The eyesight check's fixed shot. Without it camRig pulls the camera back to the over-the-shoulder
 // walking rig every frame, and the car you are being asked to read is not even on screen.
 let eyeShot = null;
 const desired = new THREE.Vector3();
 const look = new THREE.Vector3();
 const camLook = new THREE.Vector3();
+const seatQuat = new THREE.Quaternion();
 
 function camRig() {
   if (eyeShot) { desired.copy(eyeShot.pos); look.copy(eyeShot.look); return { fov: eyeShot.fov, snap: true }; }
   // key off `car`, not `mode`: the jet picker can open while you're still in the car
   const target = car ? car.pos : player.pos;
-  const f = new THREE.Vector3(Math.sin(camYaw), 0, Math.cos(camYaw));
+  const aim = camYaw + (car ? glance.yaw : 0); // (+ = to the left, as headings go)
+  const f = forward.set(Math.sin(aim), 0, Math.cos(aim));
   if (car) {
     const m = car.model;
-    const v = Math.abs(car.vF);
-    if (camMode === 2) {
-      // clean bonnet view forward of the windscreen cowl, pitching with hills
-      const hf = new THREE.Vector3(Math.sin(car.heading), 0, Math.cos(car.heading));
-      const bonnetY = Math.max(1.02, m.height * 0.74);
-      const grade = car.grade || 0;
-      desired.copy(target).addScaledVector(hf, m.length * 0.24).setY(target.y + bonnetY);
-      look.copy(target).addScaledVector(hf, 32).setY(target.y + bonnetY - 0.16 + grade * 32);
-      return { fov: 72 + Math.min(14, v * 0.12), snap: true };
+    if (camMode === SEAT) {
+      seatPose(m, glance.yaw, desired, seatQuat);
+      look.set(0, 0, -1).applyQuaternion(seatQuat).add(desired);
+      return { fov: seatFov(camera.aspect), snap: true, quat: seatQuat };
     }
+    if (camMode === 2) {
+      // Mount on the sprung car frame. Raw grade samples made the horizon jump at seams.
+      desired.set(0, Math.max(1.12, m.height * 0.8), m.length * 0.27)
+        .applyQuaternion(m.root.quaternion).add(target);
+      look.set(Math.sin(glance.yaw), -0.065, Math.cos(glance.yaw))
+        .applyQuaternion(m.root.quaternion).add(desired);
+      return { fov: 66, snap: true };
+    }
+    // Orbit around the car itself. Damping world-space positions changes the distance under
+    // acceleration, and used to pull the camera into the car when reversing.
     const far = camMode === 1;
-    const dist = (far ? m.length * 2.6 + 5 : m.length * 1.0 + 2.3) + v * 0.012;
-    const height = far ? m.height + 3.4 : m.height + 1.05;
-    desired.copy(target).addScaledVector(f, -dist).setY(target.y + height); // the car's y: hills
-    look.copy(target).addScaledVector(f, 4).setY(target.y + m.height * 0.6);
-    return { fov: 58 + Math.min(12, v * 0.12) };
+    const speed = Math.min(1, followSpeed / 32);
+    // Frame from the rear bumper, so changing car length keeps the same usable road view.
+    const dist = m.length * 0.5 + (far ? 8.6 : 5.2) + speed * 0.65;
+    const height = m.height + (far ? 5.3 : 1.6);
+    const slope = followPitch * Math.cos(aim - car.heading);
+    desired.copy(target).addScaledVector(f, -dist).setY(target.y + height - slope * dist);
+    // Leave the centre of the picture for the road. Wide looks down into junctions.
+    const ahead = (far ? 2.4 : 3.3) + speed * 0.7;
+    look.copy(target).addScaledVector(f, ahead).setY(target.y + m.height * 0.58 + slope * ahead);
+    return { fov: (far ? 60 : 57) + 3 * speed, snap: true };
   }
   if (world.cameraRig) {
     const r = world.cameraRig;
@@ -1909,34 +1995,56 @@ function camRig() {
   return { fov: 58 };
 }
 
+/** after camRig: the driver's head turns with the car, hills and all, and the cabin is close enough to need a nearer clipping plane */
+function sit(r) {
+  seated = !!r.quat;
+  const view = eyeShot || !car ? 'foot' : ['chase', 'wide', 'bonnet', 'seat'][camMode];
+  if (hud.el.dataset.view !== view) {
+    hud.el.dataset.view = view;
+    cameraControl.classList.toggle('hidden', view === 'foot');
+  }
+  if (r.quat) camera.quaternion.copy(r.quat); else camera.lookAt(camLook);
+  const near = Math.min(world.near ?? 0.3, seated ? 0.2 : Infinity);
+  if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); }
+}
 function snapCamera() {
   camYaw = car ? car.heading : player.heading;
+  followSpeed = Math.abs(car?.vF || 0);
+  followPitch = 0;
+  camShake = 0;
+  glance.yaw = 0;
   const r = camRig();
   camera.position.copy(desired);
   camLook.copy(look);
   camera.fov = r.fov;
   camera.updateProjectionMatrix();
-  camera.lookAt(camLook);
+  sit(r);
 }
 
 function updateCamera(dt) {
+  const side = mode === 'car' ? (down('KeyF') ? 'left' : '') || (down('KeyG') ? 'right' : '') : '';
+  const turnTo = !side ? 0 : (side === 'left' ? 1 : -1) * (glance.back && glance.code === (side === 'left' ? 'KeyF' : 'KeyG') ? LOOK_BACK[side] : LOOK_SIDE);
+  glance.yaw += (turnTo - glance.yaw) * (1 - Math.exp(-dt * 11));
   const heading = car ? car.heading : player.heading;
   let diff = heading - camYaw;
   diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-  camYaw += diff * Math.min(1, dt * (car ? 3.2 : 5));
+  camYaw += diff * damp(car ? 8 : 5, dt);
+  if (car) {
+    followSpeed += (Math.abs(car.vF) - followSpeed) * damp(3, dt);
+    const grade = THREE.MathUtils.clamp(car.grade || 0, -0.22, 0.22);
+    followPitch += (grade - followPitch) * damp(5, dt);
+  }
   const r = camRig();
   if (r.snap) { camera.position.copy(desired); camLook.copy(look); }
   else { camera.position.lerp(desired, 1 - Math.exp(-dt * 9)); camLook.lerp(look, 1 - Math.exp(-dt * 14)); }
   if (camShake > 0.002) {
-    const a = camShake * 0.28;
-    camera.position.x += (Math.random() - 0.5) * a;
-    camera.position.y += (Math.random() - 0.5) * a;
-    camera.position.z += (Math.random() - 0.5) * a;
-    camShake *= Math.exp(-dt * 7);
+    // A short settling motion instead of random per-frame displacement.
+    if (!r.quat && !eyeShot) camera.position.y += 0.065 * camShake * Math.sin(30 * crashCooldown);
+    camShake *= Math.exp(-dt * 9);
   }
-  camera.fov += (r.fov - camera.fov) * Math.min(1, dt * 3);
+  camera.fov += (r.fov - camera.fov) * damp(r.quat || seated ? 20 : 5, dt);
   camera.updateProjectionMatrix();
-  camera.lookAt(camLook);
+  sit(r);
 }
 
 // ---------- on foot ----------
@@ -2046,7 +2154,7 @@ function step(dt) {
     if (mode === 'car') {
       if (import.meta.env.DEV && lesson && window.__game?.autoDrive) {
         const o = carefulDriver(lesson, car, autoState, window.__game.badDriver);
-        Object.assign(input, o.input);
+        Object.assign(input, o.input, { keyboard: false });
         drive.indicator = o.indicator;
         if (o.mirror) drive.mirrorPressed = true;
       }
@@ -2102,15 +2210,7 @@ function step(dt) {
     hud.update({ world, x: p.x, z: p.z, car, prompt: currentPrompt(), mode: hudMode, gas: input.up, trans: state.uk.trans, mirror: mirrorThisFrame });
     mirrorThisFrame = false;
     hud.minimap(world, p.x, p.z, car ? car.heading : player.heading, world.cars.filter((c) => c !== car), [], lesson?.path());
-    const inLearner = mode === 'car' && !!car?.drive; // the rear-view mirror is the learner car's
     hud.limit(world.units === 'mph' ? world.speedLimitAt(p.x, p.z) : null, world.units === 'mph' && world.nslAt?.(p.x, p.z));
-    hud.mirror(inLearner, drive.mirrorFlash > 0);
-    // door mirrors: the side you signal, both on a mirror check (Q) or in reverse; they linger a moment after
-    for (const side of ['left', 'right']) {
-      const want = inLearner && (drive.indicator === side || drive.mirrorFlash > 0 || car.vF < -0.3);
-      doors[side] = want ? 1.5 : Math.max(0, doors[side] - dt);
-    }
-    hud.doorMirrors(inLearner && doorsFit() && doors.left > 0, inLearner && doorsFit() && doors.right > 0, drive.mirrorFlash > 0);
     drive.mirrorFlash -= dt;
     const place = world.place(p.x, p.z);
     if (place !== lastPlace) { lastPlace = place; P.emit('place', place); }

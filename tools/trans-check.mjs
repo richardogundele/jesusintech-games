@@ -145,5 +145,43 @@ for (const clutch of [false, true]) {
   run(c, 1, { down: true });
   check('arcade car: no gearbox, S reverses as before', !c.drive && c.vF < -1 && c.trans === 'auto' && c.gear === 'D', `${(c.vF * MPH).toFixed(1)} mph`);
 }
+// Same keyboard manoeuvre on a slow laptop and a high-refresh display.
+{
+  const headings = [30, 60, 120].map(hz => {
+    const c = make('auto');
+    setSpeed(c, 13.4);
+    const hold = (seconds, steer) => {
+      for (let i = 0; i < Math.round(seconds * hz); i++) c.update(1 / hz, { keyboard: true, steer }, world);
+    };
+    hold(0.3, 1);
+    const peak = c.steer;
+    hold(0.4, 0);
+    check(`steering: recentres at ${hz} Hz`, peak > 0 && c.steer < peak * 0.07);
+    return -c.heading * 180 / Math.PI;
+  });
+  check('steering: consistent turn across frame rates', Math.min(...headings) > 1 &&
+    Math.max(...headings) - Math.min(...headings) < 0.15, headings.map(h => h.toFixed(2)).join(' / ') + ' degrees');
+  const c = make('auto');
+  setSpeed(c, 2);
+  run(c, 0.4, { keyboard: true, steer: 1 });
+  check('steering: low-speed lock builds quickly', c.steer > c.spec.steer * 0.5);
+  run(c, 0.1, { keyboard: true, steer: -1 });
+  check('steering: opposite input reverses the wheel within 100 ms', c.steer < 0);
+}
+{
+  for (const trans of ['manual', 'auto']) {
+    const c = make(trans);
+    if (trans === 'auto') run(c, dt, { shift: 'D' });
+    setSpeed(c, 2);
+    run(c, 0.1, { keyboard: true, down: true });
+    check(trans + ': gentle brake tap at parking speed', c.vF > 1.15 && c.vF < 1.7, c.vF.toFixed(2) + ' m/s');
+    run(c, 0.5, { keyboard: true, down: true });
+    check(trans + ': held brake stops without reversing', c.vF === 0);
+    run(c, 0.2, { keyboard: true, up: true });
+    setSpeed(c, 15);
+    run(c, 0.1, { keyboard: true, up: true, down: true });
+    check(trans + ': brake overrides gas at speed', c.vF <= 14.1 && c.drive.throttle === 0);
+  }
+}
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks ok');
 process.exit(failed ? 1 : 0);

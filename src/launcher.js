@@ -102,6 +102,14 @@ export class Launcher {
         e.target.closest('.plate-row').querySelector('button').click();
       }
     });
+    this.body.addEventListener('input', e => {
+      if (e.target.id === 'plate-in') {
+        e.target.removeAttribute('aria-invalid');
+        e.target.removeAttribute('aria-errormessage');
+        $('plate-error').classList.add('hidden');
+      }
+      if (e.target.matches('#name-in, #plate-in')) $(e.target.id.replace('-in', '-feedback')).textContent = '';
+    });
     this.inGame = false;
     this.mockStyle = 'any';
     this.freeCar = 'learner';
@@ -145,6 +153,9 @@ export class Launcher {
           const error = this.body.querySelector('.plate-error');
           error.textContent = message;
           error.classList.remove('hidden');
+          $('plate-in').setAttribute('aria-invalid', 'true');
+          $('plate-in').setAttribute('aria-errormessage', error.id);
+          $('plate-feedback').textContent = '';
           $('plate-in').focus();
           return;
         }
@@ -152,6 +163,7 @@ export class Launcher {
         for (const input of drafts) $(input.id).value = input.value;
         this.body.scrollTop = scroll;
         this.body.querySelector(`[data-act="${act}"]${id ? `[data-id="${id}"]` : ''}`)?.focus({ preventScroll: true });
+        if (act === 'name' || act === 'plate') $(act + '-feedback').textContent = act === 'name' ? 'Name saved.' : 'Number plate saved.';
         return;
       }
       if (act === 'view') {
@@ -372,8 +384,6 @@ export class Launcher {
     const lic = uk.licence === 'full' ? 'Full UK licence' : uk.licence === 'auto' ? 'Automatic licence' : 'Provisional licence';
     const statusLine = h.length ? `${lic} · ${h.length} test${h.length === 1 ? '' : 's'} (${passed} passed)` : `${lic} · Driving City`;
     const lessons = this.lessonsFor(trans);
-    const preview = lessons.slice(0, 3).map((l) => l.title.replace(/^Parking practice:\s*/i, ''));
-    const more = Math.max(0, lessons.length - preview.length);
     const skillBlurb = trans === 'manual'
       ? 'Clutch control, gears, moving off, junctions, roundabouts, crossings, dual carriageways & manoeuvres.'
       : 'Automatic controls, moving off, junctions, roundabouts, crossings, dual carriageways & manoeuvres.';
@@ -395,12 +405,12 @@ export class Launcher {
         <div class="launch-card featured">
           <div class="lc-top">
             <span class="lc-icon">${ICONS.mock}</span>
-            <span class="lc-badge gold">Recommended · Coached</span>
+            <span class="lc-badge gold">With coaching</span>
           </div>
           <h3>Take a mock test</h3>
-          <p>DVSA-style format with live coaching, junction hints, and a full DL25 fault debrief. Choose the road challenge you want to practise.</p>
+          <p>Practise on a route of your choice with junction hints and a breakdown of your faults.</p>
           <div class="lc-foot">
-            <select class="lc-select" data-pick="mock" aria-label="Choose mock test road style">${this.mockStyleOptions(this.mockStyle)}</select>
+            <label class="lc-field"><span>Route</span><select class="lc-select" data-pick="mock" aria-label="Mock test route">${this.mockStyleOptions(this.mockStyle)}</select></label>
             <button type="button" class="lc-cta primary" data-act="mock">Start mock</button>
           </div>
         </div>
@@ -410,8 +420,8 @@ export class Launcher {
             <span class="lc-icon">${ICONS.real}</span>
             <span class="lc-badge">Exam · ~15 min</span>
           </div>
-          <h3>Take the real test</h3>
-          <p>Eyesight check, Tell Me / Show Me, silent examiner, zero hints. 15 faults or fewer &amp; 0 serious to pass.</p>
+          <h3>Take an exam simulation</h3>
+          <p>Practise the full test with an eyesight check, vehicle safety questions and a silent examiner.</p>
           <div class="lc-foot">
             <span class="lc-note">Examiner picks a fresh route each time</span>
             <span class="lc-link">Start test &rarr;</span>
@@ -425,24 +435,18 @@ export class Launcher {
           </div>
           <h3>Practice a skill</h3>
           <p>${esc(skillBlurb)}</p>
-          <div class="lc-foot lc-foot-wrap">
-            <div class="lc-chips">
-              ${preview.map((t) => `<span class="lc-chip">${esc(t)}</span>`).join('')}
-              ${more ? `<span class="lc-chip">+${more} more</span>` : ''}
-            </div>
-            <span class="lc-link">Choose skill &rarr;</span>
-          </div>
+          <div class="lc-foot"><span class="lc-link">Choose a lesson &rarr;</span></div>
         </button>
 
         <div class="launch-card">
           <div class="lc-top">
             <span class="lc-icon">${ICONS.freedrive}</span>
-            <span class="lc-badge">From the house · ${HOME_FLEET.length} cars</span>
+            <span class="lc-badge">${HOME_FLEET.length} cars</span>
           </div>
           <h3>Free drive around the city</h3>
-          <p>Start at your house with ${HOME_FLEET.length} cars parked outside. Pick a car and explore Driving City and its 70 mph Orbital Road.</p>
+          <p>Explore Driving City at your own pace. Start in a car or walk out from the house.</p>
           <div class="lc-foot">
-            <select class="lc-select" data-pick="car" aria-label="Choose a car for free drive">${this.carOptions(this.freeCar)}</select>
+            <label class="lc-field"><span>Starting point</span><select class="lc-select" data-pick="car" aria-label="Choose a car for free drive">${this.carOptions(this.freeCar)}</select></label>
             <button type="button" class="lc-cta" data-act="freedrive">Drive now</button>
           </div>
         </div>

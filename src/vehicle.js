@@ -34,7 +34,7 @@ function brakeTo(v, decel, dt) { const d = decel * dt; return Math.abs(v) <= d ?
 
 class Drivetrain {
   constructor() {
-    this.engineOn = false; this.stalled = false; this.parkingBrake = true; this.throttle = 0; this.rpm = 0;
+    this.engineOn = false; this.stalled = false; this.parkingBrake = true; this.throttle = 0; this.brakeTime = 0; this.rpm = 0;
     this.crank = 0; this.t = 0; this.stalls = 0; this.grinds = 0; this.msg = null;
     this.flags = { coasting: false, labouring: false, overRev: false, grind: false, stalledAt: null };
   }
@@ -43,7 +43,16 @@ class Drivetrain {
   /** started at a lesson: running or not, handbrake on, out of gear */
   prepare({ engineOn = true, parkingBrake = true } = {}) {
     this.engineOn = engineOn; this.stalled = false; this.rpm = engineOn ? IDLE : 0; this.crank = 0;
-    this.parkingBrake = parkingBrake; this.throttle = 0; this.locked = false; this.gear = this.neutral;
+    this.parkingBrake = parkingBrake; this.throttle = 0; this.brakeTime = 0; this.locked = false; this.gear = this.neutral;
+  }
+  // Small keyboard taps should trim speed at junctions. Apply full braking immediately
+  // at road speed, and preserve the lesson driver's explicit pedal inputs.
+  footBrake(input, dt, v) {
+    if (!input.down) { this.brakeTime = 0; return 0; }
+    if (!input.keyboard) return FOOTBRAKE;
+    this.brakeTime += dt;
+    const bite = 0.35 + 0.65 * Math.min(1, Math.abs(v) / 10);
+    return FOOTBRAKE * Math.min(1, bite + this.brakeTime * 4);
   }
   get clutch() { return 0; }
 }
@@ -76,7 +85,7 @@ class Manual extends Drivetrain {
     // the pedal goes down fast; comes up at a steady rate, much slower through the wide bite so it's easy to hold
     if (input.clutch) this.pedal = Math.min(1, this.pedal + 7 * dt);
     else this.pedal = Math.max(0, this.pedal - (this.pedal > 0.2 && this.pedal < 0.72 ? 0.5 : 1.875) * dt);
-    this.throttle = easeThrottle(this.throttle, input, dt);
+    this.throttle = input.keyboard && input.down ? 0 : easeThrottle(this.throttle, input, dt);
     // engine torque: the idle control keeps it ticking over at about 800, but it can't pull the car on its own
     let Te;
     if (this.crank > 0) {
@@ -114,7 +123,7 @@ class Manual extends Drivetrain {
       }
     }
     // the brakes, then a locked engine follows the wheels down (brake to a stop in gear and it stalls)
-    v = brakeTo(v, (input.down ? FOOTBRAKE : 0) + (this.parkingBrake ? PBRAKE : 0), dt);
+    v = brakeTo(v, this.footBrake(input, dt, v) + (this.parkingBrake ? PBRAKE : 0), dt);
     if (this.locked && K) this.rpm = v * K;
     this.rpm = Math.max(0, this.rpm);
     if (this.engineOn && this.crank <= 0 && this.rpm < STALL_RPM) {
@@ -153,7 +162,7 @@ class Auto extends Drivetrain {
     if (input.pbrakeToggle) this.parkingBrake = !this.parkingBrake;
     if (input.ignition) this.ignition(v);
     if (input.shift != null) this.select(input.shift, v);
-    this.throttle = easeThrottle(this.throttle, input, dt);
+    this.throttle = input.keyboard && input.down ? 0 : easeThrottle(this.throttle, input, dt);
     if (this.crank > 0) { this.crank -= dt; if (this.crank <= 0) { this.engineOn = true; this.rpm = 1000; this.keyOff = false; } }
     let a = resist(v) - 9.81 * grade; // gravity along the road
     const dir = this.gear === 'D' ? 1 : this.gear === 'R' ? -1 : 0, run = this.engineOn && this.crank <= 0;
@@ -164,7 +173,7 @@ class Auto extends Drivetrain {
       if (this.throttle < 0.05 && fwdV > 1.85) a -= dir * 0.3; // a little engine braking
     }
     v += a * dt;
-    v = brakeTo(v, (input.down ? FOOTBRAKE : 0) + (this.parkingBrake ? PBRAKE : 0) + (this.gear === 'P' ? 8 : 0), dt);
+    v = brakeTo(v, this.footBrake(input, dt, v) + (this.parkingBrake ? PBRAKE : 0) + (this.gear === 'P' ? 8 : 0), dt);
     // the rev counter: a six-speed shift pattern over a converter that slips at low speed
     let g = 0; while (g < 5 && Math.abs(v) > AUTO_SHIFT[g + 1] * (0.7 + this.throttle * 0.5)) g++;
     this.ratio = g + 1;
@@ -295,21 +304,22 @@ export class Car {
     if (input.brake) vF -= Math.sign(vF) * Math.min(Math.abs(vF), 6 * dt);
     }
 
-    // steering. The lesson autopilot (input.fastSteer) keeps the original quick, full-lock response so
-    // it drives the routes precisely. A human on the keyboard gets a gentler feel: the lock builds up
-    // slowly (a tap is a smooth turn, not a flick) and the lock falls away hard with speed, like a real
-    // wheel: full lock only at a crawl (manoeuvres), about a sixth of it at 30 mph and a twentieth at
-    // 60, so a held arrow key is a steady turn (~20°/s in town) and a tap is a small correction.
-    let target, rate;
+    // Keep the scripted lesson driver's original response. For keyboard steering,
+    // build lock progressively, unwind faster and avoid dragging through a countersteer.
+    const speed = Math.abs(vF);
     if (input.fastSteer) {
-      target = input.steer * s.steer * (1 - 0.6 * Math.min(1, Math.abs(vF) / 70));
-      rate = Math.abs(target) > Math.abs(this.steer) ? 4 : 6.5;
+      const target = input.steer * s.steer * (1 - 0.6 * Math.min(1, speed / 70));
+      const rate = Math.abs(target) > Math.abs(this.steer) ? 4 : 6.5;
+      this.steer += (target - this.steer) * Math.min(1, dt * rate);
     } else {
-      const lock = 1 / (1 + Math.pow(Math.abs(vF) / 3.5, 1.6));
-      target = input.steer * s.steer * lock;
-      rate = Math.abs(target) > Math.abs(this.steer) ? 1.8 : 3.2;
+      const lock = 1 / (1 + Math.pow(speed / 3.5, 1.6));
+      const target = input.steer * s.steer * lock;
+      const lowSpeed = 1 / (1 + (speed / 7) ** 2);
+      const rate = target * this.steer < 0 ? 9
+        : Math.abs(target) < Math.abs(this.steer) ? 7 : 2.8 + 1.6 * lowSpeed;
+      this.steer += (target - this.steer) * (1 - Math.exp(-dt * rate));
+      if (!target && Math.abs(this.steer) < 0.0001) this.steer = 0;
     }
-    this.steer += (target - this.steer) * Math.min(1, dt * rate);
 
     // lateral grip (a knocked car holds the road a little worse: 100% at full condition, 80% wrecked)
     const grip = (drift ? s.grip * 0.12 : s.grip) * (0.8 + 0.2 * (this.condition / 100));
@@ -391,7 +401,7 @@ export class Car {
     root.rotation.order = 'YXZ';
     root.rotation.y = this.heading;
     const slope = -Math.atan(this.grade || 0);
-    root.rotation.x = dt > 0 ? root.rotation.x + (slope - root.rotation.x) * Math.min(1, dt * 10) : slope;
+    root.rotation.x = dt > 0 ? root.rotation.x + (slope - root.rotation.x) * (1 - Math.exp(-dt * 10)) : slope;
     const roll = THREE.MathUtils.clamp(-this.steer * this.vF * 0.006, -0.06, 0.06);
     const pitch = THREE.MathUtils.clamp(-this.accelSmoothed * 0.004, -0.04, 0.04);
     body.rotation.z += (roll - body.rotation.z) * Math.min(1, dt * 6);

@@ -23,6 +23,7 @@ const DEFAULTS = () => ({
   uk: { lessons: {}, licence: false, tests: 0, trans: 'auto', lessonCar: null, history: [], hints: {}, paint: null, plate: '' },
   // career: every finished drive banks into this, for the overall driver rating (see careerRating)
   career: { drives: 0, passes: 0, fails: 0, minor: 0, serious: 0, dangerous: 0, km: 0, cleanDrives: 0, last10: [] },
+  cam: 0, // the camera view you drive in (main.js CAM_VIEWS)
   // crash damage: condition 0-100 per car id, and the car ids you wrote off (undrivable until re-bought)
   cars: { condition: {}, writtenOff: [] },
   look: { outfit: 'Realistic soldier', camo: 'Woodland', top: 'Royal blue', jeans: 'Dark denim', skin: 'Brown' }, // what you're wearing
@@ -62,6 +63,7 @@ function load() {
   out.balance = finiteNum(out.balance, d.balance);
   out.name = typeof out.name === 'string' ? out.name.slice(0, 24) : '';
   out.theme = out.theme === 'dark' ? 'dark' : 'light';
+  out.cam = Number.isInteger(out.cam) && out.cam >= 0 && out.cam <= 3 ? out.cam : 0;
   out.stats.km = Math.max(0, finiteNum(out.stats.km, 0));
   out.stats.topKmh = Math.max(0, finiteNum(out.stats.topKmh, 0));
   out.cars.condition = safeDict(out.cars.condition);

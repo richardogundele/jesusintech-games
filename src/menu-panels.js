@@ -27,7 +27,7 @@ export class MenuPanels {
     const driveKeys = trans === 'manual'
       ? [['↑ / A', 'Accelerate'], ['↓ / B', 'Brake'], ['← →', 'Steer'], ['C / Shift', 'Clutch (hold)'], ['1 – 5', 'Gears'], ['N / R', 'Neutral / Reverse'], ['I', 'Engine on · off'], ['Space', 'Handbrake']]
       : [['↑ / A', 'Accelerate'], ['↓ / B', 'Brake'], ['← →', 'Steer'], ['D / R', 'Drive / Reverse'], ['N / P', 'Neutral / Park'], ['I', 'Engine on · off'], ['Space', 'Handbrake']];
-    const roadKeys = [['Q', 'Check mirrors'], ['Z / X', 'Indicate L / R'], ['V', 'Camera view'], ['E', 'Get in / out'], ['M', 'Sound on · off'], ['Tab', 'Main menu']];
+    const roadKeys = [['Q', 'Check mirrors'], ['Z / X', 'Indicate L / R'], ['V', 'Camera view'], ['F / G', 'Look left / right'], ['E', 'Get in / out'], ['M', 'Sound on · off'], ['Tab', 'Main menu']];
     const sw = (act, on, label) => `<button type="button" class="set-switch${on ? ' on' : ''}" role="switch" aria-checked="${on}" aria-label="${label}" data-act="${act}"><i></i></button>`;
     return `
       <div class="settings-grid"><section><h3>Driving</h3>
@@ -52,6 +52,7 @@ export class MenuPanels {
             <button type="button" role="radio" class="${cam === 0 ? 'on' : ''}" data-act="cam" data-id="0" aria-checked="${cam === 0}">Chase</button>
             <button type="button" role="radio" class="${cam === 1 ? 'on' : ''}" data-act="cam" data-id="1" aria-checked="${cam === 1}">Wide</button>
             <button type="button" role="radio" class="${cam === 2 ? 'on' : ''}" data-act="cam" data-id="2" aria-checked="${cam === 2}">Bonnet</button>
+            <button type="button" role="radio" class="${cam === 3 ? 'on' : ''}" data-act="cam" data-id="3" aria-checked="${cam === 3}">Driver&rsquo;s seat</button>
           </div>
         </div>
       </div>
@@ -93,10 +94,11 @@ export class MenuPanels {
             ${state.name ? `<span class="set-val">${esc(state.name)}</span>` : '<span class="set-val muted">Optional</span>'}
           </div>
           <div class="plate-row name-row">
-            <input id="name-in" maxlength="24" value="${esc(state.name || '')}" placeholder="What should Sarah call you?" spellcheck="false" autocomplete="given-name" aria-label="Your name" />
+            <input id="name-in" maxlength="24" value="${esc(state.name || '')}" placeholder="What should Sarah call you?" spellcheck="false" autocomplete="given-name" aria-label="Your name" aria-describedby="name-help name-feedback" />
             <button type="button" class="buy" data-act="name">Save</button>
           </div>
-          <div class="s">Your instructor greets you by name on lessons and mocks.</div>
+          <div class="s" id="name-help">Your instructor greets you by name on lessons and mocks.</div>
+          <div class="set-feedback" id="name-feedback" role="status"></div>
         </div>
         <div class="set-row">
           <div class="set-head">
@@ -106,12 +108,13 @@ export class MenuPanels {
           <div class="plate-row">
             <div class="uk-plate">
               <span class="uk-strip" aria-hidden="true">UK</span>
-              <input id="plate-in" maxlength="8" value="${esc(this.hooks.myPlate())}" spellcheck="false" autocomplete="off" aria-label="Your number plate" />
+              <input id="plate-in" maxlength="8" value="${esc(this.hooks.myPlate())}" spellcheck="false" autocomplete="off" aria-label="Your number plate" aria-describedby="plate-help plate-feedback" />
             </div>
             <button type="button" class="buy" data-act="plate">Save</button>
           </div>
-          <div class="plate-error hidden" role="alert"></div>
-          <div class="s">Letters, numbers and a space, up to 8 characters.</div>
+          <div class="plate-error hidden" id="plate-error" role="alert"></div>
+          <div class="s" id="plate-help">Letters, numbers and a space, up to 8 characters.</div>
+          <div class="set-feedback" id="plate-feedback" role="status"></div>
         </div>
       </div>
 

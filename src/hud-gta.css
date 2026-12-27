@@ -11,7 +11,7 @@
    - Colours are Rockstar's own, from common:/data/ui/hudcolor.dat. White is #F0F0F0, never #FFF.
 
    Where we deliberately differ, because this is a driving school and not GTA:
-   - GTA has no speedometer. Ours sits bottom-centre: the speed, gear and clutch ARE the lesson.
+   - GTA has no speedometer. Ours sits bottom-right: the speed, gear and clutch ARE the lesson.
    - GTA has no controls dock. Richard asked for one, so it stays and is restyled, not removed.
    - GTA's health/armour strip becomes the examiner's fault strip: it drains as you pick up faults,
      which is the same idea in a driving test. */
@@ -61,7 +61,7 @@
 #minimap {
   width: min(calc(var(--radar-h) * 1.41), 21vw) !important;
   height: min(var(--radar-h), 14.9vw) !important;
-  border-radius: 2px !important;
+  border-radius: 0 !important;
   border: 1px solid rgba(255, 255, 255, 0.35) !important;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5) !important;
   background: rgba(10, 14, 20, 0.55);
@@ -77,11 +77,12 @@
 #faultbar.bad i { background: var(--gta-red); }
 #ctl-tip { margin-top: 2px; }
 
-/* ---------- bottom right: street and area, beside the dashboard ---------- */
-.loc-stack { align-items: flex-end; }
-.hud-bottom-right .loc { text-align: right; margin-bottom: 2px; padding: 0 !important; }
+/* ---------- Street and area below the radar ---------- */
+.loc-stack { width: 100%; min-width: 0; }
+.hud-bottom-left .loc { text-align: left; padding: 7px 10px 9px; }
+.hud-bottom-left .loc > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #loc-place {
-  font-size: clamp(19px, 2.3vh, 27px) !important; font-weight: 700 !important;
+  font-size: clamp(12px, 1.7vh, 16px) !important; font-weight: 700 !important;
   color: var(--gta-white) !important; letter-spacing: 0.01em; line-height: 1.1 !important; margin: 0 !important;
 }
 /* the real postal address of the building beside you, under the street name */
@@ -130,17 +131,17 @@
   padding-right: var(--edge) !important;
 }
 #toast {
-  padding: 7px 16px !important; border-radius: 999px !important;
+  padding: 8px 12px !important; border-radius: 10px !important;
   background: rgba(10, 14, 20, 0.72) !important;
   border: 1px solid rgba(255, 255, 255, 0.12) !important;
   -webkit-backdrop-filter: blur(5px) !important;
   backdrop-filter: blur(5px) !important;
   text-shadow: var(--gta-shadow);
-  font-size: clamp(14px, 1.8vh, 19px) !important; font-weight: 500 !important;
+  font-size: clamp(12px, 1.6vh, 15px) !important; font-weight: 500 !important;
   color: var(--gta-white) !important; line-height: 1.35 !important;
   /* wrap rather than overflow: a centred single line longer than its box spills off BOTH sides,
      which ate the first letter of "Serious fault: ..." */
-  max-width: min(56vw, 760px) !important; min-width: 0 !important;
+  max-width: 100% !important; min-width: 0 !important;
   white-space: normal !important; overflow-wrap: break-word;
 }
 /* help text is the one thing GTA does put on a dark panel */
@@ -151,9 +152,9 @@
 
 /* ---------- the instructor, as mission text (frosted dark scrim so bright clouds never wash it out) ---------- */
 #hud #lesson {
-  padding: 8px 18px 9px !important;
+  padding: 12px 14px !important;
   border-radius: 10px !important;
-  background: rgba(10, 14, 20, 0.68) !important;
+  background: rgba(10, 14, 20, 0.85) !important;
   border: 1px solid rgba(255, 255, 255, 0.14) !important;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35) !important;
   -webkit-backdrop-filter: blur(6px) !important;
@@ -186,7 +187,7 @@
   left: auto !important;
   width: auto !important;
 }
-body.dock-collapsed .hud-bottom-right { bottom: 38px; }
+body.dock-collapsed .hud-bottom-right, body.dock-collapsed .hud-bottom-left { bottom: 40px; }
 #controldock.collapsed .dock-group { display: none; }
 .dock-toggle {
   pointer-events: auto;
@@ -204,4 +205,101 @@ body.dock-collapsed .hud-bottom-right { bottom: 38px; }
 .dock-title { color: var(--gta-yellow) !important; }
 .dock-group { border-right-color: rgba(255, 255, 255, 0.07) !important; }
 
-@media (max-height: 700px) { :root { --radar-h: 23vh; } }
+
+/* Keep the central sight line clear. Both lower corners have fixed footprints so
+   a long instruction never pushes a dial or the map in front of the car. */
+#hud {
+  --radar-h: min(16vh, 145px);
+  --map-width: min(calc(var(--radar-h) * 1.41), 21vw);
+  --gauge-size: clamp(92px, min(11vw, 16vh), 158px);
+  --panel-width: min(350px, 31vw);
+}
+#camera-control {
+  display: inline-flex; align-items: center; gap: 2px; white-space: nowrap;
+  min-height: 34px; padding-left: 9px; border: 1px solid #ffffff38;
+  border-radius: 999px; background: #10151ded; color: #fff;
+  font-size: 12px; cursor: pointer;
+}
+#hud #camera-view {
+  color-scheme: dark; background: transparent; border-color: transparent;
+  height: 32px; padding: 0 6px; font-size: inherit;
+}
+#camera-control:focus-within { border-color: var(--gold); }
+.hud-tl-bar { gap: 5px; width: max-content; white-space: nowrap; }
+.hud-top-left { max-width: min(300px, 32vw); }
+#hud #exam { flex-wrap: wrap; row-gap: 4px; }
+.hud-top-right { width: var(--panel-width); }
+#hud #lesson { width: 100%; min-width: 0; max-width: none; text-align: left; }
+#lesson .l-title { font-size: 10px; }
+#lesson .l-text { font-size: clamp(13px, 1.55vh, 16px); line-height: 1.35; margin-top: 6px; }
+#lesson .l-coach { font-size: 12px; opacity: .86; }
+#lesson #lesson-stop-btn { margin: 9px 0 0; }
+#test-checks {
+  max-width: 100%; max-height: min(14vh, 124px); overflow-y: auto;
+  scrollbar-width: thin; pointer-events: auto;
+}
+#hud #mirror {
+  position: relative; width: clamp(88px, 23vw, 296px); height: auto; aspect-ratio: 4;
+  border-radius: 4px;
+}
+#hud .door-mirror {
+  position: absolute; top: 49%; transform: translateY(-50%);
+  width: clamp(60px, min(15vw, 23vh), 188px);
+  height: auto; aspect-ratio: 1.6; border-radius: 4px;
+}
+#hud #mirror-l { left: var(--edge); }
+#hud #mirror-r { right: var(--edge); }
+#hud :is(#mirror, .door-mirror) > span {
+  position: absolute; bottom: 2px; left: 50%; transform: translateX(-50%);
+  padding: 2px 6px; border-radius: 3px; background: #090d17d9;
+  color: #fff; font-size: 10px; line-height: 1.2;
+}
+#hud #speedo { --dial: var(--gauge-size); }
+.hud-bottom-left {
+  width: var(--map-width); overflow: hidden; border-radius: 13px;
+  background: rgba(11,16,23,.89); box-shadow: 0 3px 14px #0006;
+}
+#hud #radar { margin: 0; }
+#hud #minimap { display: block; }
+#hud #ctl-tip { display: none; }
+#hud .hud-bottom-centre {
+  left: calc(var(--map-width) + var(--edge));
+  right: calc(2 * var(--gauge-size) + 122px + var(--edge));
+  bottom: var(--edge);
+}
+#hud .capsule { white-space: normal; line-height: 1.3; padding: 8px 12px; }
+#hud[data-view="foot"] .hud-bottom-centre { right: var(--edge); }
+#hud[data-view="seat"] .hud-bottom-centre {
+  right: min(66%, calc(50% + 24vh)); align-items: flex-start;
+}
+#hud[data-view="seat"] .hud-bottom-centre > div { text-align: left; }
+@media (max-width: 960px) {
+  #hud { --edge: 12px; --panel-width: 33vw; }
+  #hud #settings-btn { font-size: 12px; padding-inline: 8px; }
+  #hud #camera-view { min-width: 0; padding-inline: 4px; }
+  #hud #test-count { gap: 5px; font-size: 9px; }
+  #hud #lesson { padding: 8px 10px !important; }
+  #hud #lesson .l-text, #hud #lesson .l-coach { font-size: 12px; }
+  #hud[data-view="seat"] .hud-bottom-centre { right: calc(2 * var(--gauge-size) + 122px + var(--edge)); }
+}
+@media (max-width: 740px), (max-height: 530px) {
+  #hud { --gauge-size: 82px; }
+  #hud .capsule { padding: 6px; font-size: 12px; overflow-wrap: anywhere; max-width: 100%; }
+  #hud .hud-tl-bar { flex-wrap: wrap; }
+}
+
+@media (max-width: 800px) {
+  #hud .hud-top-centre { top: 58px; }
+}
+@media (max-width: 599px) {
+  #hud .hud-tl-bar { width: min(100%, 300px); }
+  #hud .hud-bottom-centre, #hud[data-view="seat"] .hud-bottom-centre {
+    left: 0; right: 0; bottom: calc(48px + max(130px, var(--radar-h) + 46px)); align-items: center;
+  }
+}
+/* In a narrow cockpit the physical rear mirror sits closer to the left edge. */
+@media (max-aspect-ratio: 8/5) and (max-width: 1200px) {
+  #hud[data-view="seat"] .hud-top-left { max-width: 24vw; zoom: .8; }
+  #hud[data-view="seat"] .hud-tl-bar { flex-wrap: nowrap; width: max-content; white-space: nowrap; }
+  #hud[data-view="seat"] #speedo { zoom: .75; }
+}

@@ -79,6 +79,10 @@
       <div class="hud-top-left">
         <div class="hud-tl-bar">
           <button id="settings-btn" type="button">⚙ Settings</button>
+          <label id="camera-control" for="camera-view" class="hidden">
+            <span>Camera</span>
+            <select id="camera-view" aria-label="Camera" title="Press V to switch camera"></select>
+          </label>
           <button id="mute-btn" type="button" aria-pressed="false" aria-label="Mute sound" title="Sound on · press M to mute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path class="snd-waves" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/><line class="snd-off" x1="22" y1="9" x2="16" y2="15"/><line class="snd-off" x1="16" y1="9" x2="22" y2="15"/></svg></button>
         </div>
         <div id="exam" class="hidden" role="status" aria-live="polite"></div>
@@ -86,27 +90,49 @@
       </div>
 
       <!-- the door mirrors' frames, each side at mid-height (main.js draws the glass) -->
-      <div id="mirror-l" class="door-mirror hidden"></div>
-      <div id="mirror-r" class="door-mirror hidden"></div>
-      <!-- top centre: the rear-view mirror (learner car), time trial, the instructor, toasts -->
+      <div id="mirror-l" class="door-mirror hidden" role="img" aria-label="Left mirror"><span aria-hidden="true">Left</span></div>
+      <div id="mirror-r" class="door-mirror hidden" role="img" aria-label="Right mirror"><span aria-hidden="true">Right</span></div>
+      <!-- top centre: rear-view mirror and brief alerts -->
       <div class="hud-top-centre">
-        <div id="mirror" class="hidden"></div>
+        <div id="mirror" class="hidden" role="img" aria-label="Rear-view mirror"><span aria-hidden="true">Rear</span></div>
         <div id="trial" class="hidden"></div>
-        <div id="lesson" class="hidden"><div class="l-title"></div><div class="l-text"></div><div class="l-coach"></div><button id="lesson-stop-btn" type="button">Stop and get my report</button></div>
         <div id="sign-pop" class="hidden" role="status" aria-live="polite"><canvas class="sp-img" width="96" height="96"></canvas><div class="sp-body"><div class="sp-name"></div><div class="sp-text"></div></div></div>
         <div id="fault-tip" class="hidden" role="status" aria-live="polite"><div class="ft-head"><span class="ft-sev"></span><span class="ft-cat"></span></div><div class="ft-do"><b>What you could have done:</b> <span class="ft-text"></span></div></div>
       </div>
 
-      <!-- top right: test instruction checklist and licence announcements -->
+      <!-- top right: instructor and licence announcements -->
       <div class="hud-top-right">
+        <div id="lesson" class="hidden"><div class="l-title"></div><div class="l-text"></div><div class="l-coach"></div><button id="lesson-stop-btn" type="button">Stop and get my report</button></div>
         <div id="reward" class="hidden"><div class="r-title"></div><div class="r-amt"></div></div>
       </div>
 
-      <!-- bottom centre: hints and warnings stack above the instruments -->
+      <!-- bottom centre: contextual messages -->
       <div class="hud-bottom-centre">
         <div id="toast" class="hidden" role="status" aria-live="polite"></div>
         <div id="hint" class="capsule hidden" role="status" aria-live="polite"></div>
         <div id="prompt" class="capsule hidden"></div>
+
+      </div>
+
+      <!-- bottom left: the radar, with the examiner's tally as the strip along its foot (where GTA
+           puts health and armour), then the radio card and the H tip. Sits above the controls dock. -->
+      <div class="hud-bottom-left">
+        <div id="radar">
+          <canvas id="minimap" width="296" height="210" aria-hidden="true"></canvas>
+          <div id="faultbar" class="hidden" aria-hidden="true"><i></i></div>
+        </div>
+        <div class="loc-stack">
+          <div class="loc">
+            <div id="loc-place"></div>
+            <div id="loc-addr" class="hidden"></div>
+            <div id="loc-city"></div>
+          </div>
+        </div>
+        <div id="ctl-tip" class="capsule hidden"><kbd>H</kbd>Controls</div>
+      </div>
+
+      <!-- bottom right: driving instruments. -->
+      <div class="hud-bottom-right">
         <div id="speedo">
           <div id="dt-warn" class="hidden" role="status" aria-live="polite"></div>
           <div class="dash">
@@ -135,27 +161,6 @@
           </div>
         </div>
       </div>
-
-      <!-- bottom left: the radar, with the examiner's tally as the strip along its foot (where GTA
-           puts health and armour), then the radio card and the H tip. Sits above the controls dock. -->
-      <div class="hud-bottom-left">
-        <div id="radar">
-          <canvas id="minimap" width="296" height="210" aria-hidden="true"></canvas>
-          <div id="faultbar" class="hidden" aria-hidden="true"><i></i></div>
-        </div>
-        <div id="ctl-tip" class="capsule hidden"><kbd>H</kbd>Controls</div>
-      </div>
-
-      <!-- bottom right: location stays visible on foot. -->
-      <div class="hud-bottom-right hud-br-col">
-        <div class="loc-stack">
-          <div class="loc">
-            <div id="loc-place"></div>
-            <div id="loc-addr" class="hidden"></div>
-            <div id="loc-city"></div>
-          </div>
-        </div>
-      </div>
     </div>
 
     <!-- the always-on controls dock: the bottom 10% of the screen -->
@@ -180,7 +185,7 @@
           <h2 id="faults-title">Your faults</h2>
           <button id="faults-close" class="btn-close" type="button" aria-label="Close and keep driving">Keep driving</button>
         </div>
-        <div id="faults-tabs" class="faults-tabs" role="tablist"></div>
+        <div id="faults-tabs" class="faults-tabs" role="group" aria-label="Filter faults"></div>
         <div id="faults-body"></div>
         <p class="sheet-foot"><kbd>Esc</kbd> to keep driving</p>
       </div>
@@ -202,27 +207,32 @@
     <div id="quiz" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="quiz-q">
       <div class="modal quiz">
         <div class="quiz-head"><div class="eyebrow" id="quiz-title"></div><button id="quiz-close" class="quiz-x hidden" type="button" aria-label="Close">✕</button></div>
-        <h2 id="quiz-q"></h2>
+        <h2 id="quiz-q" tabindex="-1"></h2>
         <div id="quiz-plate" class="hidden"></div>
         <div id="quiz-a" class="quiz-a"></div>
+        <div id="quiz-feedback" class="quiz-feedback hidden">
+          <p id="quiz-message" class="quiz-note" role="status"></p>
+          <button id="quiz-next" class="btn-primary" type="button">Continue</button>
+        </div>
       </div>
     </div>
     <div id="estop" class="hidden">STOP!</div>
 
     <div id="result" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="res-name">
       <div class="modal result">
-        <div class="eyebrow" id="res-name"></div>
+        <h2 id="res-name" tabindex="-1"></h2>
         <div id="res-medal"></div>
         <div id="res-time"></div>
         <div id="res-sub"></div>
         <!-- sticky footer so Continue stays reachable on the long score sheet -->
         <div id="res-support" class="res-support hidden"></div>
         <div class="res-actions">
+          <button id="res-ok" class="btn-primary" type="button">Close report</button>
+          <button id="res-menu" class="btn-ghost" type="button">Driving menu</button>
+          <button id="res-retry" class="btn-ghost hidden" type="button">Retry this route</button>
           <button id="res-copy" class="btn-ghost" type="button">Copy result</button>
           <button id="res-print" class="btn-ghost" type="button">Print / Save PDF</button>
-          <button id="res-retry" class="btn-ghost hidden" type="button">Retry this route</button>
-          <button id="res-menu" class="btn-ghost" type="button">Main menu</button>
-          <button id="res-ok" class="btn-primary" type="button">Continue</button>
+          <p id="res-status" class="hidden" role="status"></p>
         </div>
       </div>
     </div>

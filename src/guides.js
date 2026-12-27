@@ -204,7 +204,13 @@ export function showGuide(id, hooks, { pages = null, quiz = true, title = null }
       resolve();
     };
     const onKey = (e) => {
-      if (e.code === 'ArrowRight' || e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); e.stopPropagation(); el.querySelector('[data-g="next"]')?.click(); }
+      const onButton = e.target.closest?.('button');
+      if (e.code === 'Tab') keepGuideFocus(e, el);
+      else if (e.code === 'ArrowRight' || (!onButton && (e.code === 'Enter' || e.code === 'Space'))) {
+        e.preventDefault();
+        e.stopPropagation();
+        (el.querySelector('[data-g="next"]') || el.querySelector('[data-g="test"]'))?.click();
+      }
       else if (e.code === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); el.querySelector('[data-g="back"]')?.click(); }
       else if (e.code === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); }
       else e.stopPropagation();
@@ -213,9 +219,11 @@ export function showGuide(id, hooks, { pages = null, quiz = true, title = null }
     const draw = () => {
       const p = list[i], last = i === list.length - 1;
       el.querySelector('.modal').innerHTML = `<div class="quiz-head"><div class="eyebrow">${title || g.title}${list.length > 1 ? ` · ${i + 1} of ${list.length}` : ''}</div><button class="quiz-x" type="button" data-g="x" aria-label="Close">✕</button></div>
-        <h2>${p.h}</h2>${p.svg ? `<div class="guide-pic">${p.svg}</div>` : ''}<div class="guide-text">${p.html}</div>
+        <h2 id="guide-page-title" tabindex="-1">${p.h}</h2>${p.svg ? `<div class="guide-pic">${p.svg}</div>` : ''}<div class="guide-text">${p.html}</div>
         <div class="guide-nav">${i ? '<button type="button" class="ghost" data-g="back">Back</button>' : '<span></span>'}
           ${last && quiz && g.quiz?.length ? '<button type="button" class="ghost" data-g="done">Done</button><button type="button" data-g="test">Test me</button>' : `<button type="button" data-g="next">${last ? 'Got it' : 'Next'}</button>`}</div>`;
+      el.querySelector('.modal').scrollTop = 0;
+      el.querySelector('#guide-page-title').focus({ preventScroll: true });
     };
     el.onclick = (e) => {
       const b = e.target.closest('[data-g]'); if (!b) return;
@@ -225,9 +233,9 @@ export function showGuide(id, hooks, { pages = null, quiz = true, title = null }
       else if (k === 'back') { i = Math.max(0, i - 1); draw(); }
       else if (k === 'next') { if (i === list.length - 1) close(false); else { i++; draw(); } }
     };
-    draw();
     el.dataset.theme = hooks.theme?.() || 'light';
     el.classList.remove('hidden');
+    draw();
   });
 }
 
@@ -235,7 +243,7 @@ async function quizRun(title, qs, hooks, n = qs.length) {
   const pick = [...qs].sort(() => Math.random() - 0.5).slice(0, n);
   let right = 0, seen = 0;
   for (let k = 0; k < pick.length; k++) {
-    const ok = await hooks.quiz({ ...pick[k], title: `${title} · ${k + 1} of ${pick.length} (Esc to exit)`, cancelable: true, reveal: true });
+    const ok = await hooks.quiz({ ...pick[k], title: `${title} · ${k + 1} of ${pick.length}`, cancelable: true, reveal: true, autoAdvance: false });
     if (ok == null) break;
     seen++; if (ok) right++;
   }
@@ -261,23 +269,48 @@ export function cockpitCheck(hooks) {
     hooks.open?.();
     const draw = () => {
       el.querySelector('.modal').innerHTML = `<div class="quiz-head"><div class="eyebrow">Cockpit drill · before you start</div></div>
-        <h2>Doors, seat, steering, seatbelt, mirrors</h2>
+        <h2 id="guide-page-title" tabindex="-1">Doors, seat, steering, seatbelt, mirrors</h2>
         <div class="cockpit">${items.map(([t, s], k) => `<button type="button" class="${k < done ? 'ticked' : k === done ? 'next' : ''}" data-k="${k}" ${k > done ? 'disabled' : ''}><b>${k < done ? '✓' : t[0]}</b><span><strong>${t}</strong> ${s}</span></button>`).join('')}</div>
         ${done >= 4 ? `<div class="guide-pic small">${MIRROR_SVG}</div>` : ''}
         <div class="guide-nav"><span class="note">${done < items.length ? 'Tick each one in order (or press Enter).' : 'Ready to drive.'}</span><button type="button" data-g="go" ${done < items.length ? 'disabled' : ''}>Start the lesson</button></div>`;
     };
     const finish = () => { el.classList.add('hidden'); el.onclick = null; document.removeEventListener('keydown', onKey, true); hooks.close?.(); resolve(); };
-    const tick = () => { if (done < items.length) { done++; hooks.sfx?.('cp'); draw(); } };
-    const onKey = (e) => { e.stopPropagation(); if (e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); if (done < items.length) tick(); else finish(); } };
+    const tick = () => {
+      if (done >= items.length) return;
+      done++;
+      hooks.sfx?.('cp');
+      draw();
+      el.querySelector('.cockpit .next, [data-g="go"]:enabled').focus();
+    };
+    const onKey = (e) => {
+      e.stopPropagation();
+      if (e.code === 'Tab') keepGuideFocus(e, el);
+      if (e.code === 'Enter' || e.code === 'Space') {
+        e.preventDefault();
+        if (done < items.length) tick(); else finish();
+      }
+    };
     document.addEventListener('keydown', onKey, true);
     el.onclick = (e) => {
       const b = e.target.closest('button'); if (!b || b.disabled) return;
       if (b.dataset.g === 'go') finish(); else if (+b.dataset.k === done) tick();
     };
-    draw();
     el.dataset.theme = hooks.theme?.() || 'light';
     el.classList.remove('hidden');
+    draw();
+    el.querySelector('#guide-page-title').focus({ preventScroll: true });
   });
+}
+
+function keepGuideFocus(e, guide) {
+  e.stopPropagation();
+  const buttons = [...guide.querySelectorAll('button:enabled')];
+  const boundary = e.shiftKey ? buttons[0] : buttons.at(-1);
+  if (document.activeElement === boundary || !guide.contains(document.activeElement)
+      || (e.shiftKey && document.activeElement.id === 'guide-page-title')) {
+    e.preventDefault();
+    (e.shiftKey ? buttons.at(-1) : buttons[0])?.focus();
+  }
 }
 
 function overlay() {
@@ -288,6 +321,7 @@ function overlay() {
     el.className = 'screen hidden';
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-modal', 'true');
+    el.setAttribute('aria-labelledby', 'guide-page-title');
     el.innerHTML = '<div class="modal quiz guide"></div>';
     document.body.appendChild(el);
   }

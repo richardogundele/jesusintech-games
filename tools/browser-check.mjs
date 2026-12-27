@@ -27,6 +27,11 @@ try {
       await page.locator('#mobile-signs').click();
       await page.locator('#quiz-a button').first().waitFor();
       assert.equal(await page.locator('#quiz-a button').count(), 4);
+      await page.locator('#quiz-a button:not([data-right])').first().click();
+      assert.match(await page.locator('#quiz-message').innerText(), /^Correct answer: /);
+      assert.equal(await page.locator('#quiz-a button:enabled').count(), 0);
+      await page.keyboard.press('Space');
+      await page.getByText('Road signs · 2 of 10', { exact: true }).waitFor();
     } else {
       await page.locator('#start:enabled').click();
       const begin = mode === 'lesson' ? page.getByRole('button', { name: /Try Moving off/i }) : page.locator('[data-act="mock"]');
@@ -48,13 +53,35 @@ try {
         const dash = await page.locator('.dash').boundingBox();
         const map = await page.locator('#minimap').boundingBox();
         assert.ok(map.x + map.width < dash.x, 'Map covers the instruments');
+        const middle = page.viewportSize().width / 2;
+        assert.ok(map.x + map.width < middle && dash.x > middle, 'Keep the road clear between map and gauges');
+        assert.ok((await page.locator('#lesson').boundingBox()).x > middle, 'Instructor covers the road');
+        await page.locator('#camera-view').selectOption('3');
+        assert.equal(await page.locator('#hud').getAttribute('data-view'), 'seat');
+        await page.keyboard.press('v');
+        assert.equal(await page.locator('#camera-view').inputValue(), '0');
+        assert.equal(await page.locator('#hud').getAttribute('data-view'), 'chase');
         await page.locator('#lesson-stop-btn').dblclick();
         await page.locator('#result').waitFor();
+        assert.equal(await page.locator('#res-name').evaluate(el => el === document.activeElement), true);
         await page.locator('#res-next').waitFor({ state: 'attached' });
         await page.locator('#res-menu').click();
         const drive = page.getByRole('heading', { name: 'Choose how to drive' });
         await drive.waitFor();
         await page.locator('[data-act="freedrive"]').click();
+        const cameraView = page.getByLabel('Camera', { exact: true });
+        await cameraView.waitFor();
+        for (const view of ['0', '1', '2']) {
+          await cameraView.selectOption(view);
+          for (const id of ['#mirror-l', '#mirror', '#mirror-r']) await page.locator(id).waitFor();
+          const leftMirror = await page.locator('#mirror-l').boundingBox();
+          const rightMirror = await page.locator('#mirror-r').boundingBox();
+          const width = page.viewportSize().width;
+          assert.ok(leftMirror.x >= 0 && leftMirror.x + leftMirror.width < width / 2);
+          assert.ok(rightMirror.x > width / 2 && rightMirror.x + rightMirror.width <= width);
+        }
+        await cameraView.selectOption('3');
+        assert.equal(await page.locator('#hud').getAttribute('data-view'), 'seat');
         await page.locator('#settings-btn').click();
         await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor(); // the Settings button opens the Settings view (main.js hud.onSettings)
         await page.locator('#tab-settings').click();
@@ -63,6 +90,7 @@ try {
         await page.locator('.plate-error').waitFor();
         await page.locator('#name-in').fill('Alex');
         await page.locator('#name-in').press('Enter');
+        await page.getByText('Name saved.', { exact: true }).waitFor();
         await page.locator('#tab-profile').click();
         await page.locator('#menu-panel .stats').waitFor();
         await page.keyboard.press('ArrowRight');

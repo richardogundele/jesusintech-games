@@ -52,7 +52,7 @@ export function nextStep(r, uk) {
   const fixWhy = (f) => `${f.row}${f.where?.[0] ? ` (${f.where[0].split(':')[0]})` : ''}${f.x ? ' was marked dangerous' : f.s ? ' was marked serious' : ` cost you ${f.d} driving fault${f.d === 1 ? '' : 's'}`}.`;
 
   if (r.terminated === 'player') {
-    if (!r.mock) return { why: 'You stopped before the end. Finish the lesson to get it marked.', label: `Again: ${r.title}`, action: { kind: 'lesson', id: r.id } };
+    if (!r.mock) return { why: 'Finish the lesson to get a mark.', label: 'Restart lesson', action: { kind: 'lesson', id: r.id } };
     // a generated test already has "Retry this route" on the card: say so rather than add a second button for it
     if (r.generated) return { why: 'You stopped before the end, so there is no result. Retry this route to drive it again from the start.', label: null, action: null };
     return { why: 'You stopped before the end, so there is no result. Take it again from the start.', label: `Again: ${r.title}`, action: { kind: 'lesson', id: r.id } };

@@ -58,7 +58,7 @@ const H_TIP_SESSIONS = 3;
 // ---------- the controls card (H) ----------
 const GROUPS = {
   foot: ['On foot', [[k('↑', '↓', '←', '→'), 'Walk'], [k('Shift'), 'Run'], [k('E'), 'Get in a car · interact']]],
-  drive: ['Driving', [[`${k('A')} / ${k('↑')}`, 'Accelerate'], [`${k('B')} / ${k('↓')}`, 'Brake'], [k('←', '→'), 'Steer'], [k('Space'), 'Handbrake'], [k('V'), 'Camera'], [k('E'), 'Get out']]],
+  drive: ['Driving', [[`${k('A')} / ${k('↑')}`, 'Accelerate'], [`${k('B')} / ${k('↓')}`, 'Brake'], [k('←', '→'), 'Steer'], [k('Space'), 'Handbrake'], [k('V'), 'Camera'], [k('F', 'G'), 'Look left / right'], [k('E'), 'Get out']]],
   manual: ['Gearbox <small>· manual</small>', [[`${k('C')} / ${k('Shift')}`, 'Clutch (hold)'], [`${k('1')}–${k('5')}`, 'Gears'], [k('R'), 'Reverse'], [k('N'), 'Neutral'], [k('I'), 'Engine on · off'], [k('Space'), 'Parking brake on · off']]],
   auto: ['Gearbox <small>· automatic</small>', [[k('D'), 'Drive'], [k('R'), 'Reverse'], [k('N'), 'Neutral'], [k('P'), 'Park'], [k('I'), 'Engine on · off'], [k('Space'), 'Parking brake on · off']]],
   lesson: ['Lessons', [[k('Z'), 'Left indicator'], [k('X'), 'Right indicator'], [k('Q'), 'Check your mirrors']]],
@@ -135,6 +135,7 @@ export class Hud {
     this.coachOn = false;
     // remembered across sessions: hint counts, onboarding steps, sessions played, whether H has been found
     this.ui = this.load();
+    this.ui.dockCollapsed ??= true;
     this.ui.n = this.ui.n || {};
     this.ui.onboard = this.ui.onboard || {};
     this.ui.sessions = this.ui.sessions || 0;
@@ -151,7 +152,10 @@ export class Hud {
     this.settingsEl?.addEventListener('click', (e) => { e.currentTarget.blur(); this.onSettings?.(); });
     this.onFaults = null; // main.js sets this: opens the fault review on the clicked kind
     this.examEl?.addEventListener('click', (e) => { const b = e.target.closest('[data-faults]'); if (!b) return; b.blur(); this.onFaults?.(b.dataset.faults); });
-    this.lessonStopEl?.addEventListener('click', (e) => { e.currentTarget.blur(); this.onStopLesson?.(); });
+    this.lessonStopEl?.addEventListener('click', (e) => {
+      if (e.detail > 0) e.currentTarget.blur();
+      this.onStopLesson?.();
+    });
     this.dockEl?.addEventListener('click', (e) => {
       const b = e.target.closest('.dock-toggle');
       if (!b) return;
@@ -365,7 +369,7 @@ export class Hud {
 
   /**
    * The live test & lesson scoreboard: fault counter top left under Settings (a number that has just
-   * gone up pops) and the instructions/drills checklist top right, ticked when carried out cleanly and
+   * gone up pops) and the instructions/drills checklist beneath the sat nav, ticked when carried out cleanly and
    * crossed with the first fault marked on them. The real test shows neither (debrief only). null hides both.
    */
   board(info) {
@@ -383,7 +387,7 @@ export class Hud {
       }
       return el;
     };
-    const count = make('test-count', '.hud-top-left', '.hud-tl-bar'), list = make('test-checks', '.hud-top-right', null);
+    const count = make('test-count', '.hud-top-left', '.hud-tl-bar'), list = make('test-checks', '.hud-top-left', '#satnav');
     if (!info) { count.classList.add('hidden'); list.classList.add('hidden'); this.lastCount = this.lastList = this.lastCounts = null; return; }
     const f = { minor: info.faults?.minor || 0, serious: info.faults?.serious || 0, dangerous: info.faults?.dangerous || 0 }, prev = this.lastCounts || f;
     const key = `${f.minor}|${f.serious}|${f.dangerous}`;
