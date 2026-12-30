@@ -432,21 +432,24 @@ export class KentTraffic {
         // the road both ways (the learner wedged against one for the whole watchdog), so the car
         // ahead has to be past the far end, or moving
         const dEnd = ps[Math.min(k, n - 1)] - s;
-        let exitBlocked = false;
-        if (freeD < dEnd + A.L + 2) { const B = freeId ? this.#byId(freeId) : null; exitBlocked = !B || B.v < 2; }
-        // Patience: after 25 s of waiting for a stream that never breaks the car goes (it has 20 s
-        // to get into the run), and the stream eases left for it as it does for any car out on the
-        // centre line. The car behind it then takes its own turn at waiting.
+        const B = freeId ? this.#byId(freeId) : null;
+        // Hold short if a standing queue blocks the run ahead, but follow a moving queue once
+        // there is a clear car-length+ gap and don't freeze a 100 m+ street forever on slow lights traffic.
+        const exitBlocked = freeD < Math.min(dEnd, 45) + A.L + 2 && (!B || (B.v < 2 && !(freeD > A.L + 8 && B.v > 0.3)));
+        // Patience: after 25 s of waiting for a stream that never breaks (or a slow queue with
+        // nothing coming the other way) the car goes (20 s window), and oncoming cars ease left.
         const now = this.clock || 0;
-        if (exitBlocked || (!(A.pkGo > now) && this.#oncomingThrough(A, obstacle, ps[j] - s, dEnd))) {
-          if (!exitBlocked && v < 1) { A.pkT ||= now; if (now - A.pkT > 25) { A.pkT = 0; A.pkGo = now + 20; } }
+        const oncoming = !(A.pkGo > now) && this.#oncomingThrough(A, obstacle, ps[j] - s, dEnd);
+        const waitExit = exitBlocked && (!(A.pkGo > now) || freeD < A.L + 2);
+        if (waitExit || oncoming) {
+          if (v < 1 && (!exitBlocked || !oncoming)) { A.pkT ||= now; if (now - A.pkT > 25) { A.pkT = 0; A.pkGo = now + 20; } }
           const d = ps[j] - front - 1.5;
           want = Math.min(want, Math.sqrt(2 * STOP_BRAKE * Math.max(0, d)));
           // Waiting for oncoming traffic is held (pkT releases it after 25 s); waiting because a
           // stopped car ahead blocks the exit is a queue behind that car, so record its blockId and
           // leave held false so stopT ticks and the ring-breaker / watchdog can clear a jam.
-          if (exitBlocked && freeId) { if (!blockId) blockId = freeId; } else held = true;
-          if (d < freeD) { freeD = d; if (!exitBlocked) freeId = 0; }
+          if (waitExit && freeId) { if (!blockId) blockId = freeId; } else held = true;
+          if (d < freeD) { freeD = d; if (!waitExit) freeId = 0; }
         } else A.pkT = 0;
       }
     }
@@ -1529,8 +1532,14 @@ export class KentTraffic {
     // the lines along the route
     const idxAt = (s) => { let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (ps[m] <= s) lo = m; else hi = m - 1; } return lo; };
     const yawAt = (s) => { const i = Math.max(1, Math.min(n - 2, idxAt(s))); return Math.atan2(px[i + 1] - px[i - 1], pz[i + 1] - pz[i - 1]); };
-    const ev = [], lightNodes = new Set();
-    for (const e of lp.events) if (e.kind === 'lights' && !e.crossing && e.node) lightNodes.add(e.node);
+    const ev = [], lightNodes = new Set(), jLights = [];
+    for (const e of lp.events) if (e.kind === 'lights' && !e.crossing && e.node) {
+      lightNodes.add(e.node);
+      const ln = net.nodes.get(e.node);
+      if (ln) jLights.push({ s: e.s, x: ln.x, z: ln.z });
+    }
+    const litJunction = (e, node) => lightNodes.has(e.node) || node.signals
+      || (e.kind !== 'mini' && jLights.some((l) => e.s - l.s >= -6 && e.s - l.s < 30 && len(l.x - node.x, l.z - node.z) < 35));
     // the path point nearest (x, z) within s0..s1
     const nearestS = (x, z, s0, s1) => { let best = -1, bd = Infinity; for (let i = idxAt(s0); i < n && ps[i] <= s1; i++) { const d = (px[i] - x) ** 2 + (pz[i] - z) ** 2; if (d < bd) { bd = d; best = ps[i]; } } return best; };
     for (const e of lp.events) {
@@ -1565,11 +1574,11 @@ export class KentTraffic {
         // node2: a road we cross on the way in, too close to this one to wait between the two, so the
         // one line answers for both junctions and both have to be clear before we go
         const n2 = e.node2 ? net.nodes.get(e.node2) : null;
-        ev.push({ kind: e.kind, dir: e.dir, yaw: yawAt(e.kind === 'mini' ? e.s : (e.lineS ?? e.s - 4)), s: e.kind === 'mini' ? e.s : (e.lineS ?? e.s - 4), node: e.node, nx: node.x, nz: node.z, node2: n2 ? e.node2 : 0, nx2: n2 ? n2.x : 0, nz2: n2 ? n2.z : 0, signalled: lightNodes.has(e.node) || node.signals, go: false });
+        ev.push({ kind: e.kind, dir: e.dir, yaw: yawAt(e.kind === 'mini' ? e.s : (e.lineS ?? e.s - 4)), s: e.kind === 'mini' ? e.s : (e.lineS ?? e.s - 4), node: e.node, nx: node.x, nz: node.z, node2: n2 ? e.node2 : 0, nx2: n2 ? n2.x : 0, nz2: n2 ? n2.z : 0, signalled: litJunction(e, node), go: false });
       } else if (e.kind === 'turn' && e.dir === 'right') { // turning right across the oncoming lane
         const node = net.nodes.get(e.node); if (!node) continue;
         const line = Math.max(0, e.s - 4);
-        ev.push({ kind: 'right', s: line, yaw: yawAt(line), node: e.node, nx: node.x, nz: node.z, signalled: lightNodes.has(e.node) || node.signals, go: false });
+        ev.push({ kind: 'right', s: line, yaw: yawAt(line), node: e.node, nx: node.x, nz: node.z, signalled: litJunction(e, node), go: false });
       } else if (e.kind === 'zebra') {
         const at = pts[idxAt(e.s + 4.5)]; let rec = null, bd = 144;
         if (at) for (const r of this.crossings.values()) { if (!r.zebra) continue; const d2 = (r.x - at.x) ** 2 + (r.z - at.z) ** 2; if (d2 < bd) { bd = d2; rec = r; } }

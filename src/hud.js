@@ -346,11 +346,13 @@ export class Hud {
     if (n) this.set('limit', this.limitEl, nsl ? '' : String(n));
   }
 
-  /** the instructor: { title, text, coach, faults: {minor, serious, dangerous}, mock } or null */
+  /** the instructor: { title, text, coach, faults: {minor, serious, dangerous}, mock, tone, progress, action } or null */
   lesson(info) {
     this.inLesson = !!info;
     this.coachOn = !!info?.coach;
     if (!info) { conceal(this.lessonEl); this.board(null); return; }
+    const tone = info.tone || 'info';
+    if (this.lessonEl.dataset.tone !== tone) this.lessonEl.dataset.tone = tone;
     const f = info.faults || {};
     const parts = [];
     if (!info.mock) { // tests are marked quietly
@@ -358,8 +360,27 @@ export class Hud {
       if (f.serious) parts.push(`<span class="bad">${f.serious} serious</span>`);
       if (f.dangerous) parts.push(`<span class="bad">${f.dangerous} dangerous</span>`);
     }
-    this.set('l-title', this.lessonEl.querySelector('.l-title'), `${esc(info.title || '')}${parts.length ? ` · ${parts.join(' · ')}` : ''}`, 'innerHTML');
+    const progPill = info.progress?.total ? `<span class="l-step">${info.progress.done}/${info.progress.total}</span>` : '';
+    const progPct = info.progress?.total ? Math.round((info.progress.done / info.progress.total) * 100) : null;
+    this.set('l-title', this.lessonEl.querySelector('.l-title'), `<span class="l-title-row"><span>${esc(info.title || '')}${parts.length ? ` · ${parts.join(' · ')}` : ''}</span>${progPill}</span>${progPct != null ? `<span class="l-prog"><i style="width:${progPct}%"></i></span>` : ''}`, 'innerHTML');
     this.set('l-text', this.lessonEl.querySelector('.l-text'), info.text || '');
+    let cue = this.lessonEl.querySelector('.l-cue');
+    if (!cue) {
+      cue = document.createElement('div');
+      cue.className = 'l-cue hidden';
+      this.lessonEl.querySelector('.l-text')?.after(cue);
+    }
+    if (info.action && !info.real) {
+      const left = info.action.dir === 'left';
+      const label = info.action.done
+        ? `✓ Signalling ${info.action.dir}`
+        : left ? '◀ Signal left (Z)' : 'Signal right (X) ▶';
+      this.set('l-cue', cue, label);
+      this.flag(cue, 'done', !!info.action.done);
+      this.flag(cue, 'hidden', false);
+    } else {
+      this.flag(cue, 'hidden', true);
+    }
     const coach = this.lessonEl.querySelector('.l-coach');
     this.set('l-coach', coach, info.coach || '');
     this.flag(coach, 'hidden', !info.coach);
@@ -475,21 +496,24 @@ export class Hud {
       if (this.last.clutch !== w) { this.last.clutch = w; D.clutchBar.style.width = w; }
       this.flag(D.clutch, 'bite', d.pedal > 0.35 && d.pedal < 0.6);
     }
-    // one warning at a time, by priority
+    // one status/warning chip at a time, by priority (including manual coasting & engine braking)
     const inGear = manual ? d.gear !== 'N' : d.gear === 'D' || d.gear === 'R';
+    const engineBraking = manual && d.engineOn && inGear && d.pedal < 0.05 && d.throttle < 0.05 && car.vF > 3.5 && car.accelSmoothed < -0.65;
     const w = d.stalled && !d.engineOn ? ['red', ICON.alert, 'Stalled']
       : d.parkingBrake && d.engineOn && ((inGear && d.throttle > 0.2) || Math.abs(car.vF) > 0.5) ? ['red', ICON.brake, 'Handbrake on']
+      : d.flags.coasting ? [car.speedKmh > 32 ? 'red' : 'amber', ICON.alert, 'Coasting · clutch up']
       : d.flags.overRev ? ['amber', ICON.up, 'Over-revving · change up']
       : d.flags.labouring ? ['amber', ICON.down, 'Labouring · change down']
+      : engineBraking ? ['green', '', 'Engine braking ✓']
       : null;
     this.warn(w);
   }
   warn(w) {
-    const el = this.dt.warn, key = w ? w[2] : '';
+    const el = this.dt.warn, key = w ? `${w[0]}:${w[2]}` : '';
     if (this.last.warn === key) return;
     this.last.warn = key;
     if (!w) { conceal(el); return; }
-    el.classList.remove('red', 'amber');
+    el.classList.remove('red', 'amber', 'green');
     el.classList.add(w[0]);
     reveal(el, `${w[1]}<span>${w[2]}</span>`);
   }
@@ -742,13 +766,16 @@ export class Hud {
         line(r.points, r.closed);
       }
     }
-    // the way ahead: a dark edge under it so it reads against the roads it runs along
+    // the way ahead: soft outer glow + crisp cyan ribbon matching the 3D road guide
     if (path?.length > 1) {
-      ctx.strokeStyle = 'rgba(10,12,16,0.85)';
-      ctx.lineWidth = 6;
+      ctx.strokeStyle = 'rgba(10,14,22,0.88)';
+      ctx.lineWidth = 6.5;
       line(path);
-      ctx.strokeStyle = 'rgba(53,174,226,1)';
-      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = 'rgba(56,189,248,0.34)';
+      ctx.lineWidth = 5;
+      line(path);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3.2;
       line(path);
     }
     for (const c of cars) {

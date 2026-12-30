@@ -39,13 +39,14 @@ function mesh(geo, mat, { cast = true, receive = false } = {}) {
 }
 
 let blobTex = null;
-export function blobShadow(w, l, opacity = 0.55) {
+export function blobShadow(w, l, opacity = 0.64) {
   if (!blobTex) {
     const c = document.createElement('canvas');
     c.width = c.height = 128;
     const ctx = c.getContext('2d');
-    const g = ctx.createRadialGradient(64, 64, 10, 64, 64, 64);
+    const g = ctx.createRadialGradient(64, 64, 14, 64, 64, 64);
     g.addColorStop(0, 'rgba(0,0,0,1)');
+    g.addColorStop(0.58, 'rgba(0,0,0,0.62)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 128, 128);
@@ -287,9 +288,9 @@ function caliperMesh(r, caliper = 0xb3121b) {
 
 /** Subtle 3D dynamic brake / indicator / reverse light overlays attached to a player car's body. */
 function makeDynamicLights(body, L, W, { ry = 0.72, fy = 0.62, rzOff = 0, fzOff = 0 } = {}) {
-  const matBrake = new THREE.MeshStandardMaterial({ color: 0xcc0000, emissive: 0xdd0000, emissiveIntensity: 1.55, roughness: 0.2 });
-  const matInd = new THREE.MeshStandardMaterial({ color: 0xff9800, emissive: 0xff8000, emissiveIntensity: 1.85, roughness: 0.2 });
-  const matRev = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xf4f8ff, emissiveIntensity: 1.6, roughness: 0.2 });
+  const matBrake = new THREE.MeshStandardMaterial({ color: 0xd80000, emissive: 0xff1414, emissiveIntensity: 2.0, roughness: 0.18 });
+  const matInd = new THREE.MeshStandardMaterial({ color: 0xffa000, emissive: 0xff9200, emissiveIntensity: 2.2, roughness: 0.18 });
+  const matRev = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xf4f8ff, emissiveIntensity: 1.75, roughness: 0.2 });
   const brake = new THREE.Group(), indL = new THREE.Group(), indR = new THREE.Group(), rev = new THREE.Group();
   const rz = -L / 2 - 0.012 + rzOff, fz = L / 2 + 0.012 + fzOff;
   const hw = W * 0.29;
@@ -1466,10 +1467,10 @@ function bikeParts() {
   ]);
   const dark = mergeGeometries([
     tube(cluster, seat, 0.013), tube(head, [bars[0] - 0.02, bars[1] - 0.07], 0.014), tube([bars[0] - 0.02, bars[1] - 0.07], bars, 0.014),
-    tube(bars, bars, 0.012), new THREE.CylinderGeometry(0.012, 0.012, 0.5, 8).rotateZ(Math.PI / 2).translate(0, bars[0], bars[1]),
+    new THREE.CylinderGeometry(0.012, 0.012, 0.5, 8).rotateZ(Math.PI / 2).translate(0, bars[0], bars[1]),
     ...[-1, 1].map((s) => new THREE.CylinderGeometry(0.018, 0.018, 0.11, 8).rotateZ(Math.PI / 2).translate(s * 0.22, bars[0], bars[1])),
     new THREE.SphereGeometry(1, 12, 8).scale(0.07, 0.03, 0.13).translate(0, seat[0] + 0.01, seat[1]),
-  ].filter((g, i) => i !== 3));
+  ]);
   // the fork, about the front hub
   const fork = mergeGeometries([-0.045, 0.045].map((x) => tube([0, 0], [headLow[0] - r, headLow[1] - front], 0.011, x, x * 0.7)));
   const clean = (g) => { const n = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(n.attributes)) if (k !== 'position' && k !== 'normal') n.deleteAttribute(k); return n; };

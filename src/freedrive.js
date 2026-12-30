@@ -33,6 +33,8 @@ export class FreeExam {
     this.prevLim = null;
     this.limDropT = -99;
     this.prevVF = null;
+    this.passing = null;
+    this.cyclistTipT = -99;
   }
 
   get counts() {
@@ -62,6 +64,7 @@ export class FreeExam {
     if (this.rollBack > 1.5 && this.rollMarked < 2) { this.rollMarked = 2; this.fault('serious', 'Control: rolled back a long way on a hill start', 'rollback', 8); }
     else if (this.rollBack > 0.5 && this.rollMarked < 1) { this.rollMarked = 1; this.fault('minor', 'Control: rolled back on a hill start', 'rollback', 8); }
     const mph = car.speedKmh * MPH;
+    this.cyclists(car, world, mph);
     // the limit at the car, or a sensible 30 where a world doesn't post one
     const limit = world.speedLimitAt?.(car.pos.x, car.pos.z) ?? 30;
     if (this.prevLim != null && limit < this.prevLim) this.limDropT = this.t;
@@ -71,7 +74,9 @@ export class FreeExam {
     if (this.held('vfast', !slowingAfterDrop && mph > limit + 10, dt, 1.0)) { this.timers.fast = 0; this.fault('serious', 'Speed (well over the limit)', 'vspeed', 12); }
     else if (this.held('fast', !slowingAfterDrop && mph > limit + 3, dt, 1.5)) this.fault('minor', `Speed (over ${Math.round(limit)})`, 'speed', 10);
     // collisions (impact comes from the car's crash response)
-    if (res?.impact > 6) this.fault('dangerous', 'Control: collision', 'crash', 3);
+    const hitBike = world.traffic?.lastHit?.bike && world.traffic.lastHit.blame !== 'other';
+    if (hitBike && res?.hit) this.fault('dangerous', 'Control: collision with a cyclist', 'crash', 3);
+    else if (res?.impact > 6) this.fault('dangerous', 'Control: collision', 'crash', 3);
     else if (res?.hit || res?.impact > 3) this.fault('serious', 'Control: hit something', 'hit', 3);
     // the learner gearbox: stalling, crunching gears, over-revving
     const d = car.drive;
@@ -81,6 +86,39 @@ export class FreeExam {
       if (this.lastGrinds != null && d.grinds > this.lastGrinds) this.fault('minor', 'Control: gears (crunched)', 'grind', 2);
       this.lastGrinds = d.grinds;
       if (this.held('rev', !!d.flags?.overRev, dt, 1.0)) this.fault('minor', 'Control: over-revving', 'rev', 8);
+    }
+  }
+  // ---- passing cyclists (Highway Code 163): leave at least 1.5 m; under 1.1 m driving fault, under 0.6 m serious ----
+  cyclists(car, world, mph) {
+    const cars = world.traffic?.cars;
+    if (!cars?.length) return;
+    const fx = Math.sin(car.heading), fz = Math.cos(car.heading), deck = world.traffic.me?.deck || 0;
+    let c = null, bd = Infinity;
+    for (const q of cars) {
+      if (!q.bike || q.fx * fx + q.fz * fz < 0.7 || Math.abs((q.deck || 0) - deck) > 2.5) continue;
+      const dx = q.x - car.pos.x, dz = q.z - car.pos.z, al = dx * fx + dz * fz;
+      if (al < 45 && al > -16 && Math.abs(dx * fz - dz * fx) < 5 && Math.abs(al) < bd) { bd = Math.abs(al); c = q; }
+    }
+    const mark = () => {
+      const p = this.passing;
+      this.passing = null;
+      if (p.gap < 0.6) this.fault('serious', 'Clearance: passing a cyclist much too close', 'cyclist', 6);
+      else if (p.gap < 1.1) this.fault('minor', 'Clearance: passing a cyclist too close', 'cyclist', 6);
+    };
+    if (this.passing && this.passing.id !== c?.id) {
+      const old = cars.find((q) => q.id === this.passing.id);
+      if (old && (old.x - car.pos.x) * fx + (old.z - car.pos.z) * fz < 0) mark(); else this.passing = null;
+    }
+    if (!c) return;
+    const dx = c.x - car.pos.x, dz = c.z - car.pos.z;
+    const al = dx * fx + dz * fz, lat = dx * fz - dz * fx, reach = (car.model.length + c.L) / 2;
+    if (Math.abs(al) < reach && mph > 3 && car.vF > c.v) {
+      const p = this.passing || (this.passing = { id: c.id, gap: Infinity });
+      p.gap = Math.min(p.gap, Math.abs(lat) - (car.model.width + c.W) / 2);
+    } else if (this.passing && al < -reach) mark();
+    if (car.drive && al > 12 && Math.abs(lat) < 3.5 && car.vF > c.v && this.t - this.cyclistTipT > 90) {
+      this.cyclistTipT = this.t;
+      this.tip('Cyclist ahead: hold back and leave at least a metre and a half when it is clear to pass.', 'cyclist', 20);
     }
   }
   // ---- traffic lights: crossing the stop line on red (or red+amber) is a serious fault ----
@@ -93,13 +131,14 @@ export class FreeExam {
       if (ay == null) continue;
       let da = Math.abs(ay - car.heading) % (Math.PI * 2); if (da > Math.PI) da = Math.PI * 2 - da;
       const dx = h.x - car.pos.x, dz = h.z - car.pos.z;
-      const along = dx * fx + dz * fz - 2, side = Math.abs(dx * fz - dz * fx);
+      const along = dx * fx + dz * fz - 1.3, side = Math.abs(dx * fz - dz * fx);
       if (da > 0.7 || side > 8 || along > 80 || along < -30) { this.lightAlong.delete(h); continue; }
       if (h.y != null && Math.abs((car.pos.y || 0) - h.y) > 2.5) { this.lightAlong.delete(h); continue; }
       const prev = this.lightAlong.get(h);
       // point it out while there is still room to stop gently
       if (v > 3 && along > 15 && along < 60 && (h.state === 'red' || h.state === 'amber' || h.state === 'redamber')) this.tip(h.state === 'amber' ? 'Amber ahead: stop at the white line unless you are too close to stop safely.' : 'Red light ahead: ease off and stop behind the white line.', 'redahead', 10);
-      if (prev != null && prev > 0 && along <= 0 && v > 0.8 && (h.state === 'red' || h.state === 'redamber')) {
+      const almostGreen = h.state === 'redamber' && world.signals?.nearGreen?.(h.group, ay, 0.5);
+      if (prev != null && prev > 0 && along <= 0 && v > 0.8 && (h.state === 'red' || (h.state === 'redamber' && !almostGreen))) {
         this.fault('serious', 'Response to signals: traffic lights (went through a red)', 'red', 6);
       }
       this.lightAlong.set(h, along);

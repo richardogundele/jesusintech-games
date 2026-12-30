@@ -12,14 +12,13 @@ const GradeShader = {
     // Daylight UK grade: a little contrast and saturation for a sunny day, warm gain against the
     // blue sky's cast, and a light vignette. Saturation stays near 1 so traffic lights, brake
     // lights and signs read true rather than turning to candy.
-    uContrast: { value: 1.09 },
-    uSaturation: { value: 1.06 },
-    uVignette: { value: 0.16 },
-    uLift: { value: new THREE.Vector3(0.002, 0.002, 0.004) },
-    uGain: { value: new THREE.Vector3(1.02, 1.0, 0.97) },
-    // a breath of film grain, strongest in the mid-tones: the clean render reads as a diagram,
-    // and a little texture over everything is what makes the flat surfaces sit in one image
-    uGrain: { value: 0.028 },
+    uContrast: { value: 1.07 },
+    uSaturation: { value: 1.08 },
+    uVignette: { value: 0.12 },
+    uLift: { value: new THREE.Vector3(0.002, 0.003, 0.005) },
+    uGain: { value: new THREE.Vector3(1.01, 1.0, 0.98) },
+    // Whisper-light dither (prevents sky/asphalt banding without noisy film static).
+    uGrain: { value: 0.007 },
     uTime: { value: 0 },
   },
   vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
@@ -46,7 +45,9 @@ export function createPipeline(renderer, camera) {
   const composer = new EffectComposer(renderer, rt);
   composer.setPixelRatio(renderer.getPixelRatio());
   const renderPass = new RenderPass(new THREE.Scene(), camera);
-  const bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.3, 0.5, 1.6);
+  // Threshold 1.12 lets HDR brake lights, amber indicators, traffic lenses, beacons and guide chevrons
+  // carry a clean soft halo while keeping daylight white road markings razor-sharp.
+  const bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.24, 0.55, 1.12);
   // glow is soft anyway: run it at half the composer size (a quarter of the pixels)
   const bloomSetSize = bloom.setSize.bind(bloom);
   bloom.setSize = (w, h) => bloomSetSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));

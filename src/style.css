@@ -778,8 +778,8 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
   background: var(--glass); border: 1px solid var(--hairline); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); box-shadow: var(--shadow); }
 #lesson .l-title { font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); }
 #lesson .l-title .bad { color: var(--red-soft); }
-/* the mock's scoreboard (hud.js board): the fault counter top left, the instructions top right */
-#test-count, #test-checks { background: rgba(10, 14, 20, 0.62); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); color: #f2f2f2; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.12); }
+/* the mock's scoreboard (hud.js board): sleek slate glass matching the teaching cards */
+#test-count, #test-checks { background: rgba(15, 23, 42, 0.84); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); color: #f2f5f9; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.13); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36); }
 #test-count { display: flex; gap: 10px; padding: 5px 10px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; }
 #test-count .tc { opacity: 0.55; white-space: nowrap; display: inline-block; }
 #test-count .tc b { font-size: 16px; letter-spacing: 0; font-variant-numeric: tabular-nums; }
@@ -955,8 +955,9 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 #dt-warn { align-self: center; display: inline-flex; align-items: center; gap: 6px; margin-bottom: var(--sp-2); padding: 6px 13px 6px 10px;
   border-radius: var(--r-pill); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; box-shadow: var(--shadow); }
 #dt-warn svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-#dt-warn.red { background: rgba(196, 36, 28, 0.94); color: #fff; }
-#dt-warn.amber { background: rgba(255, 179, 64, 0.95); color: #1d1404; }
+#dt-warn.red { background: rgba(220, 38, 38, 0.92); color: #fff; border: 1px solid rgba(254, 202, 202, 0.35); }
+#dt-warn.amber { background: rgba(245, 158, 11, 0.94); color: #1c1304; border: 1px solid rgba(254, 243, 199, 0.45); }
+#dt-warn.green { background: rgba(15, 23, 42, 0.86); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.48); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
 
 /* the controls card (H) — anchored to the bottom, like the always-on dock, and laid out wide
    so every group sits side by side with nothing to scroll */
@@ -971,7 +972,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 .btn-close { background: rgba(255, 255, 255, 0.1); border: 0; color: var(--gold); font: 600 var(--fs-sm) var(--font); padding: 7px 14px; border-radius: var(--r-pill); cursor: pointer; }
 .btn-close:hover { background: rgba(255, 255, 255, 0.16); }
 #controls-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--sp-4) var(--sp-6); }
-#controls .sheet #controls-body { grid-template-columns: repeat(5, 1fr); gap: 0 var(--sp-4); }
+#controls .sheet #controls-body { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--sp-3) var(--sp-4); }
 .ctl-group h3 { margin: 0 0 var(--sp-1); font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-2); }
 .ctl-group h3 small { font-size: inherit; color: var(--gold); letter-spacing: inherit; }
 .ctl-row { display: flex; align-items: center; gap: var(--sp-3); padding: 6px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); font-size: var(--fs-sm); }
@@ -991,9 +992,7 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 }
 @media (max-width: 1000px) {
   .hud-bottom-centre { bottom: 10px; }
-
-  #lesson, #toast, #sign-pop, #fault-tip { max-width: min(460px, calc(100vw - 2 * var(--edge))); }
-  #lesson, #sign-pop, #fault-tip { min-width: 0; }
+  #lesson, #toast, #sign-pop, #fault-tip { min-width: 0; }
 }
 @media (max-width: 900px) {
   #mirror { width: 220px; height: 54px; }
@@ -1372,6 +1371,30 @@ h1 { font-family: var(--font-display); font-size: clamp(40px, 9vw, 112px); lette
 }
 .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; }
 .settings-grid section { min-width: 0; }
+@media (max-width: 960px), (max-height: 660px) {
+  .launch-toolbar { padding: 6px 12px 0; gap: 8px; }
+  #launch-tabs button { padding: 8px 11px; font-size: 12px; border-radius: 9px 9px 0 0; }
+  .launch-toolbar .launch-resume { padding: 5px 12px; font-size: 12px; margin-bottom: 5px; }
+  #launcher-body { padding: 12px 16px; }
+  .launch-head { margin-bottom: 8px; }
+  .launch-head h2 { font-size: 21px; margin-top: 2px; }
+  #menu-panel h3 { margin: 12px 4px 6px; font-size: 10px; }
+  #menu-panel h3:first-child { margin-top: 4px; }
+  #menu-panel .set-card { border-radius: 14px; }
+  #menu-panel .set-row { padding: 10px 12px; gap: 6px; }
+  #menu-panel .t { font-size: 13.5px; }
+  #menu-panel .set-row .s { font-size: 11.5px; line-height: 1.35; }
+  #menu-panel .seg button { padding: 6px 4px; font-size: 11.5px; white-space: nowrap; }
+  #menu-panel .seg.seg-sm { min-width: 108px; }
+  #menu-panel .seg.seg-sm button { padding: 5px 8px; font-size: 11.5px; }
+  #menu-panel .set-switch { width: 40px; height: 23px; }
+  #menu-panel .set-switch i { width: 17px; height: 17px; }
+  #menu-panel .set-switch.on i { transform: translateX(17px); }
+  #menu-panel .buy { padding: 6px 13px; font-size: 12px; }
+  #menu-panel .uk-plate input { font-size: 16px; padding: 6px 8px; }
+  #menu-panel .name-row > input { font-size: 13px; padding: 7px 10px; }
+  #menu-panel .set-keys summary { padding: 10px 12px; font-size: 12.5px; }
+}
 @media (max-width: 760px) {
   .settings-grid { grid-template-columns: minmax(0, 1fr); }
   .launch-toolbar { padding-inline: 8px; gap: 5px; }

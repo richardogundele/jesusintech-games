@@ -43,16 +43,18 @@
   backdrop-filter: none !important;
   text-shadow: var(--gta-shadow);
 }
-/* sat-nav and toasts get a subtle dark scrim so sky/sunlight never washes out driving directions */
+/* sat-nav and toasts: unified frosted slate glass with semantic accent */
 #hud #satnav {
-  background: rgba(10, 14, 20, 0.64) !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  border-radius: 10px !important;
-  padding: 8px 12px !important;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35) !important;
-  -webkit-backdrop-filter: blur(5px) !important;
-  backdrop-filter: blur(5px) !important;
-  text-shadow: var(--gta-shadow);
+  background: rgba(15, 23, 42, 0.84) !important;
+  border: 1px solid rgba(255, 255, 255, 0.13) !important;
+  border-left: 4px solid #38bdf8 !important;
+  border-radius: 12px !important;
+  padding: 9px 13px !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38) !important;
+  -webkit-backdrop-filter: blur(12px) !important;
+  backdrop-filter: blur(12px) !important;
+  text-shadow: none;
+  transition: border-color 0.25s ease, transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
 }
 
 /* ---------- bottom left: the radar ---------- */
@@ -131,12 +133,13 @@
   padding-right: var(--edge) !important;
 }
 #toast {
-  padding: 8px 12px !important; border-radius: 10px !important;
-  background: rgba(10, 14, 20, 0.72) !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  -webkit-backdrop-filter: blur(5px) !important;
-  backdrop-filter: blur(5px) !important;
-  text-shadow: var(--gta-shadow);
+  padding: 8px 14px !important; border-radius: 12px !important;
+  background: rgba(15, 23, 42, 0.84) !important;
+  border: 1px solid rgba(255, 255, 255, 0.13) !important;
+  -webkit-backdrop-filter: blur(12px) !important;
+  backdrop-filter: blur(12px) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36) !important;
+  text-shadow: none;
   font-size: clamp(12px, 1.6vh, 15px) !important; font-weight: 500 !important;
   color: var(--gta-white) !important; line-height: 1.35 !important;
   /* wrap rather than overflow: a centred single line longer than its box spills off BOTH sides,
@@ -146,24 +149,62 @@
 }
 /* help text is the one thing GTA does put on a dark panel */
 #hint, #prompt {
-  background: var(--gta-panel) !important; border: none !important; box-shadow: none !important;
-  color: var(--gta-white) !important; border-radius: 3px !important;
+  background: rgba(15, 23, 42, 0.84) !important; border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34) !important; -webkit-backdrop-filter: blur(10px) !important; backdrop-filter: blur(10px) !important;
+  color: var(--gta-white) !important; border-radius: 10px !important;
 }
 
-/* ---------- the instructor, as mission text (frosted dark scrim so bright clouds never wash it out) ---------- */
+/* ---------- the instructor card: sleek dark frosted glass with semantic 4px accent stripe ---------- */
 #hud #lesson {
   padding: 12px 14px !important;
-  border-radius: 10px !important;
-  background: rgba(10, 14, 20, 0.85) !important;
-  border: 1px solid rgba(255, 255, 255, 0.14) !important;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35) !important;
-  -webkit-backdrop-filter: blur(6px) !important;
-  backdrop-filter: blur(6px) !important;
-  text-shadow: var(--gta-shadow);
+  border-radius: 12px !important;
+  background: rgba(15, 23, 42, 0.86) !important;
+  border: 1px solid rgba(255, 255, 255, 0.13) !important;
+  border-left: 4px solid #38bdf8 !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+  -webkit-backdrop-filter: blur(12px) !important;
+  backdrop-filter: blur(12px) !important;
+  text-shadow: none;
+  transition: border-left-color 0.25s ease, box-shadow 0.25s ease, opacity 0.2s ease;
 }
-#lesson .l-title { color: var(--gta-yellow) !important; }
-#lesson .l-text { color: var(--gta-white) !important; }
-#lesson .l-coach { color: var(--gta-white) !important; border-top: none !important; opacity: 0.94; }
+#hud #lesson[data-tone="caution"] { border-left-color: #f59e0b !important; }
+#hud #lesson[data-tone="good"] { border-left-color: #22c55e !important; }
+#hud #lesson[data-tone="danger"] { border-left-color: #ef4444 !important; }
+#lesson .l-title { color: #7dd3fc !important; }
+#hud #lesson[data-tone="caution"] .l-title { color: #fbbf24 !important; }
+#hud #lesson[data-tone="good"] .l-title { color: #4ade80 !important; }
+#hud #lesson[data-tone="danger"] .l-title { color: #f87171 !important; }
+#lesson .l-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#lesson .l-step {
+  flex: none; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 700;
+  letter-spacing: 0.04em; font-variant-numeric: tabular-nums;
+  background: rgba(255, 255, 255, 0.09); color: rgba(240, 244, 248, 0.9);
+}
+#lesson .l-prog {
+  display: block; height: 3px; margin-top: 6px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1); overflow: hidden;
+}
+#lesson .l-prog i {
+  display: block; height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #22c55e);
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+#lesson .l-cue {
+  display: inline-flex; align-items: center; gap: 6px; margin-top: 7px; padding: 3px 10px;
+  border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.03em;
+  background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(245, 158, 11, 0.48); color: #fcd34d;
+  animation: cue-pulse 1.2s ease-in-out infinite;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+#lesson .l-cue.done {
+  background: rgba(34, 197, 94, 0.18); border-color: rgba(34, 197, 94, 0.48); color: #86efac;
+  animation: none;
+}
+#lesson .l-cue.hidden { display: none; }
+@keyframes cue-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.68; } }
+@media (prefers-reduced-motion: reduce) { #lesson .l-cue { animation: none; } }
+#lesson .l-text { color: #f8fafc !important; }
+#lesson .l-coach { color: rgba(226, 232, 240, 0.92) !important; border-top: 1px solid rgba(255, 255, 255, 0.09) !important; margin-top: 7px; padding-top: 7px; opacity: 1; }
 #lesson #lesson-stop-btn { background: rgba(10, 14, 20, 0.72); color: var(--gta-white); border-color: rgba(255, 255, 255, 0.22); transition: background-color 0.18s ease, border-color 0.18s ease; }
 #lesson #lesson-stop-btn.confirm { background: rgba(196, 38, 38, 0.92) !important; border-color: rgba(255, 190, 190, 0.75) !important; color: #fff !important; font-weight: 700; }
 
@@ -187,7 +228,9 @@
   left: auto !important;
   width: auto !important;
 }
-body.dock-collapsed .hud-bottom-right, body.dock-collapsed .hud-bottom-left { bottom: 40px; }
+body.dock-collapsed #hud .hud-bottom-right,
+body.dock-collapsed #hud .hud-bottom-left,
+body.dock-collapsed #hud .hud-bottom-centre { bottom: 42px; }
 #controldock.collapsed .dock-group { display: none; }
 .dock-toggle {
   pointer-events: auto;
@@ -206,13 +249,16 @@ body.dock-collapsed .hud-bottom-right, body.dock-collapsed .hud-bottom-left { bo
 .dock-group { border-right-color: rgba(255, 255, 255, 0.07) !important; }
 
 
-/* Keep the central sight line clear. Both lower corners have fixed footprints so
-   a long instruction never pushes a dial or the map in front of the car. */
+/* Responsive HUD layout grid — every zone has bounded width & height so elements never
+   collide or scatter across Windows DPI scales (125%/150%), 1366x768 laptops, 4:3, or ultrawide. */
 #hud {
-  --radar-h: min(16vh, 145px);
+  --edge: clamp(12px, 1.5vw, 22px);
+  --tl-width: clamp(210px, 24vw, 300px);
+  --panel-width: clamp(235px, 27vw, 344px);
+  --radar-h: clamp(86px, 15.5vh, 142px);
   --map-width: min(calc(var(--radar-h) * 1.41), 21vw);
-  --gauge-size: clamp(92px, min(11vw, 16vh), 158px);
-  --panel-width: min(350px, 31vw);
+  --gauge-size: clamp(84px, min(10.5vw, 15vh), 152px);
+  --speedo-reserve: calc(2 * var(--gauge-size) + clamp(96px, calc(var(--gauge-size) * 0.74), 126px) + var(--edge) + 32px);
 }
 #camera-control {
   display: inline-flex; align-items: center; gap: 2px; white-space: nowrap;
@@ -225,26 +271,46 @@ body.dock-collapsed .hud-bottom-right, body.dock-collapsed .hud-bottom-left { bo
   height: 32px; padding: 0 6px; font-size: inherit;
 }
 #camera-control:focus-within { border-color: var(--gold); }
-.hud-tl-bar { gap: 5px; width: max-content; white-space: nowrap; }
-.hud-top-left { max-width: min(300px, 32vw); }
+.hud-tl-bar { gap: 5px; max-width: 100%; width: max-content; white-space: nowrap; }
+.hud-top-left { max-width: var(--tl-width); }
+#hud #satnav { min-width: 0; max-width: 100%; width: 100%; }
+#hud #satnav .sn-road { max-width: 100%; }
+#hud #test-count { max-width: 100%; flex-wrap: wrap; row-gap: 2px; }
 #hud #exam { flex-wrap: wrap; row-gap: 4px; }
-.hud-top-right { width: var(--panel-width); }
+.hud-top-right { width: var(--panel-width); max-width: calc(100vw - 2 * var(--edge)); }
+/* Top-centre lane sits strictly between top-left and top-right so #mirror, #fault-tip and #sign-pop can never collide */
+#hud .hud-top-centre {
+  top: var(--edge);
+  left: calc(var(--tl-width) + var(--edge) + 10px);
+  right: calc(var(--panel-width) + var(--edge) + 10px);
+  padding: 0;
+}
+#hud #fault-tip,
+#hud #sign-pop {
+  width: min(460px, 100%);
+  max-width: 100%;
+  min-width: 0;
+}
+/* In cockpit / driver-seat view, clear the 3D cabin's physical rear-view mirror at top-centre */
+#hud[data-view="seat"] .hud-top-centre {
+  top: calc(var(--edge) + min(18vh, 118px));
+}
 #hud #lesson { width: 100%; min-width: 0; max-width: none; text-align: left; }
 #lesson .l-title { font-size: 10px; }
-#lesson .l-text { font-size: clamp(13px, 1.55vh, 16px); line-height: 1.35; margin-top: 6px; }
+#lesson .l-text { font-size: clamp(12.5px, 1.55vh, 15.5px); line-height: 1.35; margin-top: 6px; }
 #lesson .l-coach { font-size: 12px; opacity: .86; }
 #lesson #lesson-stop-btn { margin: 9px 0 0; }
 #test-checks {
-  max-width: 100%; max-height: min(14vh, 124px); overflow-y: auto;
+  width: 100%; max-width: 100%; max-height: min(13vh, 116px); overflow-y: auto;
   scrollbar-width: thin; pointer-events: auto;
 }
 #hud #mirror {
-  position: relative; width: clamp(88px, 23vw, 296px); height: auto; aspect-ratio: 4;
+  position: relative; width: min(296px, 100%, 23vw); height: auto; aspect-ratio: 4;
   border-radius: 4px;
 }
 #hud .door-mirror {
-  position: absolute; top: 49%; transform: translateY(-50%);
-  width: clamp(60px, min(15vw, 23vh), 188px);
+  position: absolute; top: 50%; transform: translateY(-50%);
+  width: clamp(60px, min(13.5vw, 20vh), 182px);
   height: auto; aspect-ratio: 1.6; border-radius: 4px;
 }
 #hud #mirror-l { left: var(--edge); }
@@ -257,49 +323,103 @@ body.dock-collapsed .hud-bottom-right, body.dock-collapsed .hud-bottom-left { bo
 #hud #speedo { --dial: var(--gauge-size); }
 .hud-bottom-left {
   width: var(--map-width); overflow: hidden; border-radius: 13px;
-  background: rgba(11,16,23,.89); box-shadow: 0 3px 14px #0006;
+  background: rgba(15, 23, 42, 0.86); border: 1px solid rgba(255, 255, 255, 0.12);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
 }
 #hud #radar { margin: 0; }
 #hud #minimap { display: block; }
 #hud #ctl-tip { display: none; }
 #hud .hud-bottom-centre {
-  left: calc(var(--map-width) + var(--edge));
-  right: calc(2 * var(--gauge-size) + 122px + var(--edge));
+  left: calc(var(--map-width) + var(--edge) + 10px);
+  right: var(--speedo-reserve);
   bottom: var(--edge);
+  padding-left: 0 !important;
+  padding-right: 0 !important;
 }
 #hud .capsule { white-space: normal; line-height: 1.3; padding: 8px 12px; }
 #hud[data-view="foot"] .hud-bottom-centre { right: var(--edge); }
 #hud[data-view="seat"] .hud-bottom-centre {
-  right: min(66%, calc(50% + 24vh)); align-items: flex-start;
+  right: max(var(--speedo-reserve), min(58%, calc(50% + 18vh)));
+  align-items: flex-start;
 }
 #hud[data-view="seat"] .hud-bottom-centre > div { text-align: left; }
-@media (max-width: 960px) {
-  #hud { --edge: 12px; --panel-width: 33vw; }
-  #hud #settings-btn { font-size: 12px; padding-inline: 8px; }
-  #hud #camera-view { min-width: 0; padding-inline: 4px; }
-  #hud #test-count { gap: 5px; font-size: 9px; }
-  #hud #lesson { padding: 8px 10px !important; }
-  #hud #lesson .l-text, #hud #lesson .l-coach { font-size: 12px; }
-  #hud[data-view="seat"] .hud-bottom-centre { right: calc(2 * var(--gauge-size) + 122px + var(--edge)); }
-}
-@media (max-width: 740px), (max-height: 530px) {
-  #hud { --gauge-size: 82px; }
-  #hud .capsule { padding: 6px; font-size: 12px; overflow-wrap: anywhere; max-width: 100%; }
-  #hud .hud-tl-bar { flex-wrap: wrap; }
-}
 
-@media (max-width: 800px) {
-  #hud .hud-top-centre { top: 58px; }
+/* Compact top-left settings bar on smaller or shorter PC screens */
+@media (max-width: 1120px), (max-height: 680px) {
+  #camera-control { padding-left: 4px; min-height: 28px; font-size: 11.5px; }
+  #camera-control > span { display: none; }
+  #hud #settings-btn { padding: 4px 10px; font-size: 11.5px; min-height: 28px; }
+  #hud #camera-view { height: 26px; padding: 0 5px; font-size: 11.5px; }
+  #hud #mute-btn { min-width: 28px; height: 28px; padding: 4px 6px; }
+  #hud #mute-btn svg { width: 14px; height: 14px; }
+  #hud .hud-tl-bar { gap: 4px; }
 }
-@media (max-width: 599px) {
-  #hud .hud-tl-bar { width: min(100%, 300px); }
-  #hud .hud-bottom-centre, #hud[data-view="seat"] .hud-bottom-centre {
-    left: 0; right: 0; bottom: calc(48px + max(130px, var(--radar-h) + 46px)); align-items: center;
+/* Short laptop viewports (e.g. 1366x768 or 1080p at 150% Windows scaling with browser chrome) */
+@media (max-height: 680px) {
+  #hud {
+    --radar-h: clamp(74px, 13.5vh, 114px);
+    --gauge-size: clamp(78px, min(10vw, 13.5vh), 124px);
   }
+  #hud .door-mirror { width: clamp(56px, min(12vw, 16.5vh), 146px); top: 52%; }
+  #hud #lesson { padding: 8px 11px !important; }
+  #lesson .l-text { font-size: 12.5px; margin-top: 4px; }
+  #lesson .l-coach { font-size: 11.5px; margin-top: 5px; padding-top: 5px; }
+  #lesson #lesson-stop-btn { margin-top: 6px; padding: 4px 11px; }
+  #test-checks { max-height: 82px; font-size: 11.5px; }
+  #hud #satnav { padding: 6px 10px !important; gap: 8px; }
+  #hud #satnav .sn-arrow { width: 30px; height: 30px; }
+  #hud #satnav .sn-dist { font-size: 18px; }
+  #hud #fault-tip, #hud #sign-pop { padding: 8px 12px; }
+  #hud #fault-tip .ft-do, #hud #sign-pop .sp-text { font-size: 12px; line-height: 1.35; }
 }
-/* In a narrow cockpit the physical rear mirror sits closer to the left edge. */
+/* Medium-narrow PC windows / high DPI scaling */
+@media (max-width: 960px) {
+  #hud {
+    --edge: 12px;
+    --tl-width: clamp(185px, 27vw, 240px);
+    --panel-width: clamp(205px, 29vw, 270px);
+    --gauge-size: clamp(74px, 9.2vw, 104px);
+  }
+  #hud #settings-btn { font-size: 11px; padding: 3px 8px; min-height: 26px; }
+  #camera-control { min-height: 26px; font-size: 11px; }
+  #hud #camera-view { min-width: 0; height: 24px; padding: 0 4px; font-size: 11px; }
+  #hud #mute-btn { min-width: 26px; height: 26px; padding: 3px 5px; }
+  #hud #mute-btn svg { width: 13px; height: 13px; }
+  #hud #test-count { gap: 5px; font-size: 9.5px; padding: 4px 7px; }
+  #hud #test-count .tc b { font-size: 13px; }
+  #hud #lesson { padding: 8px 10px !important; }
+  #lesson .l-text, #lesson .l-coach { font-size: 12px; }
+  #hud[data-view="seat"] .hud-bottom-centre { right: var(--speedo-reserve); }
+}
+/* Below 660px wide, drop top-centre cleanly beneath the top bar and lift bottom-centre above instruments */
+@media (max-width: 660px) {
+  #hud .hud-top-centre {
+    top: 46px;
+    left: var(--edge);
+    right: var(--edge);
+  }
+  #hud[data-view="seat"] .hud-top-centre { top: calc(46px + min(14vh, 92px)); }
+  #hud .hud-bottom-centre,
+  #hud[data-view="seat"] .hud-bottom-centre,
+  body.dock-collapsed #hud .hud-bottom-centre {
+    left: var(--edge);
+    right: var(--edge);
+    bottom: calc(46px + max(116px, var(--radar-h) + 46px));
+    align-items: center;
+  }
+  #hud .hud-bottom-centre > div { text-align: center; }
+}
+@media (max-width: 740px), (max-height: 520px) {
+  #hud { --gauge-size: 72px; }
+  #hud .capsule { padding: 5px 9px; font-size: 11.5px; overflow-wrap: anywhere; max-width: 100%; }
+  #hud .hud-tl-bar { flex-wrap: wrap; width: auto; }
+}
+/* Narrow cockpit view: shrink gauges & top-left smoothly via standard tokens (no CSS zoom) */
 @media (max-aspect-ratio: 8/5) and (max-width: 1200px) {
-  #hud[data-view="seat"] .hud-top-left { max-width: 24vw; zoom: .8; }
+  #hud[data-view="seat"] {
+    --tl-width: min(220px, 24vw);
+    --gauge-size: clamp(74px, min(9vw, 13vh), 104px);
+  }
   #hud[data-view="seat"] .hud-tl-bar { flex-wrap: nowrap; width: max-content; white-space: nowrap; }
-  #hud[data-view="seat"] #speedo { zoom: .75; }
 }

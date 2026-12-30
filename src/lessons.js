@@ -15,6 +15,7 @@ import { buildKentRoute, KENT_ROUTES, idxAtS, shiftSpec, CENTRES, PARK_R, PARK_E
 import { pedalsManual, pedalsAuto, gearFor } from './pedals.js';
 import { seeded, estimateMinutes, longerWay, sameLine, signsOnRoute } from './kent/test-routes.js';
 import { scoreSheet, debrief } from './dl25.js';
+import { buildGuideRibbon, updateGuideRibbon } from './road-guide.js';
 import { Coach } from './coach.js';
 
 const BAY_X = BAYS[8].x;
@@ -327,8 +328,8 @@ export class LessonRun {
     } else if (!def.mock && (def.id === 'moveoff' || def.id === 'wm-moveoff')) {
       this.check('Move off safely: mirrors (Q), signal right (X)', 45);
     }
-    // emerging give-way lines: where the route crosses the mouth of the side road
-    if (!def.mock) this.guide = guideLine(this.route.pts, world.heightAt);
+    // Animated ground-projected lane ribbon with scrolling chevrons (practice lessons only; never mock or real tests)
+    if (!def.mock && !def.real) this.guide = guideLine(this.route.pts, world.heightAt, this.events);
     if (this.guide) world.scene.add(this.guide);
     if (this.kent) {
       // each event remembers where the manoeuvre before it ended, so a signal still on from that one
@@ -788,9 +789,32 @@ export class LessonRun {
       else if (along > 1.0 && Math.abs(car.vF) < 0.4) this.coachText = 'Alongside front car — check all round (Q), select R, and reverse slowly into the bay.';
       else if (along > -1.0) this.coachText = 'Pull up alongside the front car, about a metre out, then stop.';
     }
+    if (this.guide) {
+      updateGuideRibbon(this.guide, { s: this.s, t: this.t, visible: !this.independent, alert: this.estop?.state === 'braking', dt });
+    }
     for (const c of this.checks) if (c.st === 'now' && this.s > c.endS + 10) c.st = 'ok'; // carried out with nothing marked
     const hudTitle = this.independent ? 'Independent driving · follow the sat nav' : this.parkReps > 1 ? `${this.def.title} · spot ${this.parkRep}/${this.parkReps}` : this.def.title;
-    this.hooks.hud({ text: this.text, coach: this.coachText, faults: this.counts(), mock: !!this.def.mock, real: !!this.def.real, checks: this.checks.slice(-5), title: hudTitle });
+    // Live visual cues for lessons & coached mocks (silent in the real exam): semantic accent tone,
+    // step progress, and live indicator prompt that turns green once you signal.
+    let action = null, tone = 'info';
+    if (!this.def.real) {
+      if (!this.independent) {
+        let wantSig = null;
+        for (const e of this.events) {
+          if (e.done) continue;
+          const sig = signalFor(e, s);
+          if (sig) { wantSig = sig; break; }
+        }
+        if (wantSig) action = { dir: wantSig, done: ctl.indicator === wantSig };
+      }
+      if (this.estop?.state === 'braking') tone = 'danger';
+      else if (action?.done || (this.coachText && /good|clean|well done|inside the space|textbook|ready to drive/i.test(this.coachText))) tone = 'good';
+      else if (action || this.meetWait || this.cyclistBy(car, 35, 0) || atStopHazard) tone = 'caution';
+    }
+    const progress = !this.def.real && this.checks.length
+      ? { done: this.checks.filter((c) => c.st === 'ok').length, total: this.checks.length }
+      : null;
+    this.hooks.hud({ text: this.text, coach: this.coachText, faults: this.counts(), mock: !!this.def.mock, real: !!this.def.real, checks: this.checks.slice(-5), title: hudTitle, tone, progress, action });
   }
   /**
    * The examiner keeps an eye on the clock. A route is planned to about a quarter of an hour, but what
@@ -817,9 +841,10 @@ export class LessonRun {
   watchClock(car) {
     const g = this.def.generated;
     // (once corrected it is left alone; a clock hook, which lesson-check --clock has, goes on being told)
-    if ((this.cut && !this.hooks.clock) || g.wholeCity || !this.moved || this.t < (this.clockT ?? 240)) return;
+    if ((this.cut && !this.hooks.clock) || !this.moved || this.t < (this.clockT ?? 240)) return;
     this.clockT = this.t + 3;
-    const s = this.s, K = g.timeK || 1, LATE = 16.4, EARLY = 14, SOON = 14, MID = 14.7, ROOM = 15.5, LAST = 5;
+    const whole = !!g.wholeCity;
+    const s = this.s, K = g.timeK || 1, LATE = whole ? 41.8 : 16.4, EARLY = whole ? 27 : 14, SOON = 14, MID = 14.7, ROOM = 15.5, LAST = 5;
     if (this.dist > 6 || this.estop?.state === 'braking') return;
     // The pull-ups and the manoeuvre still to come. One under way, or about to be asked for: not now.
     // An ordinary pull-up further on does not stop a late test being brought back -- it is asked for
@@ -831,7 +856,9 @@ export class LessonRun {
     const left = estimateMinutes(this.route, s) * K, end = this.t / 60 + left;
     this.hooks.clock?.({ t: this.t, s, end });
     if (this.cut) return;
-    if (end < SOON) { if (!todo.length && left <= LAST && end < SOON - 0.3 * Math.max(0, left - 2)) this.goLonger(car, s, K, end, [EARLY + 0.2 - end, MID - end, ROOM - end]); return; }
+    if (!whole && end < SOON) { if (!todo.length && left <= LAST && end < SOON - 0.3 * Math.max(0, left - 2)) this.goLonger(car, s, K, end, [EARLY + 0.2 - end, MID - end, ROOM - end]); return; }
+    // Whole-city mocks only trim optional loops in the destination town (last ~15 min), never the link crossing.
+    if (whole && left > 15) return;
     // (with more than five minutes to go the clock is less sure of the end, so it has to say later still)
     if (end <= LATE + (todo.length ? 0.15 * Math.max(0, left - 5) : 0) || !(this.spec.vias || []).some((v, i) => this.viaS[i] > s + 10)) return;
     // Only an ordinary pull-up is moved. The angled start's parked car is already standing where it
@@ -927,7 +954,7 @@ export class LessonRun {
     this.events = [...keep, ...fresh];
     this.endEv = fresh.find((e) => e.kind === 'pullup' || e.kind === 'baypark' || e.kind === 'parallel') || this.endEv;
     this.track(car);
-    if (this.guide) { this.world.scene.remove(this.guide); this.guide.geometry.dispose(); this.guide = guideLine(this.route.pts, this.world.heightAt); this.world.scene.add(this.guide); }
+    if (this.guide) { this.world.scene.remove(this.guide); this.guide.geometry.dispose(); this.guide.material?.dispose?.(); this.guide = guideLine(this.route.pts, this.world.heightAt, this.events); this.world.scene.add(this.guide); }
     this.satnav = { next: null, called: {} };
     // Said now when nothing on the screen is a direction to lose (the sat nav card gives those during
     // independent driving). When the examiner is directing, it goes with the next direction instead:
@@ -1277,10 +1304,13 @@ export class LessonRun {
   /** Kent events: lights by signal group, zebras by who is there, roundabout lanes, slip roads, stops */
   kentEvent(e, car, s, mph, dt, crossed, signalled, mirrors) {
     const net = this.world.net, here = this.route.pts[this.idx];
-    if (e.kind === 'lights' && !e.done && crossed(e.lineS - FRONT)) { // the front of the car over the stop line
+    if (e.kind === 'lights' && !e.done && crossed(e.lineS - FRONT + 0.7)) { // front clearly past the painted stop line (avoids false faults when stopping right on the paint)
       e.done = true;
-      const st = this.world.signals.stateFor(e.group, car.heading);
-      if (st === 'red' || st === 'redamber') this.fault('serious', 'Response to signals: traffic lights');
+      // Judge against the approach road's heading (the signal head you face), not car.heading, so turning left/right on green never reads the cross street's red phase
+      const yaw = this.route?.pts?.length > 2 ? headingAtS(this, Math.max(0, (e.lineS ?? e.s) - 4)) : car.heading;
+      const st = this.world.signals.stateFor(e.group, yaw);
+      const almostGreen = st === 'redamber' && this.world.signals.nearGreen?.(e.group, yaw, 0.5);
+      if (st === 'red' || (st === 'redamber' && !almostGreen)) this.fault('serious', 'Response to signals: traffic lights');
     }
     if (e.kind === 'zebra' && !e.done) {
       // someone on it, or waiting, while there was still room to stop: give way (people who step out
@@ -1646,7 +1676,7 @@ export class LessonRun {
     this.legLock = null;
     if (this.coach) this.coach.open.length = 0;
     this.track(car);
-    if (this.guide) { this.world.scene.remove(this.guide); this.guide.geometry.dispose(); this.guide = guideLine(this.route.pts, this.world.heightAt); this.world.scene.add(this.guide); }
+    if (this.guide) { this.world.scene.remove(this.guide); this.guide.geometry.dispose(); this.guide.material?.dispose?.(); this.guide = guideLine(this.route.pts, this.world.heightAt, this.events); this.world.scene.add(this.guide); }
     this.satnav = { next: null, called: {} };
     if (home) this.say(signsEnd ? "Thank you, that's the end of the independent driving. We're a little behind time, so I'll direct you back a shorter way. Follow the road ahead unless I ask you to turn." : this.independent ? "We're a little behind time, so the sat nav will take us back a shorter way." : "We're a little behind time, so I'll take you back a shorter way. Follow the road ahead unless I ask you to turn.");
     else this.say(this.independent ? (this.indepMode === 'signs' ? `That's fine. Follow the signs for ${this.signsTarget} again when you can.` : 'Sat nav: route recalculated.') : "That's fine, I'll take you back on to the route. Follow the road and I'll direct you.");
@@ -1818,8 +1848,8 @@ export class LessonRun {
     this.route.parkedCars = [...prevCars, ...(this.route.parkedCars || [])];
     this.spec = this.route.spec;
     this.viaS = viaPositions(this.route);
-    if (this.guide) { this.world.scene.remove(this.guide); this.guide.geometry?.dispose?.(); }
-    this.guide = !this.def.mock ? guideLine(this.route.pts, this.world.heightAt) : null;
+    if (this.guide) { this.world.scene.remove(this.guide); this.guide.geometry?.dispose?.(); this.guide.material?.dispose?.(); }
+    this.guide = !this.def.mock && !this.def.real ? guideLine(this.route.pts, this.world.heightAt, this.events) : null;
     if (this.guide) this.world.scene.add(this.guide);
     this.events = this.route.events.map((e) => ({ ...e }));
     this.endEv = this.events.find((e) => e.kind === 'pullup' || e.kind === 'baypark' || e.kind === 'parallel');
@@ -1895,7 +1925,7 @@ export class LessonRun {
   }
 
   dispose() {
-    if (this.guide) { this.world.scene.remove(this.guide); this.guide.geometry.dispose(); }
+    if (this.guide) { this.world.scene.remove(this.guide); this.guide.geometry.dispose(); this.guide.material?.dispose?.(); }
     for (const e of this.events || []) if (e.parkedH) { this.hooks.removeParked?.(e.parkedH); e.parkedH = null; }
     if (this.kent) this.hooks.satnav?.(null);
   }
@@ -1974,25 +2004,8 @@ function viaPositions(route) {
 }
 
 /** A soft blue line on the road along the lesson route. */
-function guideLine(pts, heightAt = null) {
-  const pos = [], idx = [];
-  let prevY = null;
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
-    let dx = b.x - a.x, dz = b.z - a.z;
-    const l = Math.hypot(dx, dz) || 1;
-    dx /= l; dz /= l;
-    // lie on the road: the ground under this point (and a flyover deck, via prevY), not a fixed height
-    const y = (heightAt ? (prevY = heightAt(pts[i].x, pts[i].z, prevY)) : 0) + 0.045;
-    pos.push(pts[i].x + dz * 0.18, y, pts[i].z - dx * 0.18, pts[i].x - dz * 0.18, y, pts[i].z + dx * 0.18);
-    if (i < pts.length - 1) { const k = i * 2; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: new THREE.Color(0x35aee2).multiplyScalar(1.4), transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }));
-  m.renderOrder = 2;
-  return m;
+function guideLine(pts, heightAt = null, events = null) {
+  return buildGuideRibbon(pts, heightAt, events);
 }
 
 // ---------- dev: a careful driver, to prove a clean drive scores zero faults ----------
@@ -2436,8 +2449,10 @@ function carefulKent(run, car, st, bad) {
         if (al < -1 || al > 25 || latC > 0 || latC < -3.2) continue;
         // oncoming or stopped across the road, never a same-way car queued ahead in our own lane
         // (easing left behind our own queue pushed lat > 0.5 m so traffic behind tried to overtake)
-        if (!(c.fx * fx + c.fz * fz < -0.5 || (c.v < 0.5 && c.fx * fx + c.fz * fz < 0.5))) continue;
-        need = Math.max(need, (c.W || 1.9) / 2 + car.model.width / 2 + 0.35 + latC);
+        const cosC = c.fx * fx + c.fz * fz;
+        if (!(cosC < -0.5 || (c.v < 0.5 && cosC < 0.5))) continue;
+        const cw = Math.min(1.4, ((c.W || 1.9) / 2) * Math.abs(cosC) + ((c.L || 4.6) / 2) * Math.abs(c.fx * fz - c.fz * fx));
+        need = Math.max(need, cw + car.model.width / 2 + 0.35 + latC);
       }
       if (need > 0) meetOff = Math.max(0, Math.min(room, run.lat + need)); // (never to the right: a car already right of its line was steered further over)
     }
@@ -2460,7 +2475,7 @@ function carefulKent(run, car, st, bad) {
   // (the gearbox car only, like the walker look-ahead: the arcade car's runs stay exactly as they were)
   // Ahead of st.blockedT now, so that being held here counts as being blocked and the back-off above
   // can reverse out of it, rather than the car sitting nose to nose for the rest of the run.
-  if (car.drive && Math.abs(v) < 1.5 && traffic.some((c) => { const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz; return al > 0 && al < 5.5 && Math.abs(dx * fz - dz * fx) < 2.6; })) want = Math.min(want, 0);
+  if (car.drive && Math.abs(v) < 1.5 && traffic.some((c) => { const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz, par = Math.abs(c.fx * fx + c.fz * fz) > 0.85; return al > 0 && al < 5.5 && Math.abs(dx * fz - dz * fx) < (par ? (c.W || 1.9) / 2 + car.model.width / 2 + 0.15 : 2.6); })) want = Math.min(want, 0);
   // ...nor with one coming across my nose that will be there within 3 s. Pulling out behind a car that had
   // just gone by, the learner took the gap the next one was driving into, 8 m off at 5 m/s, and the two met
   // in the junction (Stoke seed 6, Zion Street).
@@ -2815,7 +2830,10 @@ function passCyclist(run, car, st, out, bad) {
   const dx = B.x - car.pos.x, dz = B.z - car.pos.z, al = dx * fx + dz * fz, lat = dx * fz - dz * fx + run.lat;
   const need = (car.model.width + B.W) / 2 + 1.6 - lat;
   if (al < half || lat < -0.3 || need < 0.05 || need > 3) return 0;
-  if (al > half + 9 + 2.5 * Math.max(0, v - B.v)) return 0; // not yet: out from well back is a long way on the wrong side
+  // pathClear's followAt holds behind a moving cyclist at stopIn(g - 1) = B.v (13-16 m at 12-15 mph);
+  // include that steady-state following gap so the learner can overtake after matching the cyclist's speed.
+  const followAl = half + 9 + (B.v * B.v) / (2 * BRAKE);
+  if (al > followAl + 2.5 * Math.max(0, v - B.v)) return 0; // not yet: out from well back is a long way on the wrong side
   let last = al; // the furthest of a close group: they are passed in one go, so that is what has to fit
   for (let more = true; more;) {
     more = false;
@@ -2847,8 +2865,8 @@ function passCyclist(run, car, st, out, bad) {
 function headOn(run, car) {
   const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
   return (run.world.traffic?.cars || []).some((c) => {
-    const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz;
-    return al > 0 && al < 10 && Math.abs(dx * fz - dz * fx) < 3 && c.v < 0.3 && c.fx * fx + c.fz * fz < -0.3;
+    const dx = c.x - car.pos.x, dz = c.z - car.pos.z, al = dx * fx + dz * fz, cos = c.fx * fx + c.fz * fz;
+    return al > 0 && al < 10 && Math.abs(dx * fz - dz * fx) < (cos < -0.85 ? (c.W || 1.9) / 2 + car.model.width / 2 + 0.35 : 3) && c.v < 0.3 && cos < -0.3;
   });
 }
 /** a traffic car right on my nose (our bodies touching or nearly) */
@@ -2939,7 +2957,14 @@ function pathClear(run, car, want, ease = 0, bikePad = 0.85) { // bikePad: the e
         // turning right past a car stopped at the mouth, the tail swung through it (Driveuk seed 5).
         // A standing car is passed close (0.1 m: it is not going anywhere, and waiting 0.35 m off a car
         // at the opposite stop line, inside the junction mid-turn, held the lights' queue and me for ever)
-        if (!boxesMeet(px, pz, tx / tl, tz / tl, car.model.length, 2 * (myW + (dot < -0.5 ? -0.15 : lv < 0.5 ? -0.25 : 0)), x, z, hx, hz, L, W)) { close(); continue; }
+        const crawlOpp = dot < -0.95 && lv < 1.5 && Math.abs(car.vF) < 1.5;
+        let bend = 1;
+        if (crawlOpp && i >= 3 && i + 3 < n) {
+          bend = Math.atan2(pts[i + 3].x - p.x, pts[i + 3].z - p.z) - Math.atan2(p.x - pts[i - 3].x, p.z - pts[i - 3].z);
+          bend = Math.abs(Math.atan2(Math.sin(bend), Math.cos(bend)));
+        }
+        const pad = lv < 0.5 && dot >= -0.5 ? -0.25 : crawlOpp && bend < 0.12 ? -0.25 : dot < -0.5 ? -0.15 : 0;
+        if (!boxesMeet(px, pz, tx / tl, tz / tl, car.model.length, 2 * (myW + pad), x, z, hx, hz, L, W)) { close(); continue; }
       } else {
         // distance from the path point to the box (people are a 0.6 m box with no heading)
         const al = Math.max(0, Math.abs(dx * hx + dz * hz) - L / 2), la = Math.max(0, Math.abs(dx * hz - dz * hx) - W / 2);

@@ -45,6 +45,8 @@ const BOOL = ['--colliders', '--quiet', '--events', '--trace', '--hash', '--said
 // --dump s0,s1: print the route's points between those arc lengths (x, z, s, way, lane, park, manoeuvre offset)
 if (args.includes('--watch')) BOOL.push();
 const ids = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--') && !BOOL.includes(args[i - 1])));
+const BIKES = Number(opt('bikes', '10'));
+if (!Number.isFinite(BIKES) || BIKES < 0) { console.error(`--bikes expects a non-negative number (got ${JSON.stringify(opt('bikes'))})`); process.exit(2); }
 
 // ---------- bundle ----------
 const STUB_NAMES = {
@@ -141,7 +143,7 @@ function makeRegion(id) {
     const dx = Math.sin(heading) * 3, dz = Math.cos(heading) * 3;
     return (heightAt(x + dx, z + dz, prevY) - heightAt(x - dx, z - dz, prevY)) / 2;
   };
-  const traffic = new G.KentTraffic({ net, scene, signals, bodies: G.TRAFFIC, buildCar: stubCar, buildPedestrian: stubPed, rnd, maxCars: 80, maxPeds: 55, maxBikes: +opt('bikes', 10), buildCyclist: () => ({ ...stubCar({ dims: { L: 1.8, W: 0.6 } }), length: 1.8, width: 0.6 }), groundY: heightAt, gradeAt });
+  const traffic = new G.KentTraffic({ net, scene, signals, bodies: G.TRAFFIC, buildCar: stubCar, buildPedestrian: stubPed, rnd, maxCars: 80, maxPeds: 55, maxBikes: BIKES, buildCyclist: () => ({ ...stubCar({ dims: { L: 1.8, W: 0.6 } }), length: 1.8, width: 0.6 }), groundY: heightAt, gradeAt });
   const rbs = [...net.roundabouts.values()].map((rb) => ({ name: rb.id, x: rb.x, z: rb.z, lane: rb.laneRadius(1), outer: rb.r, sense: rb.sense }));
   const colliders = new G.Colliders();
   let last = 0;

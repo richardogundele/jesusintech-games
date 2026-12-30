@@ -66,11 +66,17 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const camera = new THREE.PerspectiveCamera(62, viewW() / viewH(), 0.3, 12000);
 const pipeline = createPipeline(renderer, camera);
-window.addEventListener('resize', () => {
-  camera.aspect = viewW() / viewH();
+const syncViewport = () => {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (renderer.getPixelRatio() !== dpr) renderer.setPixelRatio(dpr);
+  const vw = viewW(), vh = viewH();
+  camera.aspect = vw / vh;
   camera.updateProjectionMatrix();
-  renderer.setSize(viewW(), viewH());
-  pipeline.setSize(viewW(), viewH());
+  renderer.setSize(vw, vh);
+  pipeline.setSize(vw, vh);
+};
+window.addEventListener('resize', () => {
+  syncViewport();
   hud?.syncDockHeight?.();
 });
 // All three mirrors stay available in every driving view. Outside the cockpit, the HUD
@@ -155,18 +161,17 @@ function drawMirror(m, el) {
 }
 const draw = () => {
   const vw = viewW(), vh = viewH();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
   renderer.getSize(_rSize);
-  if (_rSize.x !== vw || _rSize.y !== vh) {
-    camera.aspect = vw / vh;
-    camera.updateProjectionMatrix();
-    renderer.setSize(vw, vh);
-    pipeline.setSize(vw, vh);
+  if (_rSize.x !== vw || _rSize.y !== vh || renderer.getPixelRatio() !== dpr) {
+    syncViewport();
   }
   if (!renderer.domElement.width || !renderer.domElement.height) return; // minimised / zero-size window
   updateCulling(camera.position);
   // from the driver's seat, the cabin stands in for the car's body (only while the camera is really there:
   // the menu and the cutscenes have their own)
-  const cabin = inCabin(), live = !!car && mode === 'car' && !hud.el.classList.contains('hidden');
+  const pausedOverlay = gamePaused || controlsOpen || faultsOpen;
+  const cabin = inCabin(), live = !!car && mode === 'car' && !pausedOverlay && !hud.el.classList.contains('hidden');
   const auto = renderer.shadowMap.autoUpdate;
   if (live) {
     renderer.shadowMap.autoUpdate = false;
@@ -273,18 +278,24 @@ cameraPicker.addEventListener('change', () => {
   setCamera(Number(cameraPicker.value));
   cameraPicker.blur();
 });
+canvas.addEventListener('pointerdown', () => {
+  if (document.activeElement === cameraPicker) cameraPicker.blur();
+});
 const SEAT = 3;
 const driverSeat = new DriverSeat();
 let seated = false; // the camera was last placed in the driver's seat
 const inCabin = () => seated && !!car && camera.position.distanceToSquared(desired) < 0.5;
 const glance = { yaw: 0, code: null, back: false, at: 0 }; // looking round with F / G: where the head is (+ = left), the key, and whether it was tapped twice (over the shoulder)
 function setCamera(m) {
+  const prev = camMode;
   camMode = state.cam = ((m % CAM_VIEWS.length) + CAM_VIEWS.length) % CAM_VIEWS.length;
   cameraPicker.value = String(camMode);
   save();
-  // Cut cleanly between mounted views. Interpolating through the roof hides the road.
-  if (car && mode === 'car' && !eyeShot) snapCamera();
-
+  // Glide smoothly between Chase (0) and Wide (1); cut cleanly into/out of Bonnet and Driver's seat.
+  if (car && mode === 'car' && !eyeShot) {
+    if (prev <= 1 && camMode <= 1) camGlide = 0.55;
+    else snapCamera();
+  }
 }
 let camShake = 0, crashCooldown = 0; // a jolt + a short mute so one bump doesn't spam the crash sound
 let cutscene = null;
@@ -473,17 +484,25 @@ function trapModalTab(e, el) {
     .filter((n) => n.offsetParent !== null);
   if (!focusables.length) return false;
   const first = focusables[0], last = focusables[focusables.length - 1];
-  if (e.shiftKey && (document.activeElement === first || !el.contains(document.activeElement))) { e.preventDefault(); last.focus(); return true; }
-  if (!e.shiftKey && (document.activeElement === last || !el.contains(document.activeElement))) { e.preventDefault(); first.focus(); return true; }
+  const active = document.activeElement;
+  const beforeFirst = active !== first && el.contains(active) && !!(active.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING);
+  if (e.shiftKey && (active === first || beforeFirst || !el.contains(active))) { e.preventDefault(); last.focus(); return true; }
+  if (!e.shiftKey && (active === last || !el.contains(active))) { e.preventDefault(); first.focus(); return true; }
   return false;
 }
+const SELECT_KEYS = new Set(['ArrowUp', 'ArrowDown', 'Space', 'Enter', 'Home', 'End', 'PageUp', 'PageDown', 'Tab']);
 window.addEventListener('keydown', (e) => {
   if (launcher.open) {
     if (e.code === 'Escape' && !e.repeat) { e.preventDefault(); launcher.back(); }
     else if (e.code === 'Tab') trapModalTab(e, launcher.el);
     return; // let text fields, selects and tabs handle their native keys
   }
-  if (e.target === cameraPicker || e.target?.tagName === 'INPUT') return;
+  if (e.target?.tagName === 'INPUT') return;
+  if (e.target === cameraPicker) {
+    if (e.code === 'Escape') { e.preventDefault(); cameraPicker.blur(); return; }
+    if (SELECT_KEYS.has(e.code)) return;
+    cameraPicker.blur();
+  }
   if (lessonStarting && mode !== 'quiz') return;
   if (e.code === 'Tab') {
     if (mode === 'quiz' && trapModalTab(e, $('quiz'))) return;
@@ -1931,7 +1950,7 @@ function updateSoundscape() {
 }
 
 // ---------- camera ----------
-let camYaw = 0, followSpeed = 0, followPitch = 0;
+let camYaw = 0, followSpeed = 0, followPitch = 0, followY = 0, followSteer = 0, camGlide = 0;
 const forward = new THREE.Vector3();
 const damp = (rate, dt) => 1 - Math.exp(-rate * dt);
 // The eyesight check's fixed shot. Without it camRig pulls the camera back to the over-the-shoulder
@@ -1963,19 +1982,21 @@ function camRig() {
         .applyQuaternion(m.root.quaternion).add(desired);
       return { fov: 66, snap: true };
     }
-    // Orbit around the car itself. Damping world-space positions changes the distance under
-    // acceleration, and used to pull the camera into the car when reversing.
+    // Gimbal-damped orbit around the car: vertical height and steering lead are smoothed so humps
+    // and steering taps glide cleanly while rear-bumper framing keeps distance rock-steady under braking.
     const far = camMode === 1;
     const speed = Math.min(1, followSpeed / 32);
-    // Frame from the rear bumper, so changing car length keeps the same usable road view.
-    const dist = m.length * 0.5 + (far ? 8.6 : 5.2) + speed * 0.65;
-    const height = m.height + (far ? 5.3 : 1.6);
+    const baseY = followY;
+    // Frame from the rear bumper; Wide rises into an elevated 3/4 tactical view over junctions & roundabouts.
+    const dist = m.length * 0.5 + (far ? 9.2 : 5.3) + speed * (far ? 0.6 : 0.7);
+    const height = m.height + (far ? 6.4 : 1.72);
     const slope = followPitch * Math.cos(aim - car.heading);
-    desired.copy(target).addScaledVector(f, -dist).setY(target.y + height - slope * dist);
-    // Leave the centre of the picture for the road. Wide looks down into junctions.
-    const ahead = (far ? 2.4 : 3.3) + speed * 0.7;
-    look.copy(target).addScaledVector(f, ahead).setY(target.y + m.height * 0.58 + slope * ahead);
-    return { fov: (far ? 60 : 57) + 3 * speed, snap: true };
+    const lead = -followSteer * 0.9 * Math.min(1, followSpeed / 8); // gentle look-ahead into turns
+    const rx = Math.cos(aim), rz = -Math.sin(aim);
+    desired.set(target.x - f.x * dist, baseY + height - slope * dist, target.z - f.z * dist);
+    const ahead = (far ? 3.2 : 3.6) + speed * 0.8;
+    look.set(target.x + f.x * ahead + rx * lead, baseY + m.height * 0.58 + slope * ahead, target.z + f.z * ahead + rz * lead);
+    return { fov: (far ? 56 : 56.5) + 2.8 * speed, snap: camGlide <= 0 };
   }
   if (world.cameraRig) {
     const r = world.cameraRig;
@@ -2011,6 +2032,9 @@ function snapCamera() {
   camYaw = car ? car.heading : player.heading;
   followSpeed = Math.abs(car?.vF || 0);
   followPitch = 0;
+  followY = car ? car.pos.y : player.pos.y;
+  followSteer = 0;
+  camGlide = 0;
   camShake = 0;
   glance.yaw = 0;
   const r = camRig();
@@ -2024,19 +2048,23 @@ function snapCamera() {
 function updateCamera(dt) {
   const side = mode === 'car' ? (down('KeyF') ? 'left' : '') || (down('KeyG') ? 'right' : '') : '';
   const turnTo = !side ? 0 : (side === 'left' ? 1 : -1) * (glance.back && glance.code === (side === 'left' ? 'KeyF' : 'KeyG') ? LOOK_BACK[side] : LOOK_SIDE);
-  glance.yaw += (turnTo - glance.yaw) * (1 - Math.exp(-dt * 11));
+  glance.yaw += (turnTo - glance.yaw) * damp(10, dt);
   const heading = car ? car.heading : player.heading;
   let diff = heading - camYaw;
   diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-  camYaw += diff * damp(car ? 8 : 5, dt);
+  const yawRate = !car ? 5 : camMode === 1 ? 4.6 : 5.6;
+  camYaw += diff * damp(yawRate, dt);
   if (car) {
     followSpeed += (Math.abs(car.vF) - followSpeed) * damp(3, dt);
     const grade = THREE.MathUtils.clamp(car.grade || 0, -0.22, 0.22);
-    followPitch += (grade - followPitch) * damp(5, dt);
+    followPitch += (grade - followPitch) * damp(4, dt);
+    followY += (car.pos.y - followY) * damp(10, dt);
+    followSteer += (car.steer - followSteer) * damp(4.5, dt);
   }
+  if (camGlide > 0) camGlide = Math.max(0, camGlide - dt);
   const r = camRig();
   if (r.snap) { camera.position.copy(desired); camLook.copy(look); }
-  else { camera.position.lerp(desired, 1 - Math.exp(-dt * 9)); camLook.lerp(look, 1 - Math.exp(-dt * 14)); }
+  else { camera.position.lerp(desired, damp(8.5, dt)); camLook.lerp(look, damp(11, dt)); }
   if (camShake > 0.002) {
     // A short settling motion instead of random per-frame displacement.
     if (!r.quat && !eyeShot) camera.position.y += 0.065 * camShake * Math.sin(30 * crashCooldown);

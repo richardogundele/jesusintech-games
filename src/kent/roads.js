@@ -231,7 +231,8 @@ function nodeInfo(view, id) {
   const matKey = top ? top.d.mat : 'asphalt';
   if (kind === 'via') {
     const [p, q] = arms;
-    if (p.d.mat !== q.d.mat || Math.abs(p.hw - q.hw) > 0.6) kind = 'step';
+    const collinear = p.ax * q.ax + p.az * q.az < -0.6;
+    if (p.d.mat !== q.d.mat || (!collinear && Math.abs(p.hw - q.hw) > 0.6)) kind = 'step';
   }
   info = { id, x: node.x, z: node.z, node, arms, degree, kind, ring, R: 0, matKey, fillets: [], gore: null, split: null, signals: node.signals, stop: node.stop, mini: node.mini, majors: [], minors: [] };
   view.info.set(id, info);
@@ -281,7 +282,8 @@ function nodeInfo(view, id) {
     // patch radius from the major road (a wide minor approach would otherwise bulge into the major's
     // pavement); at a slip-road nose or a pure two-way->dual split the patch stays flush with the carriageway
     const pureSplit = !!(info.split && info.split.stem && degree === 3);
-    info.R = (kind === 'step' ? maxHw : Math.max(...majors.map((a) => a.hw))) + (kind === 'step' ? 0.3 : info.gore || pureSplit ? 0 : 0.6);
+    const splitR = pureSplit ? Math.max(info.split.a.hw, info.split.b.hw) : 0;
+    info.R = (kind === 'step' ? maxHw : pureSplit ? Math.min(Math.max(...majors.map((a) => a.hw)), splitR) : Math.max(...majors.map((a) => a.hw))) + (kind === 'step' ? 0.3 : info.gore || pureSplit ? 0 : 0.6);
     // ribbon trim: the chord of a same-material arm sits on the patch circle; other materials stop
     // just outside it and get a cap in the junction material
     for (const a of arms) {
@@ -975,6 +977,53 @@ function prepWay(view, way) {
       if (u >= 1) continue;
       const ramp = 1 - u;
       if (arm.dir === -1) { f.hwL += E * ramp; f.hwR += X * ramp; } else { f.hwR += E * ramp; f.hwL += X * ramp; }
+    }
+  }
+  // 5b. smooth width tapers where a wider way continues into a narrower collinear way (or splits into
+  // narrower one-way carriageways), eliminating 90-degree kerb cliffs and abrupt edge-line jumps
+  if (!d.rb && frames.length >= 2 && len > 2) {
+    const taperEnd = (atStart, toL, toR) => {
+      const needL = toL < d.hw - 0.15, needR = toR < d.hw - 0.15;
+      if (!needL && !needR) return;
+      const T = Math.min(20, Math.max(4, len * 0.48));
+      for (const f of frames) {
+        const dist = atStart ? f.s : len - f.s;
+        if (dist >= T) continue;
+        const u = dist / T, k = u * u * (3 - 2 * u);
+        if (needL) f.hwL = Math.min(f.hwL, toL + (d.hw - toL) * k);
+        if (needR) f.hwR = Math.min(f.hwR, toR + (d.hw - toR) * k);
+      }
+    };
+    for (const atStart of [true, false]) {
+      const nid = nodeIds[atStart ? 0 : nodeIds.length - 1];
+      if (!nid || view.ringNodeRb.has(nid)) continue;
+      const n = view.nodes.get(nid);
+      if (!n) continue;
+      if (n.wayIds.length === 2) {
+        const oid = n.wayIds.find((wid) => wid !== way.id);
+        const o = oid != null ? view.ways.get(oid) : null;
+        if (!o || o.rb) continue;
+        const dO = descOf(view, o);
+        if (dO.hw < d.hw - 0.15) {
+          const mine = atStart ? frames[0] : frames[frames.length - 1];
+          const oi = o.nodes[0] === nid ? 0 : o.nodes.length - 1;
+          const odir = wayDirAt(o, oi, oi === 0 ? 1 : -1);
+          const mdir = atStart ? [mine.tx, mine.tz] : [-mine.tx, -mine.tz];
+          if (Math.abs(mdir[0] * odir[0] + mdir[1] * odir[1]) > 0.6) taperEnd(atStart, dO.hw, dO.hw);
+        }
+      } else if (!d.oneway && n.wayIds.length === 3) {
+        const info = nodeInfo(view, nid);
+        const sp = info.split;
+        if (sp?.stem?.way === way) {
+          const mine = atStart ? frames[0] : frames[frames.length - 1];
+          // align split arms to this way's left (+nx) and right (-nx) sides
+          const latA = sp.a.ax * mine.nx + sp.a.az * mine.nz;
+          const latB = sp.b.ax * mine.nx + sp.b.az * mine.nz;
+          const leftHw = latA >= latB ? sp.a.hw : sp.b.hw;
+          const rightHw = latA >= latB ? sp.b.hw : sp.a.hw;
+          taperEnd(atStart, leftHw, rightHw);
+        }
+      }
     }
   }
   // 7. the nose of a split. Where a two-way road parts into two one-way carriageways the map starts
@@ -1672,7 +1721,7 @@ function wayCuts(view, p) {
   // the line between the two, since the other carriageway is what is there; and no lane line, since
   // it is not yet as wide as its lanes
   c.pinch = union([...p.narrow, ...(p.mask ? p.mask.lane : [])]);
-  for (const side of [1, -1]) { c.pave[side].push(...p.pinch[side]); c.kerb[side].push(...p.pinch[side]); }
+  for (const side of [1, -1]) { c.pave[side].push(...p.pinch[side]); c.kerb[side].push(...p.pinch[side]); c.edge[side].push(...p.pinch[side]); }
   // ...and nothing of this road on another's carriageway (prepWay step 8)
   if (p.mask) {
     for (const side of [1, -1]) { c.pave[side].push(...p.mask.pave[side]); c.kerb[side].push(...p.mask.kerb[side]); c.edge[side].push(...p.mask.edge[side]); }

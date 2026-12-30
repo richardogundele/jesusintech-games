@@ -234,6 +234,20 @@ export class SignalSystem {
     if (!g) return 'green';
     return g.kind === 'crossing' ? g.state : this.#phaseFor(g, yaw).state;
   }
+  /** true when this approach is in the final `windowSec` of red-amber, about to flip to green */
+  nearGreen(id, yaw, windowSec = 0.5) {
+    const g = this.group(id);
+    if (!g) return false;
+    if (g.kind === 'crossing') {
+      if (g.state !== 'redamber') return false;
+      const t = g.link ? (this.groups.get(g.link)?.t ?? 0) : g.t;
+      return REDAMBER - t <= windowSec;
+    }
+    const p = this.#phaseFor(g, yaw);
+    if (p.state !== 'redamber') return false;
+    const local = g.t - Math.floor(g.t / SLOT) * SLOT;
+    return REDAMBER - local <= windowSec;
+  }
   /**
    * Must a driver approaching on `yaw` stop? Red and red-amber always; amber when they can still stop
    * comfortably before the line (dist m away at v m/s), as the Highway Code says (rule 175).
